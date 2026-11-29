@@ -36,7 +36,13 @@
 		stops?: { id: number; name: string; lat: number; lon: number }[];
 		fromStop?: number | null;
 		toStop?: number | null;
+		focus?: {
+			route: [number, number][][];
+			segment: [number, number][] | null;
+			stops: { name: string; lat: number; lon: number }[];
+		} | null;
 		onStopClick?: (id: number) => void;
+		onStopHover?: (id: number | null) => void;
 	}
 
 	let {
@@ -50,8 +56,12 @@
 		stops = [],
 		fromStop = null,
 		toStop = null,
+		focus = null,
 		onStopClick,
+		onStopHover,
 	}: Props = $props();
+
+	const FOCUS = '#2563eb';
 
 	const LOCALE = {
 		'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer sur la carte',
@@ -74,10 +84,52 @@
 		})),
 	});
 
+	let hoveredStopId: number | null = null;
+
+	function hoverStop(id: number | null) {
+		if (id !== hoveredStopId) {
+			hoveredStopId = id;
+			onStopHover?.(id);
+		}
+	}
+
 	function onStopMove(event: maplibregl.MapLayerMouseEvent) {
 		const feature = event.features?.[0];
 		hoveredStop = feature ? { lngLat: event.lngLat, name: String(feature.properties.name) } : null;
+		hoverStop(feature ? Number(feature.properties.id) : null);
 	}
+
+	function onStopLeave() {
+		hoveredStop = null;
+		hoverStop(null);
+	}
+
+	const focusFeatures = $derived({
+		type: 'FeatureCollection' as const,
+		features: focus
+			? [
+					{
+						type: 'Feature' as const,
+						properties: { kind: 'route', name: '' },
+						geometry: { type: 'MultiLineString' as const, coordinates: focus.route },
+					},
+					...(focus.segment
+						? [
+								{
+									type: 'Feature' as const,
+									properties: { kind: 'segment', name: '' },
+									geometry: { type: 'LineString' as const, coordinates: focus.segment },
+								},
+							]
+						: []),
+					...focus.stops.map((stop) => ({
+						type: 'Feature' as const,
+						properties: { kind: 'stop', name: stop.name },
+						geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
+					})),
+				]
+			: [],
+	});
 
 	function onStopSelect(event: maplibregl.MapLayerMouseEvent) {
 		const id = Number(event.features?.[0]?.properties.id);
@@ -155,6 +207,34 @@
 		if (target) {
 			untrack(() => fitView(target));
 		}
+	});
+
+	$effect(() => {
+		const target = map;
+		const segment = focus?.segment;
+		if (!target || !segment) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			const { clientWidth, clientHeight } = target.getContainer();
+			const visible = segment.every((position) => {
+				const point = target.project(position);
+				return (
+					point.x >= 24 &&
+					point.x <= clientWidth - 24 &&
+					point.y >= 24 &&
+					point.y <= clientHeight - 24
+				);
+			});
+			if (!visible) {
+				const bounds = new maplibregl.LngLatBounds();
+				for (const position of segment) {
+					bounds.extend(position);
+				}
+				target.easeTo({ center: bounds.getCenter(), duration: 500 });
+			}
+		}, 220);
+		return () => clearTimeout(timer);
 	});
 
 	function onmousemove(event: maplibregl.MapLayerMouseEvent) {
@@ -236,7 +316,7 @@
 				'circle-stroke-width': ['match', ['get', 'role'], '', 1.5, 2.5],
 			}}
 			onmousemove={onStopMove}
-			onmouseleave={() => (hoveredStop = null)}
+			onmouseleave={onStopLeave}
 			onclick={onStopSelect}
 		/>
 		<SymbolLayer
@@ -250,6 +330,49 @@
 				'text-anchor': 'top',
 			}}
 			paint={{ 'text-color': '#1e293b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-focus" data={focusFeatures}>
+		<LineLayer
+			id="tcl-focus-route"
+			filter={['==', ['get', 'kind'], 'route']}
+			layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+			paint={{ 'line-color': FOCUS, 'line-width': 6, 'line-opacity': 0.4 }}
+		/>
+		<LineLayer
+			id="tcl-focus-casing"
+			filter={['==', ['get', 'kind'], 'segment']}
+			layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+			paint={{ 'line-color': '#ffffff', 'line-width': 11 }}
+		/>
+		<LineLayer
+			id="tcl-focus-segment"
+			filter={['==', ['get', 'kind'], 'segment']}
+			layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+			paint={{ 'line-color': FOCUS, 'line-width': 6 }}
+		/>
+		<CircleLayer
+			id="tcl-focus-stops"
+			filter={['==', ['get', 'kind'], 'stop']}
+			paint={{
+				'circle-radius': 6,
+				'circle-color': '#ffffff',
+				'circle-stroke-color': FOCUS,
+				'circle-stroke-width': 3,
+			}}
+		/>
+		<SymbolLayer
+			id="tcl-focus-label"
+			filter={['==', ['get', 'kind'], 'stop']}
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Bold'],
+				'text-size': 13,
+				'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+				'text-radial-offset': 1,
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#1e3a8a', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
 	{#if hoveredStop}
