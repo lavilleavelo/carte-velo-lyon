@@ -15,6 +15,19 @@
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
+	import TclDelayMap from '$lib/components/tcl/TclDelayMap.svelte';
+	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
+	import TclRouteProfiles from '$lib/components/tcl/TclRouteProfiles.svelte';
+	import {
+		durationLabel,
+		MAP_BINS,
+		mapLegend,
+		NEUTRAL,
+		PERIOD_COLORS,
+		RELIEF_GROUND,
+		SPENT_BINS,
+		type MapMetric,
+	} from '$lib/components/tcl/delayMap';
 	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
 	import type { PageProps } from './$types';
@@ -81,6 +94,8 @@
 
 	let directionKey = $state<string | null>(null);
 	let markedStop = $state<number | null>(null);
+	let mapView = $state<'live' | 'cells' | 'relief'>('live');
+	let delayMetric = $state<MapMetric>('lost');
 	let selectedId = $state<string | null>(null);
 	let live = $derived(sheet.now);
 	let trips = $derived(sheet.trips);
@@ -509,10 +524,16 @@
 
 	const measured = $derived(sheet.punctuality.overall.n > 0);
 
-	const mapShapes = $derived.by(() => {
+	const mainRoutes = $derived.by(() => {
 		const wanted = direction?.key === 'inbound' ? 'retour' : 'aller';
+		return sheet.routes.features.filter(
+			(feature) => feature.properties.direction.toLowerCase() === wanted,
+		);
+	});
+
+	const mapShapes = $derived.by(() => {
 		const all = sheet.routes.features;
-		const main = all.filter((feature) => feature.properties.direction.toLowerCase() === wanted);
+		const main = mainRoutes;
 		const last = (direction?.stops.length ?? 0) - 1;
 		const shape = (routes: typeof all, stops: MapShape['stops']): MapShape => ({
 			line: sheet.line,
@@ -556,6 +577,34 @@
 		);
 		return { low: Math.min(0, ...values), high: Math.max(180, ...values) };
 	});
+
+	const delayCells = $derived(
+		sheet.delayMap && direction ? sheet.delayMap.cells[direction.key] : [],
+	);
+	const delayRidges = $derived(
+		sheet.delayMap?.ridges.filter((ridge) => ridge.direction === direction?.key) ?? [],
+	);
+	const mapViews = $derived([
+		{ key: 'live', label: underground ? 'Positions' : 'En direct' },
+		...(delayCells.length > 0 ? [{ key: 'cells', label: 'Carrés' }] : []),
+		...(delayRidges.length > 0 ? [{ key: 'relief', label: 'Relief 3D' }] : []),
+	]);
+	const shownView = $derived(mapViews.some((view) => view.key === mapView) ? mapView : 'live');
+	const delayRoutes = $derived({
+		type: 'FeatureCollection' as const,
+		features: mainRoutes.length > 0 ? mainRoutes : sheet.routes.features,
+	});
+	const profileRoute = $derived(
+		sheet.profiles.find(
+			(profile) =>
+				profile.direction === direction?.key &&
+				profile.segments.before.some((segment) => segment !== null),
+		) ?? null,
+	);
+	const METRIC_OPTIONS = [
+		{ key: 'spent', label: 'Temps passé' },
+		{ key: 'lost', label: 'Retard pris' },
+	];
 
 	const formation = $derived.by(() => {
 		const timed = (direction?.stops ?? []).flatMap((stop) =>
@@ -863,6 +912,26 @@
 		</p>
 	{/snippet}
 
+	{#snippet profileNotes()}
+		<p>
+			Chaque barre est le temps mis entre deux arrêts consécutifs : la médiane des temps mesurés par
+			GPS, temps passé au premier arrêt compris. Le trait noir est le temps prévu par l’horaire pour
+			les mêmes courses, et la partie foncée ce qui le dépasse. La base grise est le temps moyen
+			passé à moins de 40 m de l’arrêt de départ.
+		</p>
+		<p>
+			En «&nbsp;Retard pris&nbsp;», la courbe donne l’écart habituel à l’horaire à chaque arrêt. Là
+			où elle monte, l’horaire est trop juste pour le tronçon ; là où elle descend, il laisse de la
+			marge et le véhicule rattrape son retard.
+		</p>
+		<p>
+			Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart de moins de 30
+			secondes peut venir de cet arrondi. Ce sont les écarts qui se répètent sur plusieurs tronçons
+			de suite qui comptent. Le premier tronçon n’est pas mesuré, car les véhicules attendent
+			l’heure au terminus.
+		</p>
+	{/snippet}
+
 	{#if direction}
 		<TclSection title="Parcours et arrêts" explain={measured ? stopNotes : undefined}>
 			{#snippet intro()}
@@ -1001,122 +1070,199 @@
 				</div>
 				<div class="order-1 lg:order-2">
 					<div bind:this={mapBox} class="scroll-mt-20 lg:sticky lg:top-20">
-						<div
-							class="relative isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs"
-						>
-							<TclLiveMap
-								vehicles={mapVehicles}
-								shapes={mapShapes.shapes}
-								baseShapes={mapShapes.baseShapes}
-								selectedStop={marked
-									? { lat: marked.lat, lon: marked.lon, label: marked.name }
-									: null}
-								{selectedId}
-								{paths}
-								motion="estimate"
-								{clockOffset}
-								glideMs={LIVE_GLIDE_MS}
-								maxGlideMeters={3_000}
-								cooperativeGestures
-								fitShapes
-								stopsZoom={10}
-								stopNamesZoom={13.5}
-								detailZoom={11}
-								class="h-[55dvh] min-h-[340px] w-full lg:h-[calc(100dvh-9.5rem)] lg:max-h-[700px]"
-								onSelect={(id) => (selectedId = id)}
-								onStopSelect={showStop}
-							/>
-							<div
-								class="pointer-events-none absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5"
-							>
-								<span
-									class="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-sm"
-								>
-									{#if pause}
-										<span class={['size-2 rounded-full', pause.long ? 'bg-red-500' : 'bg-gray-400']}
-										></span>
-										Pas de circulation aujourd’hui
-									{:else if underground}
-										<span class="size-2 rounded-full bg-gray-400"></span>
-										{plural(shown.length, vehicleNoun)} · positions théoriques
-									{:else if live.receivedAt === null}
-										<span class="size-2 rounded-full bg-amber-500"></span>
-										Positions en direct indisponibles
-									{:else}
-										<span class="size-2 rounded-full bg-emerald-500"></span>
-										{plural(shown.length, vehicleNoun)} en direct
-									{/if}
-								</span>
-								{#if selected}
-									<div
-										class="pointer-events-auto w-full rounded-xl border border-gray-200 bg-white p-3 text-sm shadow-lg"
-									>
-										<div class="flex items-start justify-between gap-2">
-											<p class="min-w-0 font-semibold text-gray-900">
-												→ {selected.destinationName ??
-													(selected.direction === 'inbound' ? 'Sens retour' : 'Sens aller')}
-											</p>
-											<button
-												type="button"
-												class="-mt-1 -mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
-												aria-label="Fermer"
-												onclick={() => (selectedId = null)}>×</button
-											>
-										</div>
-										{#if !selected.theoretical}
-											<span
-												class={[
-													'mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
-													shiftTone(selected.delay),
-												]}
-												>{selected.delay === null ? 'Retard inconnu' : shift(selected.delay)}</span
-											>
-										{/if}
-										<TclVehicleStops color={sheet.color} last={rail.last} next={rail.next}>
-											{#snippet vehicle()}
-												{#if selected.number}
-													<span class="block"
-														>Véhicule
-														<span class="font-medium text-gray-900 tabular-nums"
-															>n° {selected.number}</span
-														></span
-													>
-												{/if}
-												{#if selected.age !== null}
-													<span class="block"
-														>position reçue il y a {ageLabel(
-															selected.age + (now - coarseNow) / 1000,
-														)}</span
-													>
-												{/if}
-											{/snippet}
-										</TclVehicleStops>
-										{#if selected.theoretical}
-											<p class="mt-2 text-xs leading-relaxed text-gray-600">
-												Position théorique, calculée d’après les horaires.
-											</p>
-										{/if}
-									</div>
+						{#if mapViews.length > 1}
+							<div class="mb-2 flex flex-wrap items-center gap-2">
+								<TclToggle
+									label="Carte"
+									options={mapViews}
+									value={shownView}
+									onChange={(key) => (mapView = key as typeof mapView)}
+								/>
+								{#if shownView !== 'live'}
+									<TclToggle
+										label="Mesure"
+										options={METRIC_OPTIONS}
+										value={delayMetric}
+										onChange={(key) => (delayMetric = key as MapMetric)}
+									/>
 								{/if}
 							</div>
-						</div>
-						{#if underground}
-							<p class="mt-2 text-xs text-gray-600">
-								Positions calculées d’après les horaires : TCL ne publie pas la position des rames.
-							</p>
+						{/if}
+						{#if shownView !== 'live' && sheet.delayMap}
+							<TclDelayMap
+								cells={delayCells}
+								cellSize={sheet.delayMap.cell}
+								bins={delayMetric === 'spent' ? SPENT_BINS : MAP_BINS}
+								neutralColor={NEUTRAL}
+								metric={delayMetric}
+								routes={delayRoutes}
+								fitKey={`${sheet.line}|${direction.key}`}
+								stops={direction.stops}
+								relief={shownView === 'relief'}
+								ridges={delayRidges}
+								groundColor={RELIEF_GROUND}
+								onStopHover={(id) => (markedStop = id)}
+							/>
+							<TclMapLegend {...mapLegend(delayMetric, shownView === 'relief')} />
 						{:else}
-							<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-700">
-								<span class="text-gray-500">Écart à l’horaire, en minutes :</span>
-								{#each DELAY_BINS as bin (bin.label)}
-									<span class="flex items-center gap-1.5">
-										<span class="size-2.5 rounded-full" style:background={bin.color}></span>
-										{bin.label}
+							<div
+								class="relative isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs"
+							>
+								<TclLiveMap
+									vehicles={mapVehicles}
+									shapes={mapShapes.shapes}
+									baseShapes={mapShapes.baseShapes}
+									selectedStop={marked
+										? { lat: marked.lat, lon: marked.lon, label: marked.name }
+										: null}
+									{selectedId}
+									{paths}
+									motion="estimate"
+									{clockOffset}
+									glideMs={LIVE_GLIDE_MS}
+									maxGlideMeters={3_000}
+									cooperativeGestures
+									fitShapes
+									stopsZoom={10}
+									stopNamesZoom={13.5}
+									detailZoom={11}
+									class="h-[55dvh] min-h-[340px] w-full lg:h-[calc(100dvh-9.5rem)] lg:max-h-[700px]"
+									onSelect={(id) => (selectedId = id)}
+									onStopSelect={showStop}
+								/>
+								<div
+									class="pointer-events-none absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5"
+								>
+									<span
+										class="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-sm"
+									>
+										{#if pause}
+											<span
+												class={['size-2 rounded-full', pause.long ? 'bg-red-500' : 'bg-gray-400']}
+											></span>
+											Pas de circulation aujourd’hui
+										{:else if underground}
+											<span class="size-2 rounded-full bg-gray-400"></span>
+											{plural(shown.length, vehicleNoun)} · positions théoriques
+										{:else if live.receivedAt === null}
+											<span class="size-2 rounded-full bg-amber-500"></span>
+											Positions en direct indisponibles
+										{:else}
+											<span class="size-2 rounded-full bg-emerald-500"></span>
+											{plural(shown.length, vehicleNoun)} en direct
+										{/if}
 									</span>
-								{/each}
+									{#if selected}
+										<div
+											class="pointer-events-auto w-full rounded-xl border border-gray-200 bg-white p-3 text-sm shadow-lg"
+										>
+											<div class="flex items-start justify-between gap-2">
+												<p class="min-w-0 font-semibold text-gray-900">
+													→ {selected.destinationName ??
+														(selected.direction === 'inbound' ? 'Sens retour' : 'Sens aller')}
+												</p>
+												<button
+													type="button"
+													class="-mt-1 -mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+													aria-label="Fermer"
+													onclick={() => (selectedId = null)}>×</button
+												>
+											</div>
+											{#if !selected.theoretical}
+												<span
+													class={[
+														'mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
+														shiftTone(selected.delay),
+													]}
+													>{selected.delay === null
+														? 'Retard inconnu'
+														: shift(selected.delay)}</span
+												>
+											{/if}
+											<TclVehicleStops color={sheet.color} last={rail.last} next={rail.next}>
+												{#snippet vehicle()}
+													{#if selected.number}
+														<span class="block"
+															>Véhicule
+															<span class="font-medium text-gray-900 tabular-nums"
+																>n° {selected.number}</span
+															></span
+														>
+													{/if}
+													{#if selected.age !== null}
+														<span class="block"
+															>position reçue il y a {ageLabel(
+																selected.age + (now - coarseNow) / 1000,
+															)}</span
+														>
+													{/if}
+												{/snippet}
+											</TclVehicleStops>
+											{#if selected.theoretical}
+												<p class="mt-2 text-xs leading-relaxed text-gray-600">
+													Position théorique, calculée d’après les horaires.
+												</p>
+											{/if}
+										</div>
+									{/if}
+								</div>
 							</div>
+							{#if underground}
+								<p class="mt-2 text-xs text-gray-600">
+									Positions calculées d’après les horaires : TCL ne publie pas la position des
+									rames.
+								</p>
+							{:else}
+								<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-700">
+									<span class="text-gray-500">Écart à l’horaire, en minutes :</span>
+									{#each DELAY_BINS as bin (bin.label)}
+										<span class="flex items-center gap-1.5">
+											<span class="size-2.5 rounded-full" style:background={bin.color}></span>
+											{bin.label}
+										</span>
+									{/each}
+								</div>
+							{/if}
 						{/if}
 					</div>
 				</div>
+			</div>
+		</TclSection>
+	{/if}
+
+	{#if direction && profileRoute}
+		<TclSection
+			title="Temps entre les arrêts"
+			explain={profileNotes}
+			explainTitle="Comment lire ce graphique"
+		>
+			{#snippet intro()}
+				<p>
+					Le temps mis entre deux arrêts depuis le {dayFormat.format(noonOf(sheet.since))}, comparé
+					à l’horaire. Survolez une barre pour retrouver l’arrêt dans la liste et sur la carte.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				<TclToggle
+					label="Mesure"
+					options={METRIC_OPTIONS}
+					value={delayMetric}
+					onChange={(key) => (delayMetric = key as MapMetric)}
+				/>
+			{/snippet}
+			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				<TclRouteProfiles
+					routes={[profileRoute]}
+					mode={delayMetric}
+					period="before"
+					compare={false}
+					colors={PERIOD_COLORS}
+					labels={{ before: `depuis le ${dayFormat.format(noonOf(sheet.since))}`, after: '' }}
+					format={durationLabel}
+					{markedStop}
+					onFocus={(focus) =>
+						(markedStop = focus?.index == null ? null : (direction.stops[focus.index]?.id ?? null))}
+				/>
 			</div>
 		</TclSection>
 	{/if}

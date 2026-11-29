@@ -6,16 +6,19 @@ import { liveVehicles } from './live';
 import { mainPatterns, routeProfiles } from './profiles';
 import {
 	addHistogram,
+	cells,
 	compareLines,
 	emptyHistogram,
 	histogramQuantiles,
+	minJourneysFor,
 	type Quantiles,
 	type TravelDirection,
 } from './report';
+import { ridgeProfiles } from './ridges';
 import { getTclRoutes } from './routes';
 import { lineSituations } from './situations';
 import { stationLines } from './stopSheet';
-import { GROUP_LINES } from './summary';
+import { CELL, GROUP_LINES } from './summary';
 import { undergroundTrips } from './underground';
 
 const HISTORY_DAYS = 30;
@@ -420,13 +423,74 @@ export async function lineSheet(code: string) {
 						.map((code) => (badges[code] ??= identity(code, catalog[code])).line),
 				};
 
+	const range = { from: since, to: today };
+	const counted = (
+		db.prepare('SELECT COUNT(*) AS n FROM days WHERE day BETWEEN ? AND ?').get(since, today) as {
+			n: number;
+		}
+	).n;
+	const minJourneys = minJourneysFor(counted);
+	const delayMap = underground
+		? null
+		: {
+				cell: CELL,
+				cells: Object.fromEntries(
+					DIRECTIONS.map((direction) => [
+						direction,
+						cells(
+							{
+								key: `fiche:${line}:${direction}`,
+								sens: null,
+								lines: [line],
+								directions: { [line]: direction },
+							},
+							range,
+							minJourneys,
+							stamp,
+							null,
+						),
+					]),
+				) as Record<TravelDirection, ReturnType<typeof cells>>,
+				ridges: ridgeProfiles({
+					cacheKey: ['fiche', line, since, stamp, minJourneys].join('|'),
+					lines: [line],
+					directions: null,
+					ranges: { before: range, after: { from: NO_RANGE, to: NO_RANGE } },
+					weekdays: null,
+					routes,
+					cell: CELL,
+					minJourneys,
+				}).map((ridge) => ({
+					key: ridge.key,
+					line: ridge.line,
+					direction: ridge.direction,
+					headsign: ridge.headsign,
+					points: ridge.points,
+					stops: ridge.stops,
+					stretchLead: ridge.stretchLead,
+					values: ridge.values.before,
+				})),
+			};
+
 	return {
 		...about,
 		today,
+		since,
 		pause,
 		directions,
 		badges,
 		routes,
+		delayMap,
+		profiles: profiles.map((profile) => ({
+			key: profile.key,
+			line: profile.line,
+			direction: profile.direction,
+			headsign: profile.headsign,
+			stops: profile.stops,
+			segments: profile.segments.day,
+			delays: profile.delays.day,
+			dwells: profile.dwells.day,
+		})),
 		punctuality: punctuality(line, since),
 		now: underground ? { receivedAt: null, vehicles: [] } : liveVehicles(line),
 		trips: underground ? undergroundTrips().filter((trip) => trip.line === line) : [],
