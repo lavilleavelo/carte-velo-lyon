@@ -11,6 +11,7 @@
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
 
@@ -30,6 +31,8 @@
 		destinationName: string | null;
 		stopName: string | null;
 		age: number | null;
+		fixAt: number | null;
+		speed: number | null;
 	};
 	type LineShape = {
 		routes: MapShape['routes'];
@@ -167,6 +170,10 @@
 	let playing = $state(false);
 	let now = $state(Date.now());
 	let unreachable = $state(false);
+	let motion = $state<'estimate' | 'last'>('estimate');
+	let clockOffset = $state(0);
+	let paths = $state.raw(new Map<string, RoutePath[]>());
+	const requestedTraces = new Set<string>();
 	let panelOpen = $state(true);
 	let showUnderground = $state(true);
 	let allStops = $state.raw<MapStop[]>([]);
@@ -222,6 +229,10 @@
 			}
 			errors = 0;
 			unreachable = false;
+			const serverTime = Date.parse(response.headers.get('Date') ?? '');
+			if (!Number.isNaN(serverTime)) {
+				clockOffset = serverTime - Date.now();
+			}
 			if (response.status === 200) {
 				live = await response.json();
 			}
@@ -294,7 +305,9 @@
 					delay: vehicle.delay,
 					destinationName: vehicle.destinationName,
 					stopName: vehicle.stopName,
-					age: (coarseNow - Date.parse(vehicle.recordedAt)) / 1000,
+					age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
+					fixAt: Date.parse(vehicle.recordedAt),
+					speed: vehicle.speed ?? null,
 				}))
 				.filter((vehicle) => vehicle.age < GONE_S);
 		}
@@ -314,6 +327,8 @@
 				destinationName: null,
 				stopName: null,
 				age: null,
+				fixAt: null,
+				speed: null,
 			}),
 		);
 	});
@@ -347,6 +362,9 @@
 				lat: vehicle.lat,
 				lon: vehicle.lon,
 				bearing: vehicle.bearing,
+				direction: vehicle.direction,
+				fixAt: vehicle.fixAt,
+				speed: vehicle.speed,
 				color:
 					colorMode === 'delay'
 						? delayColor(vehicle.delay)
@@ -357,6 +375,46 @@
 			}),
 		),
 	);
+
+	$effect(() => {
+		if (motion !== 'estimate') {
+			return;
+		}
+		const wanted = [...new Set(everyone.map((vehicle) => vehicle.line))].filter(
+			(line) => !requestedTraces.has(line),
+		);
+		if (wanted.length === 0) {
+			return;
+		}
+		for (const line of wanted) {
+			requestedTraces.add(line);
+		}
+		fetch(`/api/tcl/traces?lignes=${wanted.map(encodeURIComponent).join(',')}`)
+			.then(async (response) => {
+				if (!response.ok) {
+					throw new Error(String(response.status));
+				}
+				const body = (await response.json()) as {
+					lines: Record<string, { d: string; p: number[] }[]>;
+				};
+				const next = new Map(paths);
+				for (const [line, traces] of Object.entries(body.lines)) {
+					for (const trace of traces) {
+						const path = decodePath(trace.p);
+						if (path) {
+							const key = `${line}|${trace.d}`;
+							next.set(key, [...(next.get(key) ?? []), path]);
+						}
+					}
+				}
+				paths = next;
+			})
+			.catch(() => {
+				for (const line of wanted) {
+					requestedTraces.delete(line);
+				}
+			});
+	});
 
 	const shapeLines = $derived(
 		selection
@@ -658,6 +716,26 @@
 
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+				Position des véhicules
+			</h2>
+			<TclToggle
+				label="Position des véhicules"
+				options={[
+					{ key: 'estimate', label: 'Estimée' },
+					{ key: 'last', label: 'Dernière reçue' },
+				]}
+				value={motion}
+				onChange={(key) => (motion = key as 'estimate' | 'last')}
+			/>
+			<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
+				{motion === 'estimate'
+					? 'Entre deux relevés, chaque véhicule avance le long de sa ligne à sa vitesse récente.'
+					: 'Chaque véhicule reste à la dernière position transmise.'}
+			</p>
+		</div>
+
+		<div>
+			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 				Couleur des véhicules
 			</h2>
 			<TclToggle
@@ -708,10 +786,15 @@
 						reprend ce relevé sans interroger TCL à nouveau.
 					</p>
 					<p>
-						Chaque véhicule glisse vers sa nouvelle position à chaque relevé, puis attend le suivant
-						: il n'est jamais placé là où il n'a pas été vu. Une position de plus d'une minute et
-						demie est estompée ; au-delà de 2 minutes 30, le véhicule n'est plus affiché. La flèche
-						indique le cap transmis par le véhicule.
+						En position estimée, la carte prolonge le trajet de chaque véhicule le long du tracé de
+						sa ligne, à la vitesse mesurée entre ses derniers relevés ; l'avance ralentit puis
+						s'arrête si aucun relevé n'arrive. Un véhicule à plus de 80 m du tracé reste à sa
+						position transmise. À la sélection d'un véhicule, un cercle blanc marque sa dernière
+						position reçue.
+					</p>
+					<p>
+						Une position de plus d'une minute et demie est estompée ; au-delà de 2 minutes 30, le
+						véhicule n'est plus affiché.
 					</p>
 					<p>
 						Le «&nbsp;dernier arrêt atteint&nbsp;» est celui que TCL annonce : le flux ne donne pas
@@ -750,6 +833,9 @@
 				stops={allStops}
 				selectedStop={stopId !== null && typeof sheet !== 'string' ? sheet : null}
 				selectedId={selection?.id ?? null}
+				{paths}
+				{motion}
+				{clockOffset}
 				glideMs={mode === 'live' ? LIVE_GLIDE_MS : playing ? PLAY_STEP_MS : 0}
 				glideEasing={mode === 'live' ? 'out' : 'linear'}
 				maxGlideMeters={mode === 'live' ? 500 : 2_500}
@@ -863,7 +949,7 @@
 											age < AGING_S ? 'bg-emerald-500' : 'bg-amber-500',
 										]}
 									></span>
-									Position transmise il y a {ageLabel(age)}
+									Dernière position reçue il y a {ageLabel(age)}
 								</span>
 							{/if}
 						</div>
