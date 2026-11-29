@@ -35,6 +35,7 @@
 		delay: number | null;
 		destinationName: string | null;
 		stopName: string | null;
+		nextStopName: string | null;
 		age: number | null;
 		fixAt: number | null;
 		speed: number | null;
@@ -44,7 +45,7 @@
 		routes: MapShape['routes'];
 		stops: MapShape['stops'];
 	};
-	type KindKey = 'metro' | 'tram' | 'strong' | 'bus';
+	type KindKey = 'metro' | 'tram' | 'boat' | 'strong' | 'bus';
 	type StopSheet = {
 		id: number;
 		name: string;
@@ -68,9 +69,13 @@
 		};
 	};
 
+	const BOAT_LINES = ['7601', 'NAVI1'];
+	const BOAT_COLORS = { color: '#00a3a6', text: '#ffffff' };
+
 	const KINDS: { key: KindKey; label: string; width: number }[] = [
 		{ key: 'metro', label: 'Métro', width: 4 },
 		{ key: 'tram', label: 'Trams', width: 4 },
+		{ key: 'boat', label: 'Navigône', width: 3 },
 		{ key: 'strong', label: 'Lignes C et TB', width: 3 },
 		{ key: 'bus', label: 'Autres bus', width: 2.5 },
 	];
@@ -153,6 +158,9 @@
 		if (UNDERGROUND_LINES.includes(line)) {
 			return 'metro';
 		}
+		if (BOAT_LINES.includes(line)) {
+			return 'boat';
+		}
 		if (/^(T\d+|RX)$/.test(line)) {
 			return 'tram';
 		}
@@ -169,6 +177,15 @@
 			return Math.min(Math.max(entry.hours[0] * 60, parisMinute(Date.now()) - 2), last);
 		}
 		return entry.hours.includes(17) ? 17 * 60 : entry.hours[0] * 60;
+	}
+
+	const colors = $derived<Record<string, { color: string; text: string } | undefined>>({
+		...Object.fromEntries(BOAT_LINES.map((line) => [line, BOAT_COLORS])),
+		...data.colors,
+	});
+
+	function lineLabel(line: string): string {
+		return BOAT_LINES.includes(line) ? 'Navigône' : line;
 	}
 
 	let mode = $state<'live' | 'replay'>('live');
@@ -306,7 +323,8 @@
 
 	const everyone = $derived.by((): Shown[] => {
 		if (mode === 'live') {
-			return live.vehicles
+			const latest = new Map<string, Shown>();
+			const recent = live.vehicles
 				.map((vehicle) => ({
 					id: `${vehicle.id}|${vehicle.line}`,
 					number: vehicle.id,
@@ -318,12 +336,20 @@
 					delay: vehicle.delay,
 					destinationName: vehicle.destinationName,
 					stopName: vehicle.stopName,
+					nextStopName: vehicle.nextStopName ?? null,
 					age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 					fixAt: Date.parse(vehicle.recordedAt),
 					speed: vehicle.speed ?? null,
 					theoretical: false,
 				}))
 				.filter((vehicle) => vehicle.age < GONE_S);
+			for (const vehicle of recent) {
+				const known = latest.get(vehicle.id);
+				if (!known || vehicle.fixAt > (known.fixAt ?? 0)) {
+					latest.set(vehicle.id, vehicle);
+				}
+			}
+			return [...latest.values()];
 		}
 		if (!(hourEntry instanceof Map)) {
 			return [];
@@ -340,6 +366,7 @@
 				delay,
 				destinationName: null,
 				stopName: null,
+				nextStopName: null,
 				age: null,
 				fixAt: null,
 				speed: null,
@@ -382,7 +409,8 @@
 			bearing: train.bearing,
 			delay: null,
 			destinationName: train.destination,
-			stopName: null,
+			stopName: train.stop,
+			nextStopName: train.nextStop,
 			age: null,
 			fixAt: null,
 			speed: null,
@@ -398,7 +426,7 @@
 		KINDS.map((kind) => ({
 			...kind,
 			count: candidates.filter((vehicle) => kindOf(vehicle.line) === kind.key).length,
-		})).filter((kind) => kind.count > 0),
+		})).filter((kind) => kind.count > 0 || hiddenKinds.includes(kind.key)),
 	);
 
 	const shown = $derived(
@@ -425,12 +453,12 @@
 				fixAt: vehicle.fixAt,
 				speed: vehicle.speed,
 				theoretical: vehicle.theoretical,
+				boat: BOAT_LINES.includes(vehicle.line),
 				color:
 					colorMode === 'delay'
 						? delayColor(vehicle.delay)
-						: (data.colors[vehicle.line]?.color ?? '#6b7280'),
-				textColor:
-					colorMode === 'delay' ? '#111827' : (data.colors[vehicle.line]?.text ?? '#ffffff'),
+						: (colors[vehicle.line]?.color ?? '#6b7280'),
+				textColor: colorMode === 'delay' ? '#111827' : (colors[vehicle.line]?.text ?? '#ffffff'),
 				aging: vehicle.age !== null && vehicle.age >= AGING_S,
 			}),
 		),
@@ -559,7 +587,7 @@
 			? underground.map(
 					(shape): MapShape => ({
 						line: shape.line,
-						color: data.colors[shape.line]?.color ?? '#6b7280',
+						color: colors[shape.line]?.color ?? '#6b7280',
 						width: shape.line.startsWith('F') ? 3 : 4,
 						routes: shape.routes,
 						stops: shape.stops,
@@ -577,7 +605,7 @@
 			return [
 				{
 					line,
-					color: data.colors[line]?.color ?? '#6b7280',
+					color: colors[line]?.color ?? '#6b7280',
 					width: KINDS.find((kind) => kind.key === kindOf(line))?.width ?? 2.5,
 					routes: shape.routes,
 					stops: shape.stops,
@@ -979,8 +1007,9 @@
 						<div class="flex min-w-0 items-center gap-2">
 							<span
 								class="shrink-0 rounded px-2 py-0.5 text-sm font-bold"
-								style:background={data.colors[selection.line]?.color ?? '#6b7280'}
-								style:color={data.colors[selection.line]?.text ?? '#ffffff'}>{selection.line}</span
+								style:background={colors[selection.line]?.color ?? '#6b7280'}
+								style:color={colors[selection.line]?.text ?? '#ffffff'}
+								>{lineLabel(selection.line)}</span
 							>
 							{#if selected}
 								<span class="truncate font-medium text-gray-900">
@@ -1000,6 +1029,12 @@
 						>
 					</div>
 					{#if selected?.theoretical}
+						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
+							<div class="flex justify-between gap-3">
+								<dt>Prochain arrêt</dt>
+								<dd class="text-right font-medium text-gray-900">{selected.nextStopName}</dd>
+							</div>
+						</dl>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
 							Position théorique, calculée d'après les horaires : TCL ne publie pas la position des
 							rames.
@@ -1031,6 +1066,12 @@
 									<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
 								</div>
 							{/if}
+							{#if selected.nextStopName}
+								<div class="flex justify-between gap-3">
+									<dt>Prochain arrêt</dt>
+									<dd class="text-right font-medium text-gray-900">{selected.nextStopName}</dd>
+								</div>
+							{/if}
 							<div class="flex justify-between gap-3">
 								<dt>Véhicule</dt>
 								<dd class="font-medium text-gray-900 tabular-nums">n° {selected.number}</dd>
@@ -1042,7 +1083,9 @@
 					<div
 						class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs"
 					>
-						<span class="text-gray-500">Seule la ligne {selection.line} est affichée.</span>
+						<span class="text-gray-500">
+							Seule la ligne {lineLabel(selection.line)} est affichée.
+						</span>
 						<a
 							class="font-medium text-brand-navy underline-offset-2 hover:underline"
 							href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
@@ -1114,8 +1157,8 @@
 							{#each sheet.lines as line (line)}
 								<span
 									class="rounded px-1.5 py-0.5 text-xs font-bold"
-									style:background={data.colors[line]?.color ?? '#6b7280'}
-									style:color={data.colors[line]?.text ?? '#ffffff'}>{line}</span
+									style:background={colors[line]?.color ?? '#6b7280'}
+									style:color={colors[line]?.text ?? '#ffffff'}>{lineLabel(line)}</span
 								>
 							{/each}
 						</div>
@@ -1133,8 +1176,9 @@
 									<li class="flex items-center gap-2 text-xs">
 										<span
 											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
-											style:background={data.colors[item.line]?.color ?? '#6b7280'}
-											style:color={data.colors[item.line]?.text ?? '#ffffff'}>{item.line}</span
+											style:background={colors[item.line]?.color ?? '#6b7280'}
+											style:color={colors[item.line]?.text ?? '#ffffff'}
+											>{lineLabel(item.line)}</span
 										>
 										<span class="min-w-0 flex-1 truncate text-gray-700">{item.destination}</span>
 										<span
@@ -1168,8 +1212,8 @@
 									<li class="flex items-center gap-2 text-xs">
 										<span
 											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
-											style:background={data.colors[row.line]?.color ?? '#6b7280'}
-											style:color={data.colors[row.line]?.text ?? '#ffffff'}>{row.line}</span
+											style:background={colors[row.line]?.color ?? '#6b7280'}
+											style:color={colors[row.line]?.text ?? '#ffffff'}>{lineLabel(row.line)}</span
 										>
 										<span class="min-w-0 flex-1 truncate text-gray-700">
 											{row.destination ??
