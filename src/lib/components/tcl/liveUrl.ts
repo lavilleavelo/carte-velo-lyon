@@ -5,13 +5,24 @@ export type LiveUrlState = {
 	delay: string | null;
 	vehicle: { id: string; line: string } | null;
 	hidden: string[];
+	traces: string[];
 	colorMode: 'line' | 'delay';
 	motion: 'estimate' | 'last';
 	day: string | null;
 	minute: number | null;
 };
 
-const MANAGED = ['arret', 'retards', 'vehicule', 'masquer', 'couleur', 'position', 'jour', 'heure'];
+const MANAGED = [
+	'arret',
+	'retards',
+	'vehicule',
+	'masquer',
+	'traces',
+	'couleur',
+	'position',
+	'jour',
+	'heure',
+];
 const TRAIN = 'rame';
 
 function readStop(value: string | null): number | null {
@@ -81,6 +92,7 @@ export function readLiveSearch(params: URLSearchParams): LiveUrlState {
 		delay: stop === null ? null : readDelay(params.get('retards')),
 		vehicle: readVehicle(params.get('vehicule')),
 		hidden: [...new Set(params.getAll('masquer'))],
+		traces: [...new Set(params.getAll('traces'))],
 		colorMode: params.get('couleur') === 'retard' ? 'delay' : 'line',
 		motion: params.get('position') === 'derniere' ? 'last' : 'estimate',
 		day: validDay,
@@ -106,6 +118,9 @@ export function liveSearch(current: URLSearchParams, state: LiveUrlState): strin
 	}
 	for (const kind of state.hidden) {
 		params.append('masquer', kind);
+	}
+	for (const kind of state.traces) {
+		params.append('traces', kind);
 	}
 	if (state.colorMode === 'delay') {
 		params.set('couleur', 'retard');

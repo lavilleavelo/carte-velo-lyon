@@ -1,5 +1,6 @@
 <script lang="ts">
 	import TclLiveMap, {
+		type MapLine,
 		type MapShape,
 		type MapStop,
 		type MapVehicle,
@@ -10,6 +11,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
@@ -34,7 +36,7 @@
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
 	import { untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -65,6 +67,7 @@
 		stops: MapShape['stops'];
 	};
 	type KindKey = 'metro' | 'tram' | 'boat' | 'strong' | 'bus';
+	type TraceKey = 'tram' | 'strong' | 'bus';
 	type StopSheet = {
 		id: number;
 		name: string;
@@ -103,7 +106,14 @@
 		{ key: 'bus', label: 'Autres bus', width: 2.5 },
 	];
 
+	const TRACE_KINDS: { key: TraceKey; label: string; width: number }[] = [
+		{ key: 'tram', label: 'Trams', width: 3.5 },
+		{ key: 'strong', label: 'Lignes C et TB', width: 2.5 },
+		{ key: 'bus', label: 'Autres bus', width: 1.5 },
+	];
+
 	const UNKNOWN = '#d1d5db';
+	const FALLBACK_COLOR = '#6b7280';
 	const AGING_S = 90;
 	const GONE_S = 150;
 	const FEED_LATE_S = 60;
@@ -113,6 +123,7 @@
 	const STOP_REFRESH_MS = 30_000;
 	const UNDERGROUND_REFRESH_MS = 120_000;
 	const MAX_SHAPE_LINES = 4;
+	const TRACE_CHUNK = 200;
 	const URL_SYNC_MS = 250;
 	const HOVER_SHAPE_DELAY_MS = 120;
 
@@ -228,6 +239,10 @@
 		return KINDS.map((kind) => kind.key).filter((key) => state.hidden.includes(key));
 	}
 
+	function tracesOf(state: LiveUrlState): TraceKey[] {
+		return TRACE_KINDS.map((kind) => kind.key).filter((key) => state.traces.includes(key));
+	}
+
 	let mode = $state<'live' | 'replay'>(dayOf(requested) === null ? 'live' : 'replay');
 	let replaySeen = dayOf(requested) !== null;
 	let colorMode = $state<'line' | 'delay'>(requested.colorMode);
@@ -236,6 +251,7 @@
 	let hoverId = $state<string | null>(null);
 	let hoverShapeLine = $state<string | null>(null);
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
+	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
 	let chosenDay = $state<string | null>(dayOf(requested));
 	const day = $derived<string | null>(
 		data.replay.some((item) => item.day === chosenDay)
@@ -250,6 +266,7 @@
 	let clockOffset = $state(0);
 	let paths = $state.raw(new Map<string, RoutePath[]>());
 	const requestedTraces = new Set<string>();
+	const loadedTraces = new SvelteSet<string>();
 	let panelOpen = $state(true);
 	let undergroundTrips = $state.raw<UndergroundTrip[]>([]);
 	let allStops = $state.raw<MapStop[]>([]);
@@ -281,6 +298,7 @@
 				delay: openDelay,
 				vehicle: selection,
 				hidden: hiddenKinds,
+				traces: tracedKinds,
 				colorMode,
 				motion,
 				day: mode === 'replay' ? day : null,
@@ -566,16 +584,37 @@
 		),
 	);
 
-	$effect(() => {
-		const wanted = [
-			...new Set([
-				...everyone.map((vehicle) => vehicle.line),
-				...(showUnderground ? UNDERGROUND_LINES : []),
-			]),
-		].filter((line) => !requestedTraces.has(line));
-		if (wanted.length === 0) {
-			return;
-		}
+	const traceKinds = $derived(
+		TRACE_KINDS.map((kind) => {
+			const lines = data.network[kind.key];
+			const active = tracedKinds.includes(kind.key);
+			return {
+				...kind,
+				lines,
+				active,
+				loading: active && lines.some((line) => !loadedTraces.has(line)),
+			};
+		}).filter((kind) => kind.lines.length > 0),
+	);
+
+	const network = $derived(
+		selection
+			? []
+			: traceKinds
+					.filter((kind) => kind.active)
+					.flatMap((kind) =>
+						kind.lines.map((line): MapLine => {
+							const color = colors[line]?.color ?? FALLBACK_COLOR;
+							return {
+								line,
+								color: color.toLowerCase() === '#ffffff' ? FALLBACK_COLOR : color,
+								width: kind.width,
+							};
+						}),
+					),
+	);
+
+	function loadTraces(wanted: string[]) {
 		for (const line of wanted) {
 			requestedTraces.add(line);
 		}
@@ -610,12 +649,28 @@
 					}
 				}
 				paths = next;
+				for (const line of wanted) {
+					loadedTraces.add(line);
+				}
 			})
 			.catch(() => {
 				for (const line of wanted) {
 					requestedTraces.delete(line);
 				}
 			});
+	}
+
+	$effect(() => {
+		const wanted = [
+			...new Set([
+				...everyone.map((vehicle) => vehicle.line),
+				...(showUnderground ? UNDERGROUND_LINES : []),
+				...traceKinds.filter((kind) => kind.active).flatMap((kind) => kind.lines),
+			]),
+		].filter((line) => !requestedTraces.has(line));
+		for (let start = 0; start < wanted.length; start += TRACE_CHUNK) {
+			loadTraces(wanted.slice(start, start + TRACE_CHUNK));
+		}
 	});
 
 	const shapeLines = $derived(
@@ -820,6 +875,7 @@
 		colorMode = state.colorMode;
 		motion = state.motion;
 		hiddenKinds = kindsOf(state);
+		tracedKinds = tracesOf(state);
 		selection = state.vehicle;
 		chooseStop(state.stop);
 		openDelay = state.delay;
@@ -885,6 +941,12 @@
 		hiddenKinds = hiddenKinds.includes(key)
 			? hiddenKinds.filter((item) => item !== key)
 			: [...hiddenKinds, key];
+	}
+
+	function toggleTrace(key: TraceKey) {
+		tracedKinds = tracedKinds.includes(key)
+			? tracedKinds.filter((item) => item !== key)
+			: [...tracedKinds, key];
 	}
 
 	function showEverything() {
@@ -1020,6 +1082,38 @@
 			{/if}
 		</div>
 
+		{#if traceKinds.length > 0}
+			<div>
+				<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+					Tracé des lignes
+				</h2>
+				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tracé des lignes">
+					{#each traceKinds as kind (kind.key)}
+						<button
+							type="button"
+							class={[
+								'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none',
+								kind.active
+									? 'border-brand-navy bg-brand-navy/5 text-brand-navy'
+									: 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50',
+							]}
+							aria-pressed={kind.active}
+							aria-busy={kind.loading}
+							onclick={() => toggleTrace(kind.key)}
+						>
+							{#if kind.loading}
+								<LoaderCircle size={14} class="animate-spin motion-reduce:animate-none" />
+							{:else}
+								<span class="w-3.5 rounded-full bg-current" style:height={`${kind.width + 0.5}px`}
+								></span>
+							{/if}
+							{kind.label}
+						</button>
+					{/each}
+				</div>
+			</div>
+		{/if}
+
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 				Position des véhicules
@@ -1139,6 +1233,7 @@
 				vehicles={mapVehicles}
 				{shapes}
 				{baseShapes}
+				{network}
 				stops={allStops}
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}

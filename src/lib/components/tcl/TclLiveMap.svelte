@@ -31,6 +31,8 @@
 		stops: { id: number; name: string; lat: number; lon: number; end?: boolean }[];
 	};
 
+	export type MapLine = { line: string; color: string; width: number };
+
 	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
 </script>
 
@@ -64,6 +66,7 @@
 		vehicles: MapVehicle[];
 		shapes?: MapShape[];
 		baseShapes?: MapShape[];
+		network?: MapLine[];
 		stops?: MapStop[];
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		hoverShape?: MapShape | null;
@@ -93,6 +96,7 @@
 		vehicles,
 		shapes = [],
 		baseShapes = [],
+		network = [],
 		stops = [],
 		selectedStop = null,
 		hoverShape = null,
@@ -209,6 +213,20 @@
 		},
 	};
 	const isEnd = ['==', ['get', 'end'], 1] as maplibregl.ExpressionSpecification;
+
+	function networkWidth(casing: number) {
+		return [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			10,
+			['+', ['*', ['get', 'width'], 0.5], casing],
+			14,
+			['+', ['get', 'width'], casing],
+			17,
+			['+', ['*', ['get', 'width'], 1.6], casing],
+		] as maplibregl.ExpressionSpecification;
+	}
 
 	const radius = [
 		'interpolate',
@@ -858,6 +876,19 @@
 					),
 	});
 
+	const networkData = $derived({
+		type: 'FeatureCollection' as const,
+		features: network.flatMap((item) =>
+			PATH_DIRECTIONS.flatMap((direction) => paths.get(`${item.line}|${direction}`) ?? []).map(
+				(path) => ({
+					type: 'Feature' as const,
+					properties: { line: item.line, color: item.color, width: item.width },
+					geometry: { type: 'LineString' as const, coordinates: pathCoordinates(path) },
+				}),
+			),
+		),
+	});
+
 	const hoverStopData = $derived(
 		stopFeatures(hoverLine !== null && hoverShape?.line === hoverLine ? [hoverShape] : []),
 	);
@@ -1127,6 +1158,49 @@
 	{#each orbitImages as item (item.id)}
 		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
 	{/each}
+	<GeoJSONSource id="tcl-live-network" data={networkData}>
+		<LineLayer
+			id="tcl-live-network-casing"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': '#ffffff',
+				'line-width': networkWidth(1.5),
+				'line-opacity': 0.8,
+			}}
+		/>
+		<LineLayer
+			id="tcl-live-network-line"
+			layout={{
+				'line-cap': 'round',
+				'line-join': 'round',
+				'line-sort-key': ['get', 'width'],
+			}}
+			paint={{
+				'line-color': ['get', 'color'],
+				'line-width': networkWidth(0),
+				'line-opacity': 0.75,
+			}}
+		/>
+		<SymbolLayer
+			id="tcl-live-network-label"
+			minzoom={12.5}
+			layout={{
+				'symbol-placement': 'line',
+				'symbol-spacing': 320,
+				'text-field': ['get', 'line'],
+				'text-font': ['Noto Sans Bold'],
+				'text-size': ['interpolate', ['linear'], ['zoom'], 12.5, 9.5, 16, 12],
+				'text-rotation-alignment': 'viewport',
+				'text-padding': 6,
+				'symbol-sort-key': ['-', 0, ['get', 'width']],
+			}}
+			paint={{
+				'text-color': ['get', 'color'],
+				'text-halo-color': '#ffffff',
+				'text-halo-width': 2,
+			}}
+		/>
+	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-base-routes" data={baseRouteData}>
 		<LineLayer
 			id="tcl-live-base-routes-casing"
@@ -1147,7 +1221,7 @@
 			}}
 		/>
 	</GeoJSONSource>
-	<MapLabels show={baseLabels} beforeId="tcl-live-base-routes-casing" />
+	<MapLabels show={baseLabels} beforeId="tcl-live-network-casing" />
 	<GeoJSONSource id="tcl-live-all-stops" data={allStopData}>
 		<CircleLayer
 			id="tcl-live-all-stops-circle"
