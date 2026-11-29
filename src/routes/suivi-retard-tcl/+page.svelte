@@ -121,6 +121,7 @@
 		],
 	};
 	const NEUTRAL = '#d1d5db';
+	const RELIEF_GROUND = '#7cc5a1';
 
 	const COLUMN_LABELS: Record<string, string> = {
 		selection: 'sélection',
@@ -187,6 +188,7 @@
 	let metric = $state<Metric>('median');
 	let mapPeriod = $state<'before' | 'after'>('before');
 	let mapMetric = $state<'spent' | 'lost'>('spent');
+	let mapView = $state<'squares' | 'relief'>('squares');
 	let liveFeeds = $state.raw<typeof report.collector.feeds | null>(null);
 	let requestedTab = $state(page.url.searchParams.get('vue'));
 	let filtersOpen = $state(false);
@@ -509,6 +511,17 @@
 	);
 	const mapCells = $derived(report.cells[mapPeriod]);
 	const shownPeriod = $derived<Period>(hasAfter ? mapPeriod : 'before');
+	const relief = $derived(mapView === 'relief' && report.ridges.length > 0);
+	const mapRidges = $derived(
+		report.ridges.map((ridge) => ({
+			key: ridge.key,
+			line: ridge.line,
+			headsign: ridge.headsign,
+			points: ridge.points,
+			stops: ridge.stops,
+			values: ridge.values[shownPeriod],
+		})),
+	);
 	const profileRoutes = $derived(
 		report.profiles.map((route) => ({
 			key: route.key,
@@ -617,10 +630,11 @@
 	bins: { min: number; color: string; label: string }[],
 	neutral: string,
 	unit: string,
+	swatch: string = NEUTRAL,
 )}
 	<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-700">
 		<span class="flex items-center gap-1.5">
-			<span class="size-3 rounded-[2px]" style:background={NEUTRAL}></span>
+			<span class="size-3 rounded-[2px]" style:background={swatch}></span>
 			{neutral}
 		</span>
 		{#each bins as bin (bin.min)}
@@ -647,6 +661,17 @@
 {/snippet}
 
 {#snippet mapToggles()}
+	{#if report.ridges.length > 0}
+		<TclToggle
+			label="Vue de la carte"
+			options={[
+				{ key: 'squares', label: 'Carrés' },
+				{ key: 'relief', label: 'Relief 3D' },
+			]}
+			value={mapView}
+			onChange={(key) => (mapView = key as 'squares' | 'relief')}
+		/>
+	{/if}
 	<TclToggle
 		label="Mesure affichée"
 		options={[
@@ -1210,9 +1235,15 @@
 		<TclSection title="Où les véhicules perdent du temps">
 			{#snippet intro()}
 				<p>
-					{mapMetric === 'spent'
-						? 'Plus un carré est foncé, plus les véhicules y passent de temps.'
-						: 'Plus un carré est foncé, plus les véhicules y prennent de retard sur l’horaire.'}
+					{#if relief}
+						{mapMetric === 'spent'
+							? 'Plus le relief est haut le long d’une ligne, plus les véhicules y passent de temps.'
+							: 'Plus le relief est haut le long d’une ligne, plus les véhicules y prennent de retard sur l’horaire.'}
+					{:else}
+						{mapMetric === 'spent'
+							? 'Plus un carré est foncé, plus les véhicules y passent de temps.'
+							: 'Plus un carré est foncé, plus les véhicules y prennent de retard sur l’horaire.'}
+					{/if}
 					{report.showRoutes
 						? 'Cliquez sur deux arrêts (points blancs) pour mesurer le trajet entre eux.'
 						: 'Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.'}
@@ -1241,6 +1272,19 @@
 					un coin y reste moins longtemps. Il se compare donc d'une période à l'autre pour un même
 					carré, pas d'un carré à l'autre.
 				</p>
+				{#if report.ridges.length > 0}
+					<p>
+						La vue «&nbsp;Relief 3D&nbsp;» reprend les deux mesures le long du tracé de chaque
+						ligne, par pas de 25 m et pour chaque sens. La durée et la variation du retard entre
+						deux positions sont réparties sur la portion de tracé parcourue entre elles : un
+						véhicule à l'arrêt concentre son temps là où il se trouve, un véhicule qui roule l'étale
+						sur 100 à 250 m. La hauteur donne la valeur moyenne par passage, ramenée à 100 m de
+						tracé, et le relief reste à plat sous le premier seuil de la légende. Seul le parcours
+						le plus fréquent de chaque ligne est mesuré, et les 150 m qui précèdent ou suivent un
+						terminus sont ignorés car les véhicules y attendent leur départ. Les jours sans relevé
+						le long du tracé reprennent les carrés de 100 m.
+					</p>
+				{/if}
 				<p>
 					Avec un sens choisi dans les filtres, seuls les passages des véhicules qui roulent dans ce
 					sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Avec
@@ -1249,8 +1293,8 @@
 					départ, et de même pour les trois autres orientations.
 				</p>
 				<p>
-					Un carré n'apparaît que s'il a été traversé au moins {report.minJourneys} fois. Survolez un
-					carré pour voir ses deux valeurs et le nombre de passages.
+					Un carré ou un tronçon du relief n'apparaît que s'il a été traversé au moins
+					{report.minJourneys} fois. Survolez-le pour voir ses deux valeurs et le nombre de passages.
 				</p>
 			{/snippet}
 			<div
@@ -1275,11 +1319,30 @@
 							{fromStop}
 							{toStop}
 							focus={mapFocus}
+							{relief}
+							ridges={mapRidges}
+							groundColor={RELIEF_GROUND}
 							onStopClick={chooseStop}
 							onStopHover={(id) => (mapStop = id)}
 						/>
 					</div>
-					{#if mapMetric === 'spent'}
+					{#if relief}
+						{#if mapMetric === 'spent'}
+							{@render legend(
+								SPENT_BINS,
+								'moins de 15 s',
+								'passées aux 100 m, par passage',
+								RELIEF_GROUND,
+							)}
+						{:else}
+							{@render legend(
+								MAP_BINS,
+								'aucun retard pris',
+								'de retard pris aux 100 m, par passage',
+								RELIEF_GROUND,
+							)}
+						{/if}
+					{:else if mapMetric === 'spent'}
 						{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
 					{:else}
 						{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}

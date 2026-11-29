@@ -7,10 +7,12 @@
 		LineLayer,
 		CircleLayer,
 		SymbolLayer,
+		NavigationControl,
 		Popup,
 	} from 'svelte-maplibre-gl';
 	import * as maplibregl from 'maplibre-gl';
 	import { untrack } from 'svelte';
+	import TclRidgeLayer, { type RidgeHit } from './TclRidgeLayer.svelte';
 
 	type Cell = [latIndex: number, lonIndex: number, journeys: number, lost: number, spent: number];
 
@@ -23,6 +25,19 @@
 				| { type: 'MultiLineString'; coordinates: [number, number][][] }
 				| { type: 'LineString'; coordinates: [number, number][] };
 		}[];
+	};
+
+	type Ridge = {
+		key: string;
+		line: string;
+		headsign: string;
+		points: number[];
+		stops: { name: string; bin: number }[];
+		values: {
+			passes: number[];
+			lost: (number | null)[];
+			spent: (number | null)[];
+		} | null;
 	};
 
 	interface Props {
@@ -41,6 +56,9 @@
 			segment: [number, number][] | null;
 			stops: { name: string; lat: number; lon: number }[];
 		} | null;
+		relief?: boolean;
+		ridges?: Ridge[];
+		groundColor?: string;
 		onStopClick?: (id: number) => void;
 		onStopHover?: (id: number | null) => void;
 	}
@@ -57,11 +75,16 @@
 		fromStop = null,
 		toStop = null,
 		focus = null,
+		relief = false,
+		ridges = [],
+		groundColor = '#7cc5a1',
 		onStopClick,
 		onStopHover,
 	}: Props = $props();
 
 	const FOCUS = '#2563eb';
+	const RELIEF_CAMERA = { pitch: 55, bearing: -17 };
+	const FLAT_CAMERA = { pitch: 0, bearing: 0 };
 
 	const LOCALE = {
 		'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer sur la carte',
@@ -171,6 +194,99 @@
 		}),
 	});
 
+	const ridgeShapes = $derived(
+		ridges.map((ridge) => {
+			const positions: [number, number][] = [];
+			let lon = 0;
+			let lat = 0;
+			for (let index = 0; index < ridge.points.length; index += 2) {
+				lon += ridge.points[index];
+				lat += ridge.points[index + 1];
+				positions.push([lon / 1e5, lat / 1e5]);
+			}
+			return { ridge, positions };
+		}),
+	);
+
+	const ridgeLines = $derived(
+		ridgeShapes.flatMap(({ ridge, positions }) =>
+			ridge.values ? [{ key: ridge.key, positions, values: ridge.values[metric] }] : [],
+		),
+	);
+
+	const ridgeRamp = $derived([
+		{ value: bins[0].min, color: groundColor },
+		...bins.map((bin, index) => ({
+			value: index < bins.length - 1 ? (bin.min + bins[index + 1].min) / 2 : bin.min,
+			color: bin.color,
+		})),
+	]);
+
+	const ridgeBase = $derived({
+		type: 'FeatureCollection' as const,
+		features: ridgeLines.flatMap((line) => {
+			const runs: [number, number][][] = [];
+			let run: [number, number][] = [];
+			line.values.forEach((value, bin) => {
+				if (value !== null) {
+					run.push(line.positions[bin]);
+				} else if (run.length > 0) {
+					runs.push(run);
+					run = [];
+				}
+			});
+			runs.push(run);
+			return runs
+				.filter((positions) => positions.length > 1)
+				.map((positions) => ({
+					type: 'Feature' as const,
+					properties: {},
+					geometry: { type: 'LineString' as const, coordinates: positions },
+				}));
+		}),
+	});
+
+	let ridgeHit = $state.raw<RidgeHit | null>(null);
+
+	const ridgeInfo = $derived.by(() => {
+		const hit = ridgeHit;
+		const shape = hit ? ridgeShapes.find((item) => item.ridge.key === hit.key) : undefined;
+		const values = shape?.ridge.values;
+		if (!hit || !shape || !values) {
+			return null;
+		}
+		const { stops } = shape.ridge;
+		const next = stops.findIndex((stop) => stop.bin > hit.bin);
+		return {
+			lngLat: hit.lngLat,
+			position: shape.positions[hit.bin],
+			line: shape.ridge.line,
+			headsign: shape.ridge.headsign,
+			from: next > 0 ? stops[next - 1].name : null,
+			to: next > 0 ? stops[next].name : null,
+			lost: values.lost[hit.bin],
+			spent: values.spent[hit.bin],
+			passes: values.passes[hit.bin],
+		};
+	});
+
+	const ridgeMarker = $derived({
+		type: 'FeatureCollection' as const,
+		features: ridgeInfo
+			? [
+					{
+						type: 'Feature' as const,
+						properties: {},
+						geometry: { type: 'Point' as const, coordinates: ridgeInfo.position },
+					},
+				]
+			: [],
+	});
+
+	function seconds(value: number): string {
+		return `${value.toLocaleString('fr-FR', { maximumFractionDigits: Math.abs(value) < 10 ? 1 : 0 })} s`;
+	}
+
 	const fillColor = $derived([
 		'step',
 		['get', metric],
@@ -197,7 +313,12 @@
 			}
 		}
 		if (!bounds.isEmpty()) {
-			target.fitBounds(bounds, { padding: 32, maxZoom: 15, duration: 600 });
+			target.fitBounds(bounds, {
+				padding: 32,
+				maxZoom: 15,
+				duration: 600,
+				...(relief ? RELIEF_CAMERA : FLAT_CAMERA),
+			});
 		}
 	}
 
@@ -206,6 +327,18 @@
 		void fitKey;
 		if (target) {
 			untrack(() => fitView(target));
+		}
+	});
+
+	let tilted = false;
+
+	$effect(() => {
+		const target = map;
+		const wanted = relief;
+		if (target && wanted !== tilted) {
+			tilted = wanted;
+			hovered = null;
+			target.easeTo({ ...(wanted ? RELIEF_CAMERA : FLAT_CAMERA), duration: 800 });
 		}
 	});
 
@@ -259,19 +392,26 @@
 	zoom={13}
 	minZoom={10}
 	maxZoom={18}
+	maxPitch={70}
 	cooperativeGestures
+	canvasContextAttributes={{ antialias: true }}
 	locale={LOCALE}
 	class="h-[60dvh] max-h-[620px] min-h-[360px] w-full rounded-lg"
 >
+	{#if relief}
+		<NavigationControl position="top-right" visualizePitch />
+	{/if}
 	<GeoJSONSource id="tcl-delay-cells" data={geojson}>
 		<FillLayer
 			id="tcl-delay-cells-fill"
+			layout={{ visibility: relief ? 'none' : 'visible' }}
 			paint={{ 'fill-color': fillColor, 'fill-opacity': 0.8 }}
 			{onmousemove}
 			onmouseleave={() => (hovered = null)}
 		/>
 		<LineLayer
 			id="tcl-delay-cells-outline"
+			layout={{ visibility: relief ? 'none' : 'visible' }}
 			paint={{ 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.8 }}
 		/>
 	</GeoJSONSource>
@@ -284,7 +424,7 @@
 		<LineLayer
 			id="tcl-routes-line"
 			layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-			paint={{ 'line-color': '#1e293b', 'line-width': 1.5 }}
+			paint={{ 'line-color': relief ? '#94a3b8' : '#1e293b', 'line-width': 1.5 }}
 		/>
 		<SymbolLayer
 			id="tcl-routes-label"
@@ -298,6 +438,37 @@
 			paint={{ 'text-color': '#1e293b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
+	<GeoJSONSource
+		id="tcl-ridge-base"
+		data={relief ? ridgeBase : { type: 'FeatureCollection', features: [] }}
+	>
+		<LineLayer
+			id="tcl-ridge-base-line"
+			layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+			paint={{ 'line-color': groundColor, 'line-width': 3, 'line-offset': 3 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-ridge-marker" data={ridgeMarker}>
+		<CircleLayer
+			id="tcl-ridge-marker-circle"
+			paint={{
+				'circle-radius': 5,
+				'circle-color': '#ffffff',
+				'circle-stroke-color': FOCUS,
+				'circle-stroke-width': 3,
+			}}
+		/>
+	</GeoJSONSource>
+	{#if relief && map}
+		<TclRidgeLayer
+			{map}
+			lines={ridgeLines}
+			ramp={ridgeRamp}
+			peak={bins[bins.length - 1].min}
+			beforeId="tcl-ridge-marker-circle"
+			onHover={(hit) => (ridgeHit = hit)}
+		/>
+	{/if}
 	<GeoJSONSource id="tcl-stops" data={stopFeatures}>
 		<CircleLayer
 			id="tcl-stops-circle"
@@ -378,6 +549,30 @@
 	{#if hoveredStop}
 		<Popup lnglat={hoveredStop.lngLat} closeButton={false} closeOnClick={false} offset={10}>
 			<div class="p-1 text-xs font-semibold">{hoveredStop.name}</div>
+		</Popup>
+	{:else if ridgeInfo}
+		<Popup lnglat={ridgeInfo.lngLat} closeButton={false} closeOnClick={false} offset={14}>
+			<div class="space-y-1 p-1 text-xs">
+				<div class="font-semibold">
+					{ridgeInfo.line} vers {ridgeInfo.headsign}
+				</div>
+				{#if ridgeInfo.from && ridgeInfo.to}
+					<div class="text-gray-600">entre {ridgeInfo.from} et {ridgeInfo.to}</div>
+				{/if}
+				{#if ridgeInfo.spent !== null && ridgeInfo.lost !== null}
+					<div class={metric === 'spent' ? 'font-semibold' : 'text-gray-600'}>
+						{seconds(ridgeInfo.spent)} passées aux 100 m
+					</div>
+					<div class={metric === 'lost' ? 'font-semibold' : 'text-gray-600'}>
+						{ridgeInfo.lost > 0
+							? `${seconds(ridgeInfo.lost)} de retard pris aux 100 m`
+							: `${seconds(-ridgeInfo.lost)} regagnées aux 100 m`}
+					</div>
+				{/if}
+				<div class="text-gray-600">
+					{ridgeInfo.passes.toLocaleString('fr-FR')} passages
+				</div>
+			</div>
 		</Popup>
 	{:else if hovered}
 		<Popup lnglat={hovered.lngLat} closeButton={false} closeOnClick={false} offset={12}>
