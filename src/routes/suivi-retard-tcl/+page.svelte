@@ -179,7 +179,7 @@
 	let mapStop = $state<number | null>(null);
 	let followingSegment = false;
 
-	const docked = new MediaQuery('(min-width: 64rem) and (min-height: 47.5rem)');
+	const docked = new MediaQuery('(min-width: 64rem) and (min-height: 35rem)');
 
 	afterNavigate(({ to }) => {
 		requestedTab = to?.url.searchParams.get('vue') ?? null;
@@ -1059,9 +1059,6 @@
 						: 'Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.'}
 				</p>
 			{/snippet}
-			{#snippet actions()}
-				{@render mapToggles()}
-			{/snippet}
 			{#snippet explain()}
 				<p>
 					Chaque carré mesure environ 100 m. «&nbsp;Temps passé&nbsp;» est le temps moyen qu'un
@@ -1091,114 +1088,119 @@
 				</p>
 			{/snippet}
 			<div
-				bind:this={mapDock}
-				class={['scroll-mt-40', report.profiles.length > 0 && 'dock']}
+				class={[report.profiles.length > 0 && 'split']}
 				style:--bar={barHeight > 0 ? `${barHeight}px` : null}
+				style:--rows={report.profiles.length}
 			>
-				<div class="isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-					<TclDelayMap
-						cells={report.cells[shownPeriod]}
-						cellSize={report.cell}
-						bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
-						neutralColor={NEUTRAL}
-						metric={mapMetric}
-						routes={report.routes}
-						fitKey={report.selection.key}
-						stops={report.stops}
-						{fromStop}
-						{toStop}
-						focus={mapFocus}
-						onStopClick={chooseStop}
-						onStopHover={(id) => (mapStop = id)}
-					/>
-				</div>
-			</div>
-			{#if mapMetric === 'spent'}
-				{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
-			{:else}
-				{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
-			{/if}
-			{#if mapCells.length === 0}
-				<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
-			{/if}
-
-			{#if report.profiles.length > 0}
-				<div class="mt-8">
-					<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-						<div class="min-w-0">
-							<h3 class="font-semibold text-gray-900 md:text-lg">
-								Arrêt par arrêt, le long de chaque ligne
-							</h3>
-							<p class="mt-1 max-w-3xl text-sm leading-relaxed text-gray-600">
-								Une ligne par trajet, de terminus à terminus.
-								{mapMetric === 'spent'
-									? 'Chaque barre donne le temps réel entre deux arrêts consécutifs, le trait le temps prévu par l’horaire.'
-									: 'La courbe donne le retard habituel à chaque arrêt : elle monte là où les véhicules prennent du retard.'}
-								Survolez ou touchez un tronçon pour le repérer sur la carte ; un clic l'épingle.
-							</p>
-						</div>
-						<div class="flex flex-wrap items-center gap-2">
-							{@render mapToggles()}
-						</div>
+				<div bind:this={mapDock} class="dock scroll-mt-40">
+					<div class="mb-2 flex flex-wrap items-center gap-2">
+						{@render mapToggles()}
 					</div>
-					<div class="mt-3">
-						<TclRouteProfiles
-							routes={profileRoutes}
-							mode={mapMetric}
-							period={shownPeriod}
-							compare={hasAfter}
-							colors={PERIOD_COLORS}
-							labels={rangeLabels}
-							format={formatDuration}
+					<div class="map isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+						<TclDelayMap
+							cells={report.cells[shownPeriod]}
+							cellSize={report.cell}
+							bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
+							neutralColor={NEUTRAL}
+							metric={mapMetric}
+							routes={report.routes}
+							fitKey={report.selection.key}
+							stops={report.stops}
 							{fromStop}
 							{toStop}
-							markedStop={mapStop}
-							locate={!docked.current}
-							topLimit={() =>
-								docked.current && mapDock ? mapDock.getBoundingClientRect().bottom : barHeight + 64}
-							onFocus={(focus) => (profileFocus = focus)}
-							onSelect={followSegment}
-							onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
+							focus={mapFocus}
+							onStopClick={chooseStop}
+							onStopHover={(id) => (mapStop = id)}
 						/>
 					</div>
-					<details class={[FOLD, 'mt-3 max-w-3xl bg-gray-50 py-2.5']}>
-						<summary
-							class="cursor-pointer list-none text-sm font-medium text-gray-800 group-open:mb-2 marker:hidden"
-						>
-							<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-							Comment lire ce graphique
-						</summary>
-						<div class="space-y-2 text-sm leading-relaxed text-gray-700">
-							<p>
-								Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
-								théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que soit la
-								distance qui les sépare. L'échelle des temps entre arrêts est la même pour tous les
-								trajets ; celle du retard s'adapte à chaque trajet.
-							</p>
-							<p>
-								Le temps réel est la médiane des temps mesurés par GPS entre les passages à deux
-								arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu est la
-								médiane des temps de l'horaire pour les mêmes courses. Le retard à un arrêt est la
-								médiane de l'écart entre l'heure de passage mesurée et l'heure prévue.
-							</p>
-							<p>
-								Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart de
-								moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se répètent
-								sur plusieurs tronçons de suite qui comptent.
-							</p>
-							<p>
-								Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au terminus
-								avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés. Une barre coupée
-								d'un trait blanc dépasse l'échelle.
-							</p>
-						</div>
-					</details>
+					{#if mapMetric === 'spent'}
+						{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
+					{:else}
+						{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
+					{/if}
+					{#if mapCells.length === 0}
+						<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
+					{/if}
 				</div>
-			{:else if report.showRoutes}
-				<p class="mt-6 text-sm text-gray-500">
-					Pas encore assez de passages mesurés aux arrêts pour tracer le détail arrêt par arrêt.
-				</p>
-			{/if}
+
+				{#if report.profiles.length > 0}
+					<div class="profiles mt-8">
+						<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+							<div class="min-w-0">
+								<h3 class="font-semibold text-gray-900 md:text-lg">
+									Arrêt par arrêt, le long de chaque ligne
+								</h3>
+								<p class="mt-1 max-w-3xl text-sm leading-relaxed text-gray-600">
+									Une ligne par trajet, de terminus à terminus.
+									{mapMetric === 'spent'
+										? 'Chaque barre donne le temps réel entre deux arrêts consécutifs, le trait le temps prévu par l’horaire.'
+										: 'La courbe donne le retard habituel à chaque arrêt : elle monte là où les véhicules prennent du retard.'}
+									Survolez ou touchez un tronçon pour le repérer sur la carte ; un clic l'épingle.
+								</p>
+							</div>
+							<div class="stacked flex flex-wrap items-center gap-2">
+								{@render mapToggles()}
+							</div>
+						</div>
+						<div class="mt-3">
+							<TclRouteProfiles
+								routes={profileRoutes}
+								mode={mapMetric}
+								period={shownPeriod}
+								compare={hasAfter}
+								colors={PERIOD_COLORS}
+								labels={rangeLabels}
+								format={formatDuration}
+								{fromStop}
+								{toStop}
+								markedStop={mapStop}
+								locate={!docked.current}
+								stickyLegend={docked.current}
+								topLimit={() => barHeight + 64}
+								onFocus={(focus) => (profileFocus = focus)}
+								onSelect={followSegment}
+								onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
+							/>
+						</div>
+						<details class={[FOLD, 'mt-3 max-w-3xl bg-gray-50 py-2.5']}>
+							<summary
+								class="cursor-pointer list-none text-sm font-medium text-gray-800 group-open:mb-2 marker:hidden"
+							>
+								<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+								Comment lire ce graphique
+							</summary>
+							<div class="space-y-2 text-sm leading-relaxed text-gray-700">
+								<p>
+									Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
+									théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que soit
+									la distance qui les sépare. L'échelle des temps entre arrêts est la même pour tous
+									les trajets ; celle du retard s'adapte à chaque trajet.
+								</p>
+								<p>
+									Le temps réel est la médiane des temps mesurés par GPS entre les passages à deux
+									arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu est la
+									médiane des temps de l'horaire pour les mêmes courses. Le retard à un arrêt est la
+									médiane de l'écart entre l'heure de passage mesurée et l'heure prévue.
+								</p>
+								<p>
+									Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart de
+									moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se répètent
+									sur plusieurs tronçons de suite qui comptent.
+								</p>
+								<p>
+									Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au
+									terminus avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés. Une
+									barre coupée d'un trait blanc dépasse l'échelle.
+								</p>
+							</div>
+						</details>
+					</div>
+				{:else if report.showRoutes}
+					<p class="mt-6 text-sm text-gray-500">
+						Pas encore assez de passages mesurés aux arrêts pour tracer le détail arrêt par arrêt.
+					</p>
+				{/if}
+			</div>
 		</TclSection>
 
 		{#if report.selection.lines !== null}
@@ -1712,19 +1714,42 @@
 </div>
 
 <style>
-	@media (min-width: 64rem) and (min-height: 47.5rem) {
-		.dock {
-			position: sticky;
-			top: calc(4rem + var(--bar, 6rem));
-			z-index: 10;
-			margin-block: -0.5rem;
-			padding-block: 0.5rem;
-			background: var(--background);
+	@media (min-width: 64rem) and (min-height: 35rem) {
+		.split {
+			display: grid;
+			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+			column-gap: 1.5rem;
+			align-items: start;
 		}
 
-		.dock :global(.maplibregl-map) {
-			height: clamp(22.5rem, calc(100dvh - 4rem - var(--bar, 6rem) - 15.5rem), 38.75rem);
+		.split > .profiles {
+			grid-area: 1 / 1;
+			margin-top: 0;
+		}
+
+		.split > .dock {
+			grid-area: 1 / 2;
+			position: sticky;
+			top: calc(4rem + var(--bar, 6rem) + 1rem);
+			display: flex;
+			flex-direction: column;
+			height: calc(100dvh - 4rem - var(--bar, 6rem) - 2rem);
+			max-height: clamp(30rem, calc(12.5rem + var(--rows, 8) * 9rem), 52rem);
+		}
+
+		.split > .dock > .map {
+			flex: 1;
+			min-height: 0;
+		}
+
+		.split > .dock :global(.maplibregl-map) {
+			height: 100%;
+			min-height: 0;
 			max-height: none;
+		}
+
+		.split .stacked {
+			display: none;
 		}
 	}
 </style>

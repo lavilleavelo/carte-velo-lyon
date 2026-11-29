@@ -29,6 +29,7 @@
 		toStop?: number | null;
 		markedStop?: number | null;
 		locate?: boolean;
+		stickyLegend?: boolean;
 		topLimit?: () => number;
 		onFocus?: (focus: ProfileFocus | null) => void;
 		onSelect?: (from: number, to: number) => void;
@@ -47,6 +48,7 @@
 		toStop = null,
 		markedStop = null,
 		locate = false,
+		stickyLegend = false,
 		topLimit,
 		onFocus,
 		onSelect,
@@ -73,6 +75,7 @@
 	let hoveredRow = $state<string | null>(null);
 	let frame = $state.raw({ row: 0, top: 0, bottom: 0, limit: 0, height: 0 });
 	let tipHeight = $state(230);
+	let legendHeight = $state(0);
 
 	const narrow = $derived(width < 560);
 	const left = $derived(narrow ? 40 : 50);
@@ -408,7 +411,7 @@
 			row: element.parentElement?.getBoundingClientRect().top ?? box.top,
 			top: box.top,
 			bottom: box.bottom,
-			limit: (topLimit?.() ?? 0) + 6,
+			limit: (topLimit?.() ?? 0) + (stickyLegend ? legendHeight : 0) + 6,
 			height: window.innerHeight,
 		};
 		return box;
@@ -491,7 +494,11 @@
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-xs" bind:clientWidth={width}>
 	<div
-		class="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-gray-100 px-3 py-2.5 text-xs text-gray-700 md:px-4"
+		class={[
+			'flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-t-xl border-b border-gray-100 bg-white px-3 py-2.5 text-xs text-gray-700 md:px-4',
+			stickyLegend && 'sticky top-[calc(4rem+var(--bar,6rem))] z-[4]',
+		]}
+		bind:clientHeight={legendHeight}
 	>
 		{#if mode === 'spent'}
 			{#if drawn.length > 1}
