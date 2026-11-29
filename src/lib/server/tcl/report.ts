@@ -38,6 +38,7 @@ const CROSSING_SLOT_MINUTES = [15, 30, 60];
 const CROSSING_SLOT_SAMPLES = 5;
 const CROSSING_SERVICE_HOURS = 18;
 const APPROACH = { quay: 'La Feuillée', street: 'Cordeliers' };
+const GRENETTE_SENS = 'est';
 const MAX_ROUTE_LINES = 8;
 const IGNORED_MIN_SHARE = 0.05;
 const BUCKET_COUNT = DELAY_BUCKETS.max - DELAY_BUCKETS.min + 1;
@@ -1020,7 +1021,10 @@ export async function buildTclReport(params: URLSearchParams) {
 	const db = getTclDb();
 	const grenette = studyLines();
 	const parsed = parseSelection(params.getAll('ligne'), grenette);
-	const resolved = resolveDirections(parsed.lines, params.get('sens'));
+	const resolved = resolveDirections(
+		parsed.lines,
+		params.get('sens') ?? (parsed.key === 'grenette' ? GRENETTE_SENS : null),
+	);
 	const sensOptions = directionOptions(parsed.lines);
 	const sensLabel = sensOptions.find((option) => option.value === resolved.sens)?.label;
 	const selection: Selection = {
@@ -1058,6 +1062,7 @@ export async function buildTclReport(params: URLSearchParams) {
 		hours,
 		dayType,
 		selection,
+		linesLabel: parsed.label,
 		grenette,
 		groups: lineGroups(),
 		cell: CELL,

@@ -884,8 +884,9 @@
 				>
 					<SlidersHorizontal class="size-4 shrink-0 text-gray-500" />
 					<span class="truncate">
-						{report.selection.label} · {windowOptions.find((item) => item.key === timeWindow)
-							?.label}{report.dayType === 'semaine'
+						{view === 'grenette' ? report.linesLabel : report.selection.label} · {windowOptions.find(
+							(item) => item.key === timeWindow,
+						)?.label}{report.dayType === 'semaine'
 							? ' · lun.–ven.'
 							: report.dayType === 'weekend'
 								? ' · week-end'
@@ -943,7 +944,7 @@
 							class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
 						/>
 					</span>
-				{:else if directionParam}
+				{:else if page.url.searchParams.has('sens')}
 					<input type="hidden" name="sens" value={directionParam} />
 				{/if}
 				<TclPeriodSelect {ranges} pinned={pinnedDates} {hasAfter} colors={PERIOD_COLORS} />
