@@ -10,6 +10,7 @@
 	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
+	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
@@ -1232,9 +1233,36 @@
 					<div class="profiles mt-8">
 						<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
 							<div class="min-w-0">
-								<h3 class="font-semibold text-gray-900 md:text-lg">
-									Arrêt par arrêt, le long de chaque ligne
-								</h3>
+								<div class="flex items-center gap-1">
+									<h3 class="font-semibold text-gray-900 md:text-lg">
+										Arrêt par arrêt, le long de chaque ligne
+									</h3>
+									<TclInfo title="Comment lire ce graphique">
+										<p>
+											Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
+											théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que
+											soit la distance qui les sépare. L'échelle des temps entre arrêts est la même
+											pour tous les trajets ; celle du retard s'adapte à chaque trajet.
+										</p>
+										<p>
+											Le temps réel est la médiane des temps mesurés par GPS entre les passages à
+											deux arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu
+											est la médiane des temps de l'horaire pour les mêmes courses. Le retard à un
+											arrêt est la médiane de l'écart entre l'heure de passage mesurée et l'heure
+											prévue.
+										</p>
+										<p>
+											Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart
+											de moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se
+											répètent sur plusieurs tronçons de suite qui comptent.
+										</p>
+										<p>
+											Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au
+											terminus avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés.
+											Une barre coupée d'un trait blanc dépasse l'échelle.
+										</p>
+									</TclInfo>
+								</div>
 								<p class="mt-1 max-w-3xl text-sm leading-relaxed text-gray-600">
 									Une ligne par trajet, de terminus à terminus.
 									{mapMetric === 'spent'
@@ -1267,38 +1295,6 @@
 								onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
 							/>
 						</div>
-						<details class={[FOLD, 'mt-3 max-w-3xl bg-gray-50 py-2.5']}>
-							<summary
-								class="cursor-pointer list-none text-sm font-medium text-gray-800 group-open:mb-2 marker:hidden"
-							>
-								<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-								Comment lire ce graphique
-							</summary>
-							<div class="space-y-2 text-sm leading-relaxed text-gray-700">
-								<p>
-									Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
-									théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que soit
-									la distance qui les sépare. L'échelle des temps entre arrêts est la même pour tous
-									les trajets ; celle du retard s'adapte à chaque trajet.
-								</p>
-								<p>
-									Le temps réel est la médiane des temps mesurés par GPS entre les passages à deux
-									arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu est la
-									médiane des temps de l'horaire pour les mêmes courses. Le retard à un arrêt est la
-									médiane de l'écart entre l'heure de passage mesurée et l'heure prévue.
-								</p>
-								<p>
-									Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart de
-									moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se répètent
-									sur plusieurs tronçons de suite qui comptent.
-								</p>
-								<p>
-									Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au
-									terminus avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés. Une
-									barre coupée d'un trait blanc dépasse l'échelle.
-								</p>
-							</div>
-						</details>
 					</div>
 				{:else if report.showRoutes}
 					<p class="mt-6 text-sm text-gray-500">
@@ -1839,7 +1835,7 @@
 			display: flex;
 			flex-direction: column;
 			height: calc(100dvh - 4rem - var(--bar, 6rem) - 2rem);
-			max-height: clamp(30rem, calc(12.5rem + var(--rows, 8) * 9rem), 52rem);
+			max-height: clamp(30rem, calc(9rem + var(--rows, 8) * 9rem), 52rem);
 		}
 
 		.split > .dock > .map {
