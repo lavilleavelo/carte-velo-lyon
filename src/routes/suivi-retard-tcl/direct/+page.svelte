@@ -5,14 +5,17 @@
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclLineSelect from '$lib/components/tcl/TclLineSelect.svelte';
+	import TclStopDelayDetail from '$lib/components/tcl/TclStopDelayDetail.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import {
 		UNDERGROUND_LINES,
@@ -61,12 +64,16 @@
 		history: {
 			days: number;
 			rows: {
+				stopId: number;
 				line: string;
 				direction: string;
 				destination: string | null;
 				n: number;
 				median: number;
 				late: number;
+				bins: number[];
+				week: { hour: number; n: number; median: number }[];
+				weekend: { hour: number; n: number; median: number }[];
 			}[];
 		};
 	};
@@ -82,14 +89,6 @@
 		{ key: 'bus', label: 'Autres bus', width: 2.5 },
 	];
 
-	const DELAY_BINS = [
-		{ max: -60, color: '#2563eb', label: 'en avance' },
-		{ max: 60, color: '#9ca3af', label: 'à l’heure' },
-		{ max: 180, color: '#fdba74', label: '1 à 3 min' },
-		{ max: 300, color: '#fb923c', label: '3 à 5 min' },
-		{ max: 600, color: '#ea580c', label: '5 à 10 min' },
-		{ max: Infinity, color: '#9a3412', label: '10 min et plus' },
-	];
 	const UNKNOWN = '#d1d5db';
 	const AGING_S = 90;
 	const GONE_S = 150;
@@ -114,6 +113,10 @@
 		timeZone: 'Europe/Paris',
 	});
 	const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
+	const parisWeekday = new Intl.DateTimeFormat('en-US', {
+		weekday: 'short',
+		timeZone: 'Europe/Paris',
+	});
 
 	function parisMinute(epochMs: number): number {
 		const [hours, minutes] = parisClock.format(epochMs).split(':').map(Number);
@@ -211,6 +214,7 @@
 	let stopId = $state<number | null>(null);
 	let stopHint = $state.raw<{ name: string; lat: number; lon: number } | null>(null);
 	let stopAttempt = $state(0);
+	let openDelay = $state<string | null>(null);
 	let sheet = $state.raw<StopSheet | 'loading' | 'missing' | 'error'>('loading');
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
@@ -225,6 +229,11 @@
 	const hourEntry = $derived(hourKey ? frames.get(hourKey) : undefined);
 	const lineFilter = $derived(data.lines ? new Set(data.lines) : null);
 	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
+	const hourStart = $derived(Math.floor(now / 3_600_000) * 3_600_000);
+	const currentHour = $derived(Math.floor(parisMinute(hourStart) / 60));
+	const today = $derived(
+		['Sat', 'Sun'].includes(parisWeekday.format(hourStart)) ? 'weekend' : 'week',
+	);
 
 	$effect(() => {
 		const timer = setInterval(() => (now = Date.now()), 1_000);
@@ -678,6 +687,14 @@
 					.flatMap((shape) => shape.stops)
 					.find((stop) => stop.id === id) ?? null);
 		stopId = id;
+		openDelay = null;
+	}
+
+	function reveal(node: HTMLElement) {
+		node.parentElement?.scrollIntoView({
+			block: 'nearest',
+			behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+		});
 	}
 
 	function waitLabel(at: number): string {
@@ -1217,31 +1234,67 @@
 						{#if sheet.history.rows.length === 0}
 							<p class="text-xs text-gray-600">Pas encore de passage mesuré à cet arrêt.</p>
 						{:else}
-							<ul class="space-y-1">
-								{#each sheet.history.rows as row, index (index)}
-									<li class="flex items-center gap-2 text-xs">
-										<span
-											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
-											style:background={colors[row.line]?.color ?? '#6b7280'}
-											style:color={colors[row.line]?.text ?? '#ffffff'}>{lineLabel(row.line)}</span
+							<ul>
+								{#each sheet.history.rows as row (`${row.stopId}|${row.line}|${row.direction}`)}
+									{@const key = `${row.stopId}|${row.line}|${row.direction}`}
+									{@const open = openDelay === key}
+									<li>
+										<button
+											type="button"
+											class="-mx-1 flex w-[calc(100%+0.5rem)] cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
+											aria-expanded={open}
+											onclick={() => (openDelay = open ? null : key)}
 										>
-										<span class="min-w-0 flex-1 truncate text-gray-700">
-											{row.destination ??
-												(row.direction === 'inbound' ? 'sens retour' : 'sens aller')}
-										</span>
-										<span class="shrink-0 text-right text-gray-900 tabular-nums">
-											{shiftLabel(row.median)}
-											<span class="text-gray-500">
-												· {Math.round(row.late * 100)}&nbsp;% &gt; 3 min
+											<span
+												class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
+												style:background={colors[row.line]?.color ?? '#6b7280'}
+												style:color={colors[row.line]?.text ?? '#ffffff'}
+												>{lineLabel(row.line)}</span
+											>
+											<span class="min-w-0 flex-1 truncate text-gray-700">
+												{row.destination ??
+													(row.direction === 'inbound' ? 'sens retour' : 'sens aller')}
 											</span>
-										</span>
+											<span class="shrink-0 text-right text-gray-900 tabular-nums">
+												{shiftLabel(row.median)}
+												<span class="text-gray-500">
+													· {Math.round(row.late * 100)}&nbsp;% &gt; 3 min
+												</span>
+											</span>
+											<ChevronDown
+												size={14}
+												class={[
+													'shrink-0 text-gray-400 transition-transform',
+													open && 'rotate-180',
+												]}
+											/>
+										</button>
+										{#if open}
+											<div
+												class="mt-1.5 mb-2.5 border-l-2 pl-2.5"
+												style:border-color={colors[row.line]?.color ?? '#6b7280'}
+												{@attach reveal}
+											>
+												<TclStopDelayDetail
+													n={row.n}
+													median={row.median}
+													late={row.late}
+													bins={row.bins}
+													week={row.week}
+													weekend={row.weekend}
+													{currentHour}
+													{today}
+												/>
+											</div>
+										{/if}
 									</li>
 								{/each}
 							</ul>
 							<p class="mt-1 text-[11px] text-gray-500">
 								Écart habituel à l'horaire sur {sheet.history.days} jour{sheet.history.days > 1
 									? 's'
-									: ''} de relevés, et part des passages en retard de plus de 3 min.
+									: ''} de relevés, et part des passages en retard de plus de 3 min. Cliquez sur une
+								ligne pour voir le détail heure par heure.
 							</p>
 						{/if}
 					{/if}
