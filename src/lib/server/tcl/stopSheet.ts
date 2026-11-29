@@ -91,6 +91,11 @@ function station(stop: Stop): Stop[] {
 	);
 }
 
+export function stationLines(id: number): string[] {
+	const stop = stopsById().get(id);
+	return stop ? [...new Set(station(stop).flatMap((item) => item.lines))] : [];
+}
+
 function parisEpoch(local: string): number | null {
 	const utc = Date.parse(`${local.replace(' ', 'T')}Z`);
 	if (Number.isNaN(utc)) {

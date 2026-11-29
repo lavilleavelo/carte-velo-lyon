@@ -47,7 +47,7 @@ type Collector = {
 const patternCache = new Map<string, { version: string | null; patterns: Map<string, number[]> }>();
 const profileCache = new Map<string, RouteProfile[]>();
 
-function mainPatterns(line: string): Map<string, number[]> {
+export function mainPatterns(line: string): Map<string, number[]> {
 	const version = getGtfsStatus().importedAt;
 	const cached = patternCache.get(line);
 	if (cached && cached.version === version) {

@@ -123,11 +123,11 @@ function quantiles(values: number[]): Quantiles {
 	return { n: sorted.length, median: quantile(sorted, 0.5), p90: quantile(sorted, 0.9) };
 }
 
-function emptyHistogram(): number[] {
+export function emptyHistogram(): number[] {
 	return Array.from({ length: BUCKET_COUNT }, () => 0);
 }
 
-function addHistogram(target: number[], source: number[]): void {
+export function addHistogram(target: number[], source: number[]): void {
 	source.forEach((value, index) => (target[index] += value));
 }
 
@@ -145,7 +145,7 @@ function histogramQuantile(histogram: number[], total: number, q: number): numbe
 	return DELAY_BUCKETS.max + 1;
 }
 
-function histogramQuantiles(histogram: number[]): Quantiles {
+export function histogramQuantiles(histogram: number[]): Quantiles {
 	const n = histogram.reduce((sum, value) => sum + value, 0);
 	if (n === 0) {
 		return { n, median: null, p90: null };
@@ -157,7 +157,7 @@ function histogramQuantiles(histogram: number[]): Quantiles {
 	};
 }
 
-function compareLines(a: string, b: string): number {
+export function compareLines(a: string, b: string): number {
 	return a.localeCompare(b, 'fr', { numeric: true });
 }
 
