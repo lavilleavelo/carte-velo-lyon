@@ -28,6 +28,7 @@
 		fromStop?: number | null;
 		toStop?: number | null;
 		markedStop?: number | null;
+		stretch?: { from: string; to: string; label: string } | null;
 		locate?: boolean;
 		stickyLegend?: boolean;
 		topLimit?: () => number;
@@ -47,6 +48,7 @@
 		fromStop = null,
 		toStop = null,
 		markedStop = null,
+		stretch = null,
 		locate = false,
 		stickyLegend = false,
 		topLimit,
@@ -154,7 +156,7 @@
 		return text.length * 5.7 + 6;
 	}
 
-	function stopLabels(route: ProfileRoute, xs: number[]) {
+	function stopLabels(route: ProfileRoute, xs: number[], priority: number[]) {
 		const placed: { from: number; to: number; x: number; text: string; anchor: string }[] = [];
 		const last = route.stops.length - 1;
 		const place = (index: number) => {
@@ -174,6 +176,7 @@
 		};
 		place(0);
 		place(last);
+		priority.forEach(place);
 		const inner = route.stops.map((_, index) => index).slice(1, -1);
 		for (const pool of [
 			inner.filter((index) => hubs.has(route.stops[index].name)),
@@ -312,6 +315,16 @@
 							null,
 						);
 
+					const ends = stretch
+						? [stretch.from, stretch.to]
+								.map((name) => route.stops.findIndex((stop) => stop.name === name))
+								.sort((a, b) => a - b)
+						: [];
+					const band =
+						ends.length === 2 && ends[0] >= 0 && ends[0] !== ends[1]
+							? { x: xs[ends[0]], width: xs[ends[1]] - xs[ends[0]] }
+							: null;
+
 					return {
 						route,
 						axis,
@@ -321,7 +334,8 @@
 						base,
 						bars,
 						lines,
-						labels: stopLabels(route, xs),
+						band,
+						labels: stopLabels(route, xs, band ? ends : []),
 						empty:
 							mode === 'spent'
 								? bars.length === 0
@@ -509,7 +523,7 @@
 						Temps réel {SHORT[key].toLowerCase()}
 					</span>
 				{/each}
-				<span class="text-gray-500">teinte pleine : au-delà du temps prévu</span>
+				<span class="text-gray-500">partie foncée : au-delà du temps prévu</span>
 			{:else}
 				<span class="inline-flex items-center gap-1.5">
 					{@render swatch(colors[period], 0.4)}
@@ -532,10 +546,12 @@
 				</span>
 			{/each}
 		{/if}
-		<span class="ml-auto inline-flex items-center gap-1.5 text-gray-500">
-			<span class="size-2 rounded-full border-[1.5px] border-gray-500 bg-white"></span>
-			un arrêt
-		</span>
+		{#if stretch && rows.some((row) => row.band)}
+			<span class="inline-flex items-center gap-1.5 text-gray-500">
+				<span class="h-3 w-3.5 shrink-0 rounded-[2px] bg-slate-900/10"></span>
+				de {stretch.from} à {stretch.to}
+			</span>
+		{/if}
 	</div>
 
 	<div class="divide-y divide-gray-100">
@@ -562,12 +578,25 @@
 					<div class="text-xs text-gray-600 tabular-nums">
 						{#if row.empty}
 							Pas assez de trajets mesurés
+						{:else if mode === 'spent' && row.reference !== null}
+							{@const before = period === 'before' ? row.actual : row.reference}
+							{@const after = period === 'before' ? row.reference : row.actual}
+							avant {format(before)} → après
+							<span class="font-semibold text-gray-900">{format(after)}</span>
+							<span
+								class={[
+									'ml-1 font-semibold',
+									after - before >= 10
+										? 'text-red-700'
+										: after - before <= -10
+											? 'text-emerald-700'
+											: 'text-gray-600',
+								]}>{signed(after - before)}</span
+							>
+							<span class="text-gray-500">· prévu {format(row.planned)}</span>
 						{:else if mode === 'spent'}
 							<span class="font-semibold text-gray-900">{format(row.actual)}</span> en réel pour
 							{format(row.planned)} prévues
-							{#if row.reference !== null}
-								· {SHORT[other].toLowerCase()}&nbsp;: {format(row.reference)}
-							{/if}
 						{:else if row.peak}
 							Jusqu'à <span class="font-semibold text-gray-900">{format(row.peak.delay)}</span>
 							de retard, à {row.peak.name}
@@ -610,6 +639,28 @@
 								class="tabular-nums">{tickLabel(tick)}</text
 							>
 						{/each}
+
+						{#if row.band && stretch}
+							<rect
+								x={row.band.x}
+								y={TOP - 4}
+								width={row.band.width}
+								height={AXIS - TOP + 4}
+								fill={INK}
+								opacity="0.06"
+							/>
+							<text
+								x={row.band.x + row.band.width / 2}
+								y={TOP + 3}
+								text-anchor="middle"
+								font-size="9.5"
+								font-weight="600"
+								fill={MUTED}
+								stroke="#fff"
+								stroke-width="3"
+								paint-order="stroke">{stretch.label}</text
+							>
+						{/if}
 
 						{#if focused !== null}
 							<rect

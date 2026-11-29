@@ -625,6 +625,12 @@
 		submitFilters();
 	}
 
+	function clearStops() {
+		fromStop = null;
+		toStop = null;
+		submitFilters();
+	}
+
 	function chooseStop(id: number) {
 		if (fromStop === null || toStop !== null) {
 			fromStop = id;
@@ -840,7 +846,10 @@
 	<div bind:this={tabsTop} class="scroll-mt-11 md:scroll-mt-16"></div>
 	<div
 		bind:clientHeight={barHeight}
-		class="sticky top-11 z-20 -mx-4 mb-6 border-y border-gray-200 bg-white/95 backdrop-blur sm:-mx-6 md:top-16 lg:mx-0 lg:rounded-xl lg:border lg:shadow-sm"
+		class={[
+			'sticky top-11 z-20 -mx-4 mb-6 border-y border-gray-200 bg-white/95 backdrop-blur sm:-mx-6 md:top-16 lg:mx-0 lg:rounded-xl lg:border lg:shadow-sm',
+			view === 'carte' && 'band',
+		]}
 	>
 		<nav
 			aria-label="Vues de la page"
@@ -1253,348 +1262,385 @@
 			</p>
 		</div>
 	{:else if view === 'carte'}
-		<TclSection title="Où les véhicules perdent du temps">
-			{#snippet intro()}
-				<p>
-					{#if relief}
-						{mapMetric === 'spent'
-							? 'Plus le relief est haut le long d’une ligne, plus les véhicules y passent de temps.'
-							: 'Plus le relief est haut le long d’une ligne, plus les véhicules y prennent de retard sur l’horaire.'}
-					{:else}
-						{mapMetric === 'spent'
-							? 'Plus un carré est foncé, plus les véhicules y passent de temps.'
-							: 'Plus un carré est foncé, plus les véhicules y prennent de retard sur l’horaire.'}
-					{/if}
-					{report.showRoutes
-						? 'Cliquez sur deux arrêts (points blancs) pour mesurer le trajet entre eux.'
-						: 'Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.'}
-				</p>
-			{/snippet}
-			{#snippet explain()}
-				<p>
-					Chaque carré mesure environ 100 m. «&nbsp;Temps passé&nbsp;» est le temps moyen qu'un
-					véhicule y reste : cette mesure ne dépend que des positions GPS et reste comparable si
-					SYTRAL modifie ses horaires. «&nbsp;Retard pris&nbsp;» est l'augmentation moyenne du
-					retard pendant la traversée du carré ; gris : le véhicule n'en prend pas, ou en regagne.
-					Cette mesure dépend de l'horaire publié : si SYTRAL ajoute du temps prévu sur un tronçon,
-					le retard pris y baisse même si les bus roulent aussi lentement.
-				</p>
-				<p>
-					Les positions d'un véhicule sont relevées toutes les 30 secondes environ. Chaque
-					intervalle entre deux positions est attribué au carré situé à mi-chemin, avec sa durée et
-					la variation du retard annoncé. Toutes les heures de la période
-					{hasAfter ? (mapPeriod === 'before' ? '« avant »' : '« après »') : '« avant »'}
-					({rangeLabels[hasAfter ? mapPeriod : 'before']}) sont additionnées : la plage horaire des
-					filtres ne s'applique pas aux carrés, seulement aux graphiques. Le choix des jours, lui,
-					s'applique aux deux.
-				</p>
-				<p>
-					Le temps passé dépend aussi de la longueur du trajet dans le carré : un bus qui en coupe
-					un coin y reste moins longtemps. Il se compare donc d'une période à l'autre pour un même
-					carré, pas d'un carré à l'autre.
-				</p>
-				{#if report.ridges.length > 0}
-					<p>
-						La vue «&nbsp;Relief 3D&nbsp;» reprend les deux mesures le long du tracé de chaque
-						ligne, par pas de 25 m et pour chaque sens. La durée et la variation du retard entre
-						deux positions sont réparties sur la portion de tracé parcourue entre elles : un
-						véhicule à l'arrêt concentre son temps là où il se trouve, un véhicule qui roule l'étale
-						sur 100 à 250 m. La hauteur donne la valeur moyenne par passage, ramenée à 100 m de
-						tracé, et le relief reste à plat sous le premier seuil de la légende. Seul le parcours
-						le plus fréquent de chaque ligne est mesuré, et les 150 m qui précèdent ou suivent un
-						terminus sont ignorés car les véhicules y attendent leur départ. Les jours sans relevé
-						le long du tracé reprennent les carrés de 100 m.
-					</p>
-				{/if}
-				<p>
-					Avec un sens choisi dans les filtres, seuls les passages des véhicules qui roulent dans ce
-					sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Avec
-					plusieurs lignes, le sens se choisit par orientation : «&nbsp;vers l'est&nbsp;» retient,
-					pour chaque ligne, le sens dont le terminus d'arrivée est plus à l'est que celui de
-					départ, et de même pour les trois autres orientations.
-				</p>
-				<p>
-					Un carré ou un tronçon du relief n'apparaît que s'il a été traversé au moins
-					{report.minJourneys} fois. Survolez-le pour voir ses deux valeurs et le nombre de passages.
-				</p>
-			{/snippet}
-			<div
-				class={[report.profiles.length > 0 && 'split']}
-				style:--bar={barHeight > 0 ? `${barHeight}px` : null}
-				style:--rows={report.profiles.length}
-			>
-				<div bind:this={mapDock} class="dock scroll-mt-40">
-					<div class="mb-2 flex flex-wrap items-center gap-2">
-						{@render mapToggles()}
-					</div>
-					<div class="map isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-						<TclDelayMap
-							cells={report.cells[shownPeriod]}
-							cellSize={report.cell}
-							bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
-							neutralColor={NEUTRAL}
-							metric={mapMetric}
-							routes={report.routes}
-							fitKey={report.selection.key}
-							stops={report.stops}
-							{fromStop}
-							{toStop}
-							focus={mapFocus}
-							{relief}
-							ridges={mapRidges}
-							groundColor={RELIEF_GROUND}
-							onStopClick={chooseStop}
-							onStopHover={(id) => (mapStop = id)}
-						/>
-					</div>
-					{#if relief}
-						{#if mapMetric === 'spent'}
-							{@render legend(
-								SPENT_BINS,
-								'moins de 15 s',
-								'passées aux 100 m, par passage',
-								RELIEF_GROUND,
-							)}
-						{:else}
-							{@render legend(
-								MAP_BINS,
-								'aucun retard pris',
-								'de retard pris aux 100 m, par passage',
-								RELIEF_GROUND,
-							)}
-						{/if}
-					{:else if mapMetric === 'spent'}
-						{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
-					{:else}
-						{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
-					{/if}
-					{#if mapCells.length === 0}
-						<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
-					{/if}
-				</div>
-
-				{#if report.profiles.length > 0}
-					<div class="profiles mt-8">
-						<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-							<div class="min-w-0">
-								<div class="flex items-center gap-1">
-									<h3 class="font-semibold text-gray-900 md:text-lg">
-										Arrêt par arrêt, le long de chaque ligne
-									</h3>
-									<TclInfo title="Comment lire ce graphique">
-										<p>
-											Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
-											théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que
-											soit la distance qui les sépare. L'échelle des temps entre arrêts est la même
-											pour tous les trajets ; celle du retard s'adapte à chaque trajet.
-										</p>
-										<p>
-											Le temps réel est la médiane des temps mesurés par GPS entre les passages à
-											deux arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu
-											est la médiane des temps de l'horaire pour les mêmes courses. Le retard à un
-											arrêt est la médiane de l'écart entre l'heure de passage mesurée et l'heure
-											prévue.
-										</p>
-										<p>
-											Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart
-											de moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se
-											répètent sur plusieurs tronçons de suite qui comptent.
-										</p>
-										<p>
-											Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au
-											terminus avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés.
-											Une barre coupée d'un trait blanc dépasse l'échelle.
-										</p>
-									</TclInfo>
-								</div>
-								<p class="mt-1 max-w-3xl text-sm leading-relaxed text-gray-600">
-									Une ligne par trajet, de terminus à terminus.
-									{mapMetric === 'spent'
-										? 'Chaque barre donne le temps réel entre deux arrêts consécutifs, le trait le temps prévu par l’horaire.'
-										: 'La courbe donne le retard habituel à chaque arrêt : elle monte là où les véhicules prennent du retard.'}
-									Survolez ou touchez un tronçon pour le repérer sur la carte ; un clic l'épingle.
-								</p>
-							</div>
-							<div class="stacked flex flex-wrap items-center gap-2">
-								{@render mapToggles()}
-							</div>
-						</div>
-						<div class="mt-3">
-							<TclRouteProfiles
-								routes={profileRoutes}
-								mode={mapMetric}
-								period={shownPeriod}
-								compare={hasAfter}
-								colors={PERIOD_COLORS}
-								labels={rangeLabels}
-								format={formatDuration}
-								{fromStop}
-								{toStop}
-								markedStop={mapStop}
-								locate={!docked.current}
-								stickyLegend={docked.current}
-								topLimit={() => barHeight + 64}
-								onFocus={(focus) => (profileFocus = focus)}
-								onSelect={followSegment}
-								onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
-							/>
-						</div>
-					</div>
-				{:else if report.showRoutes}
-					<p class="mt-6 text-sm text-gray-500">
-						Pas encore assez de passages mesurés aux arrêts pour tracer le détail arrêt par arrêt.
-					</p>
-				{/if}
-			</div>
-		</TclSection>
-
-		{#if report.selection.lines !== null}
-			<TclSection id="trajet" title="Temps de parcours entre deux arrêts">
+		<div class="bleed">
+			<TclSection title="Où les véhicules perdent du temps">
 				{#snippet intro()}
 					<p>
-						Choisissez un départ puis une arrivée, ici ou sur la carte, pour comparer le temps prévu
-						et le temps réel.
+						{#if relief}
+							{mapMetric === 'spent'
+								? 'Plus le relief est haut le long d’une ligne, plus les véhicules y passent de temps.'
+								: 'Plus le relief est haut le long d’une ligne, plus les véhicules y prennent de retard sur l’horaire.'}
+						{:else}
+							{mapMetric === 'spent'
+								? 'Sur la carte, plus un carré est foncé, plus les véhicules y passent de temps.'
+								: 'Sur la carte, plus un carré est foncé, plus les véhicules y prennent de retard sur l’horaire.'}
+						{/if}
+						{#if report.profiles.length > 0}
+							Les graphiques donnent le temps entre deux arrêts : survolez une barre ou un arrêt, la
+							carte et les graphiques se répondent. Cliquez deux arrêts sur la carte pour mesurer le
+							trajet entre eux.
+						{:else if report.showRoutes}
+							Cliquez sur deux arrêts (points blancs) pour mesurer le trajet entre eux.
+						{:else}
+							Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.
+						{/if}
 					</p>
 				{/snippet}
 				{#snippet explain()}
 					<p>
-						Le temps prévu vient des horaires théoriques que SYTRAL Mobilités publie au format GTFS
-						sur data.gouv.fr, rechargés chaque jour. Le temps réel vient des positions GPS : un
-						véhicule passe à un arrêt au moment où sa trajectoire en est la plus proche, à moins de
-						40 m, par interpolation entre deux positions.
+						Chaque carré mesure environ 100 m. «&nbsp;Temps passé&nbsp;» est le temps moyen qu'un
+						véhicule y reste : cette mesure ne dépend que des positions GPS et reste comparable si
+						SYTRAL modifie ses horaires. «&nbsp;Retard pris&nbsp;» est l'augmentation moyenne du
+						retard pendant la traversée du carré ; gris : le véhicule n'en prend pas, ou en regagne.
+						Cette mesure dépend de l'horaire publié : si SYTRAL ajoute du temps prévu sur un
+						tronçon, le retard pris y baisse même si les bus roulent aussi lentement.
 					</p>
 					<p>
-						Chaque course du flux temps réel est rattachée à la course correspondante des horaires
-						théoriques, par son identifiant quand l'heure prévue annoncée concorde, sinon par
-						l'arrêt et l'heure prévue qu'elle annonce. Le retard pris entre les deux arrêts est le
-						temps réel moins le temps prévu, calculé pour chaque course.
+						Les positions d'un véhicule sont relevées toutes les 30 secondes environ. Chaque
+						intervalle entre deux positions est attribué au carré situé à mi-chemin, avec sa durée
+						et la variation du retard annoncé. Toutes les heures de la période
+						{hasAfter ? (mapPeriod === 'before' ? '« avant »' : '« après »') : '« avant »'}
+						({rangeLabels[hasAfter ? mapPeriod : 'before']}) sont additionnées : la plage horaire
+						des filtres ne s'applique pas aux carrés, seulement aux graphiques. Le choix des jours,
+						lui, s'applique aux deux.
 					</p>
 					<p>
-						La liste des arrivées ne propose que les arrêts situés après le départ sur la même ligne
-						et dans le même sens.
+						Le temps passé dépend aussi de la longueur du trajet dans le carré : un bus qui en coupe
+						un coin y reste moins longtemps. Il se compare donc d'une période à l'autre pour un même
+						carré, pas d'un carré à l'autre.
+					</p>
+					{#if report.ridges.length > 0}
+						<p>
+							La vue «&nbsp;Relief 3D&nbsp;» reprend les deux mesures le long du tracé de chaque
+							ligne, par pas de 25 m et pour chaque sens. La durée et la variation du retard entre
+							deux positions sont réparties sur la portion de tracé parcourue entre elles : un
+							véhicule à l'arrêt concentre son temps là où il se trouve, un véhicule qui roule
+							l'étale sur 100 à 250 m. La hauteur donne la valeur moyenne par passage, ramenée à 100
+							m de tracé, et le relief reste à plat sous le premier seuil de la légende. Seul le
+							parcours le plus fréquent de chaque ligne est mesuré, et les 150 m qui précèdent ou
+							suivent un terminus sont ignorés car les véhicules y attendent leur départ. Les jours
+							sans relevé le long du tracé reprennent les carrés de 100 m.
+						</p>
+					{/if}
+					<p>
+						Avec un sens choisi dans les filtres, seuls les passages des véhicules qui roulent dans
+						ce sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Avec
+						plusieurs lignes, le sens se choisit par orientation : «&nbsp;vers l'est&nbsp;» retient,
+						pour chaque ligne, le sens dont le terminus d'arrivée est plus à l'est que celui de
+						départ, et de même pour les trois autres orientations.
+					</p>
+					<p>
+						Un carré ou un tronçon du relief n'apparaît que s'il a été traversé au moins
+						{report.minJourneys} fois. Survolez-le pour voir ses deux valeurs et le nombre de passages.
 					</p>
 				{/snippet}
-				{#if report.stopOptions.length === 0}
-					<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
-						{report.gtfs.trips === 0
-							? 'Les horaires théoriques (GTFS) ne sont pas encore chargés.'
-							: 'Pas encore de passages mesurés pour cette sélection.'}
-					</p>
-				{:else}
-					<div class="mb-4 flex flex-wrap items-center gap-2 text-sm text-gray-700">
-						<TclStopSelect
-							label="Départ"
-							color="#1e3a8a"
-							groups={report.stopOptions}
-							value={fromStop}
-							onChange={chooseFrom}
-						/>
-						<TclStopSelect
-							label="Arrivée"
-							color="#f54900"
-							groups={arrivalOptions}
-							value={toStop}
-							placeholder={fromStop === null ? 'Choisir d’abord le départ' : 'Choisir un arrêt'}
-							onChange={chooseTo}
-						/>
-					</div>
-					{#if segment}
-						{@const trip = pickPeriod(segment.periods[timeWindow])}
-						<h3 class="mb-3 font-semibold text-gray-900">
-							{segment.from.name} → {segment.to.name}
-							<span class="text-sm font-normal text-gray-500">
-								{segment.lines.length > 0 ? `(${segment.lines.join(', ')})` : ''}
-							</span>
-						</h3>
-						{#if trip.current.n + trip.before.n === 0}
-							<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
-								Aucune course mesurée entre ces deux arrêts sur la plage choisie.
-							</p>
-						{:else}
-							<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-								<TclStat
-									label="Temps prévu"
-									value={formatDuration(trip.current.planned)}
-									period={trip.tag}
-									note={`D'après les horaires, ${numberFormat.format(trip.current.n)} trajets mesurés.`}
-								/>
-								<TclStat
-									label="Temps réel habituel"
-									value={formatDuration(trip.current.actual)}
-									period={trip.tag}
-									reference={trip.compared ? formatDuration(trip.before.actual) : null}
-									delta={trip.compared
-										? secondsDelta(trip.current.actual, trip.before.actual)
-										: null}
-									pending={trip.pending}
-									note="La moitié des trajets sont plus rapides."
-								/>
-								<TclStat
-									label="Trajets les plus lents"
-									value={formatDuration(trip.current.actualP90)}
-									period={trip.tag}
-									reference={trip.compared ? formatDuration(trip.before.actualP90) : null}
-									delta={trip.compared
-										? secondsDelta(trip.current.actualP90, trip.before.actualP90)
-										: null}
-									pending={trip.pending}
-									note="1 trajet sur 10 dépasse ce temps."
-								/>
-								<TclStat
-									label="Retard pris entre les deux"
-									value={formatDuration(trip.current.lost)}
-									period={trip.tag}
-									reference={trip.compared ? formatDuration(trip.before.lost) : null}
-									delta={trip.compared ? secondsDelta(trip.current.lost, trip.before.lost) : null}
-									pending={trip.pending}
-									note={`Retard au départ ${formatDuration(trip.current.delayFrom)}, à l'arrivée ${formatDuration(trip.current.delayTo)}.`}
-								/>
-							</div>
-							<div class="grid gap-4 md:grid-cols-2 md:gap-6">
-								<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
-									<h4 class="mb-2 text-sm font-medium text-gray-700">Jour par jour</h4>
-									<TclLineChart
-										data={segmentDaily}
-										x="date"
-										series={[
-											{ key: 'planned', label: 'Prévu', color: MUTED },
-											{ key: 'actual', label: 'Réel habituel', color: NAVY },
-											{ key: 'actualP90', label: '1 sur 10 au-delà', color: 'var(--chart-6)' },
-										]}
-										yFormat={formatClock}
-										xFormat={formatDay}
-										labelFormat={formatLongDay}
-										{annotations}
-										xDomain={dailyDomain}
-										xTicks={5}
-									/>
-								</div>
-								<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
-									<h4 class="mb-2 text-sm font-medium text-gray-700">Selon l'heure de départ</h4>
-									{#if segment.hourly.length === 0}
-										<p class="p-4 text-sm text-gray-500">Pas encore assez de trajets.</p>
-									{:else}
-										<TclLineChart
-											data={fillHours(segment.hourly, { planned: null, before: null, after: null })}
-											x="hour"
-											series={[
-												{ key: 'planned', label: 'Prévu', color: MUTED },
-												...beforeAfterSeries,
-											]}
-											yFormat={formatClock}
-											xFormat={formatHour}
-											labelFormat={formatHourRange}
-										/>
-									{/if}
-								</div>
+				<div
+					class={[report.profiles.length > 0 && 'split']}
+					style:--bar={barHeight > 0 ? `${barHeight}px` : null}
+					style:--rows={report.profiles.length}
+				>
+					<div bind:this={mapDock} class="dock scroll-mt-40">
+						<div class="mb-2 flex flex-wrap items-center gap-2">
+							{@render mapToggles()}
+						</div>
+						{#if report.showRoutes && fromStop !== null}
+							<div
+								class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm text-gray-800"
+								aria-live="polite"
+							>
+								{#if segment}
+									{@const trip = pickPeriod(segment.periods[timeWindow])}
+									<span class="font-medium">{segment.from.name} → {segment.to.name}</span>
+									<span class="tabular-nums">{formatDuration(trip.current.actual)}</span>
+									<a href="#trajet" class="font-medium text-brand-navy underline"
+										>Voir le détail ↓</a
+									>
+								{:else}
+									<span>
+										Départ :
+										<span class="font-medium">
+											{report.stops.find((stop) => stop.id === fromStop)?.name ?? fromStop}
+										</span>. Cliquez l'arrêt d'arrivée.
+									</span>
+								{/if}
+								<button type="button" class="ml-auto underline" onclick={clearStops}>Effacer</button
+								>
 							</div>
 						{/if}
-					{:else if fromStop !== null}
-						<p class="text-sm text-gray-600">Choisissez maintenant l'arrêt d'arrivée.</p>
+						<div class="map isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+							<TclDelayMap
+								cells={report.cells[shownPeriod]}
+								cellSize={report.cell}
+								bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
+								neutralColor={NEUTRAL}
+								metric={mapMetric}
+								routes={report.routes}
+								fitKey={report.selection.key}
+								stops={report.stops}
+								{fromStop}
+								{toStop}
+								focus={mapFocus}
+								{relief}
+								ridges={mapRidges}
+								groundColor={RELIEF_GROUND}
+								onStopClick={chooseStop}
+								onStopHover={(id) => (mapStop = id)}
+							/>
+						</div>
+						{#if relief}
+							{#if mapMetric === 'spent'}
+								{@render legend(
+									SPENT_BINS,
+									'moins de 15 s',
+									'passées aux 100 m, par passage',
+									RELIEF_GROUND,
+								)}
+							{:else}
+								{@render legend(
+									MAP_BINS,
+									'aucun retard pris',
+									'de retard pris aux 100 m, par passage',
+									RELIEF_GROUND,
+								)}
+							{/if}
+						{:else if mapMetric === 'spent'}
+							{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
+						{:else}
+							{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
+						{/if}
+						{#if mapCells.length === 0}
+							<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
+						{/if}
+					</div>
+
+					{#if report.profiles.length > 0}
+						<div class="profiles mt-8">
+							<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+								<div class="min-w-0">
+									<div class="flex items-center gap-1">
+										<h3 class="font-semibold text-gray-900 md:text-lg">
+											Arrêt par arrêt, le long de chaque ligne
+										</h3>
+										<TclInfo title="Comment lire ce graphique">
+											<p>
+												Chaque trajet suit le parcours le plus fréquent de la ligne dans les
+												horaires théoriques, {windowLabel}. Les arrêts sont espacés régulièrement,
+												quelle que soit la distance qui les sépare. L'échelle des temps entre arrêts
+												est la même pour tous les trajets ; celle du retard s'adapte à chaque
+												trajet.
+											</p>
+											<p>
+												Le temps réel est la médiane des temps mesurés par GPS entre les passages à
+												deux arrêts consécutifs, temps passé au premier arrêt compris. Le temps
+												prévu est la médiane des temps de l'horaire pour les mêmes courses. Le
+												retard à un arrêt est la médiane de l'écart entre l'heure de passage mesurée
+												et l'heure prévue.
+											</p>
+											<p>
+												Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un
+												écart de moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts
+												qui se répètent sur plusieurs tronçons de suite qui comptent.
+											</p>
+											<p>
+												Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au
+												terminus avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés.
+												Une barre coupée d'un trait blanc dépasse l'échelle.
+											</p>
+										</TclInfo>
+									</div>
+								</div>
+								<div class="stacked flex flex-wrap items-center gap-2">
+									{@render mapToggles()}
+								</div>
+							</div>
+							<div class="mt-3">
+								<TclRouteProfiles
+									routes={profileRoutes}
+									mode={mapMetric}
+									period={shownPeriod}
+									compare={hasAfter}
+									colors={PERIOD_COLORS}
+									labels={rangeLabels}
+									format={formatDuration}
+									{fromStop}
+									{toStop}
+									markedStop={mapStop}
+									stretch={{
+										from: report.approach.stops.quay,
+										to: report.approach.stops.street,
+										label: 'Grenette',
+									}}
+									locate={!docked.current}
+									stickyLegend={docked.current}
+									topLimit={() => barHeight + 64}
+									onFocus={(focus) => (profileFocus = focus)}
+									onSelect={followSegment}
+									onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
+								/>
+							</div>
+						</div>
+					{:else if report.showRoutes}
+						<p class="mt-6 text-sm text-gray-500">
+							Pas encore assez de passages mesurés aux arrêts pour tracer le détail arrêt par arrêt.
+						</p>
 					{/if}
-				{/if}
+				</div>
 			</TclSection>
-		{/if}
+
+			{#if report.selection.lines !== null}
+				<TclSection id="trajet" title="Temps de parcours entre deux arrêts">
+					{#snippet intro()}
+						<p>
+							Choisissez un départ puis une arrivée, ici ou sur la carte, pour comparer le temps
+							prévu et le temps réel.
+						</p>
+					{/snippet}
+					{#snippet explain()}
+						<p>
+							Le temps prévu vient des horaires théoriques que SYTRAL Mobilités publie au format
+							GTFS sur data.gouv.fr, rechargés chaque jour. Le temps réel vient des positions GPS :
+							un véhicule passe à un arrêt au moment où sa trajectoire en est la plus proche, à
+							moins de 40 m, par interpolation entre deux positions.
+						</p>
+						<p>
+							Chaque course du flux temps réel est rattachée à la course correspondante des horaires
+							théoriques, par son identifiant quand l'heure prévue annoncée concorde, sinon par
+							l'arrêt et l'heure prévue qu'elle annonce. Le retard pris entre les deux arrêts est le
+							temps réel moins le temps prévu, calculé pour chaque course.
+						</p>
+						<p>
+							La liste des arrivées ne propose que les arrêts situés après le départ sur la même
+							ligne et dans le même sens.
+						</p>
+					{/snippet}
+					{#if report.stopOptions.length === 0}
+						<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
+							{report.gtfs.trips === 0
+								? 'Les horaires théoriques (GTFS) ne sont pas encore chargés.'
+								: 'Pas encore de passages mesurés pour cette sélection.'}
+						</p>
+					{:else}
+						<div class="mb-4 flex flex-wrap items-center gap-2 text-sm text-gray-700">
+							<TclStopSelect
+								label="Départ"
+								color="#1e3a8a"
+								groups={report.stopOptions}
+								value={fromStop}
+								onChange={chooseFrom}
+							/>
+							<TclStopSelect
+								label="Arrivée"
+								color="#f54900"
+								groups={arrivalOptions}
+								value={toStop}
+								placeholder={fromStop === null ? 'Choisir d’abord le départ' : 'Choisir un arrêt'}
+								onChange={chooseTo}
+							/>
+						</div>
+						{#if segment}
+							{@const trip = pickPeriod(segment.periods[timeWindow])}
+							<h3 class="mb-3 font-semibold text-gray-900">
+								{segment.from.name} → {segment.to.name}
+								<span class="text-sm font-normal text-gray-500">
+									{segment.lines.length > 0 ? `(${segment.lines.join(', ')})` : ''}
+								</span>
+							</h3>
+							{#if trip.current.n + trip.before.n === 0}
+								<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
+									Aucune course mesurée entre ces deux arrêts sur la plage choisie.
+								</p>
+							{:else}
+								<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+									<TclStat
+										label="Temps prévu"
+										value={formatDuration(trip.current.planned)}
+										period={trip.tag}
+										note={`D'après les horaires, ${numberFormat.format(trip.current.n)} trajets mesurés.`}
+									/>
+									<TclStat
+										label="Temps réel habituel"
+										value={formatDuration(trip.current.actual)}
+										period={trip.tag}
+										reference={trip.compared ? formatDuration(trip.before.actual) : null}
+										delta={trip.compared
+											? secondsDelta(trip.current.actual, trip.before.actual)
+											: null}
+										pending={trip.pending}
+										note="La moitié des trajets sont plus rapides."
+									/>
+									<TclStat
+										label="Trajets les plus lents"
+										value={formatDuration(trip.current.actualP90)}
+										period={trip.tag}
+										reference={trip.compared ? formatDuration(trip.before.actualP90) : null}
+										delta={trip.compared
+											? secondsDelta(trip.current.actualP90, trip.before.actualP90)
+											: null}
+										pending={trip.pending}
+										note="1 trajet sur 10 dépasse ce temps."
+									/>
+									<TclStat
+										label="Retard pris entre les deux"
+										value={formatDuration(trip.current.lost)}
+										period={trip.tag}
+										reference={trip.compared ? formatDuration(trip.before.lost) : null}
+										delta={trip.compared ? secondsDelta(trip.current.lost, trip.before.lost) : null}
+										pending={trip.pending}
+										note={`Retard au départ ${formatDuration(trip.current.delayFrom)}, à l'arrivée ${formatDuration(trip.current.delayTo)}.`}
+									/>
+								</div>
+								<div class="grid gap-4 md:grid-cols-2 md:gap-6">
+									<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+										<h4 class="mb-2 text-sm font-medium text-gray-700">Jour par jour</h4>
+										<TclLineChart
+											data={segmentDaily}
+											x="date"
+											series={[
+												{ key: 'planned', label: 'Prévu', color: MUTED },
+												{ key: 'actual', label: 'Réel habituel', color: NAVY },
+												{ key: 'actualP90', label: '1 sur 10 au-delà', color: 'var(--chart-6)' },
+											]}
+											yFormat={formatClock}
+											leftPadding={62}
+											xFormat={formatDay}
+											labelFormat={formatLongDay}
+											{annotations}
+											xDomain={dailyDomain}
+											xTicks={5}
+										/>
+									</div>
+									<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+										<h4 class="mb-2 text-sm font-medium text-gray-700">Selon l'heure de départ</h4>
+										{#if segment.hourly.length === 0}
+											<p class="p-4 text-sm text-gray-500">Pas encore assez de trajets.</p>
+										{:else}
+											<TclLineChart
+												data={fillHours(segment.hourly, {
+													planned: null,
+													before: null,
+													after: null,
+												})}
+												x="hour"
+												series={[
+													{ key: 'planned', label: 'Prévu', color: MUTED },
+													...beforeAfterSeries,
+												]}
+												yFormat={formatClock}
+												leftPadding={62}
+												xFormat={formatHour}
+												labelFormat={formatHourRange}
+											/>
+										{/if}
+									</div>
+								</div>
+							{/if}
+						{:else if fromStop !== null}
+							<p class="text-sm text-gray-600">Choisissez maintenant l'arrêt d'arrivée.</p>
+						{/if}
+					{/if}
+				</TclSection>
+			{/if}
+		</div>
 	{:else}
 		<TclSection title="Méthode et limites">
 			{#snippet intro()}
@@ -1959,6 +2005,21 @@
 </div>
 
 <style>
+	@media (min-width: 64rem) {
+		.band {
+			margin-inline: calc(50% - 50vw);
+			padding-inline: calc(50vw - 50%);
+			border-inline-width: 0;
+			border-radius: 0;
+		}
+
+		.bleed {
+			--wide: min(100vw - 4rem, 120rem);
+			width: var(--wide);
+			margin-left: calc(50% - var(--wide) / 2);
+		}
+	}
+
 	@media (min-width: 64rem) and (min-height: 35rem) {
 		.split {
 			display: grid;
