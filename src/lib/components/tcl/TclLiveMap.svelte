@@ -67,6 +67,7 @@
 		stops?: MapStop[];
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		selectedId: string | null;
+		view?: { zoom: number; lat: number; lon: number } | null;
 		paths?: Map<string, RoutePath[]>;
 		motion?: 'estimate' | 'last';
 		clockOffset?: number;
@@ -82,6 +83,7 @@
 		onSelect: (id: string | null) => void;
 		onStopSelect?: (id: number | null) => void;
 		onDetailZoom?: () => void;
+		onViewChange?: (view: { zoom: number; lat: number; lon: number }) => void;
 	}
 
 	let {
@@ -91,6 +93,7 @@
 		stops = [],
 		selectedStop = null,
 		selectedId,
+		view = null,
 		paths = new Map(),
 		motion = 'last',
 		clockOffset = 0,
@@ -106,6 +109,7 @@
 		onSelect,
 		onStopSelect,
 		onDetailZoom,
+		onViewChange,
 	}: Props = $props();
 
 	type Track = {
@@ -972,6 +976,29 @@
 		}
 	}
 
+	const startView = untrack(() => view);
+	let appliedView = startView;
+
+	$effect(() => {
+		if (map && view && view !== appliedView) {
+			appliedView = view;
+			map.jumpTo({ center: [view.lon, view.lat], zoom: view.zoom });
+		}
+	});
+
+	function onmoveend() {
+		if (map) {
+			const { lat, lng } = map.getCenter();
+			onViewChange?.({ zoom: map.getZoom(), lat, lon: lng });
+		}
+	}
+
+	$effect(() => {
+		if (map) {
+			untrack(onzoomend);
+		}
+	});
+
 	function nearest<T>(
 		point: { x: number; y: number },
 		layers: string[],
@@ -1032,9 +1059,10 @@
 	bind:map
 	{onclick}
 	{onzoomend}
+	{onmoveend}
 	style={mapStyleState.getMapStyleUrl()}
-	center={[4.85, 45.755]}
-	zoom={12}
+	center={startView ? [startView.lon, startView.lat] : [4.85, 45.755]}
+	zoom={startView?.zoom ?? 12}
 	minZoom={9}
 	maxZoom={18}
 	class={className}
