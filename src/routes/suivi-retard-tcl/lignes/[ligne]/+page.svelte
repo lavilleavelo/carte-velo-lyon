@@ -294,7 +294,7 @@
 		return `${seconds > 0 ? '+' : '−'}${text}`;
 	}
 
-	function dwellTime(seconds: number): string {
+	function elapsed(seconds: number): string {
 		const minutes = Math.floor(seconds / 60);
 		const rest = seconds % 60;
 		return minutes === 0
@@ -302,6 +302,22 @@
 			: rest === 0
 				? `${minutes}\u00a0min`
 				: `${minutes}\u00a0min\u00a0${String(rest).padStart(2, '0')}`;
+	}
+
+	function standing(seconds: number, already: boolean): string {
+		const still = already ? ' déjà' : '';
+		if (seconds >= 30) {
+			return `a${still} ${elapsed(seconds)} de retard`;
+		}
+		if (seconds <= -30) {
+			return `a${still} ${elapsed(-seconds)} d’avance`;
+		}
+		return 'est à l’heure';
+	}
+
+	function afterStart(seconds: number): string {
+		const minutes = Math.round(seconds / 60);
+		return minutes < 1 ? 'moins d’une minute après le départ' : `${minutes} min après le départ`;
 	}
 
 	function shiftTone(seconds: number | null): string {
@@ -504,6 +520,63 @@
 	const marked = $derived(
 		markedStop === null ? null : (direction?.stops.find((stop) => stop.id === markedStop) ?? null),
 	);
+
+	const delayScale = $derived.by(() => {
+		const values = sheet.directions.flatMap((item) =>
+			item.stops.flatMap((stop) => (stop.delay ? [stop.delay[1]] : [])),
+		);
+		return { low: Math.min(0, ...values), high: Math.max(180, ...values) };
+	});
+
+	const formation = $derived.by(() => {
+		const timed = (direction?.stops ?? []).flatMap((stop) =>
+			stop.delay ? [{ name: stop.name, planned: stop.planned, delay: stop.delay[1] }] : [],
+		);
+		if (timed.length < 3) {
+			return null;
+		}
+		const first = timed[0];
+		const last = timed[timed.length - 1];
+		const smooth = timed.map((stop, index) =>
+			index === 0 || index === timed.length - 1
+				? stop.delay
+				: median(timed.slice(index - 1, index + 2).map((item) => item.delay))!,
+		);
+		let low = 0;
+		let rise = { value: 0, from: first, to: first };
+		smooth.forEach((value, index) => {
+			if (value - smooth[low] > rise.value) {
+				rise = { value: value - smooth[low], from: timed[low], to: timed[index] };
+			}
+			if (value < smooth[low]) {
+				low = index;
+			}
+		});
+		const noun = sheet.kind === 'tram' ? 'tram' : sheet.kind === 'boat' ? 'bateau' : 'bus';
+		const stretch = `entre ${rise.from.name} et ${rise.to.name}`;
+		return {
+			verdict:
+				rise.value >= 90 && rise.value > first.delay
+					? `Le ${noun} prend surtout du retard en route : ${elapsed(rise.value)} ${stretch}.`
+					: rise.value >= 90
+						? `L’essentiel du retard est déjà là au départ. En route, le ${noun} en prend surtout ${stretch} (${elapsed(rise.value)}).`
+						: first.delay >= 60
+							? 'Le retard est déjà là au départ : il ne se forme pas en route.'
+							: first.delay <= -60
+								? 'L’avance est déjà là au départ.'
+								: `Le ${noun} reste proche de l’horaire tout le long.`,
+			detail: `À ${first.name}, ${afterStart(first.planned)}, il ${standing(first.delay, true)} ; à ${last.name}, il ${standing(last.delay, false)}.`,
+		};
+	});
+
+	function delayBar(seconds: number): { left: number; width: number } {
+		const { low, high } = delayScale;
+		const at = (value: number) =>
+			((Math.max(low, Math.min(high, value)) - low) / (high - low)) * 100;
+		const zero = at(0);
+		const end = at(seconds);
+		return { left: Math.min(zero, end), width: Math.max(2, Math.abs(end - zero)) };
+	}
 
 	const daily = $derived(
 		sheet.punctuality.daily.map((row) => ({
@@ -740,7 +813,8 @@
 	{#snippet stopNotes()}
 		<p>
 			À chaque arrêt, l’écart affiché est la médiane de la différence entre l’heure de passage
-			mesurée par GPS et l’heure prévue.
+			mesurée par GPS et l’heure prévue. Le départ du terminus n’est pas mesuré, car le véhicule y
+			stationne avant de partir : le premier écart est celui du premier arrêt.
 		</p>
 		{#if timedStops}
 			<p>
@@ -779,6 +853,15 @@
 					/>
 				{/if}
 			{/snippet}
+			{#if formation}
+				<div
+					class="mb-4 max-w-3xl rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-700"
+				>
+					<p class="text-xs font-medium text-gray-500">Où se forme le retard</p>
+					<p class="mt-1 font-semibold text-gray-900">{formation.verdict}</p>
+					<p class="mt-0.5">{formation.detail}</p>
+				</div>
+			{/if}
 			<div class="grid gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-6">
 				<div class="order-2 lg:order-1">
 					<ol class="rounded-xl border border-gray-200 bg-white px-3 py-3 shadow-xs md:px-4">
@@ -814,31 +897,45 @@
 									></span>
 								</span>
 								<div class="min-w-0 flex-1 pb-3">
-									<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-										<span
-											class={[
-												'text-sm text-gray-900',
-												index === 0 || last ? 'font-bold' : 'font-medium',
-											]}>{stop.name}</span
-										>
-										{#if stop.delay}
-											<span
-												class={[
-													'rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums',
-													shiftTone(stop.delay[1]),
-												]}
-												title={`Écart habituel à l’horaire, sur ${numberFormat.format(stop.delay[0])} passages mesurés`}
-												>{shift(stop.delay[1])}</span
-											>
-										{/if}
-										{#if stop.dwell}
-											<span
-												class="text-[11px] text-gray-500 tabular-nums"
-												title={`Temps moyen passé à moins de 40 m de l’arrêt, sur ${numberFormat.format(stop.dwell[0])} passages`}
-												>{dwellTime(stop.dwell[1])} à l’arrêt</span
-											>
-										{/if}
-									</div>
+									<span
+										class={[
+											'text-sm text-gray-900',
+											index === 0 || last ? 'font-bold' : 'font-medium',
+										]}>{stop.name}</span
+									>
+									{#if stop.delay || stop.dwell}
+										<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+											{#if stop.delay}
+												{@const bar = delayBar(stop.delay[1])}
+												<span
+													class="flex items-center gap-2"
+													title={`Écart habituel à l’horaire, sur ${numberFormat.format(stop.delay[0])} passages mesurés`}
+												>
+													<span
+														class="relative h-2 w-24 shrink-0 rounded-full bg-gray-100"
+														aria-hidden="true"
+													>
+														<span
+															class="absolute inset-y-0 rounded-full"
+															style:left={`${bar.left}%`}
+															style:width={`${bar.width}%`}
+															style:background={delayColor(stop.delay[1])}
+														></span>
+													</span>
+													<span class="font-medium text-gray-800 tabular-nums"
+														>{shift(stop.delay[1])}</span
+													>
+												</span>
+											{/if}
+											{#if stop.dwell}
+												<span
+													class="text-gray-500 tabular-nums"
+													title={`Temps moyen passé à moins de 40 m de l’arrêt, sur ${numberFormat.format(stop.dwell[0])} passages`}
+													>{elapsed(stop.dwell[1])} à l’arrêt</span
+												>
+											{/if}
+										</div>
+									{/if}
 									{#if stop.connections.length > 0}
 										<div class="mt-1 flex flex-wrap gap-1">
 											{#each stop.connections as other (other)}
