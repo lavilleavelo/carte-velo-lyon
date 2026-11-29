@@ -10,12 +10,14 @@
 	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
+	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -171,9 +173,20 @@
 	let requestedTab = $state(page.url.searchParams.get('vue'));
 	let filtersOpen = $state(false);
 	let tabsTop = $state<HTMLDivElement | null>(null);
+	let barHeight = $state(0);
+	let mapDock = $state<HTMLDivElement | null>(null);
+	let profileFocus = $state.raw<ProfileFocus | null>(null);
+	let mapStop = $state<number | null>(null);
+	let followingSegment = false;
+
+	const docked = new MediaQuery('(min-width: 64rem) and (min-height: 47.5rem)');
 
 	afterNavigate(({ to }) => {
 		requestedTab = to?.url.searchParams.get('vue') ?? null;
+		if (followingSegment) {
+			followingSegment = false;
+			document.getElementById('trajet')?.scrollIntoView({ behavior: 'smooth' });
+		}
 	});
 
 	$effect(() => {
@@ -369,6 +382,8 @@
 		}
 		event.preventDefault();
 		requestedTab = key;
+		profileFocus = null;
+		mapStop = null;
 		replaceState(tabHref(key), page.state);
 		await tick();
 		if (tabsTop && tabsTop.getBoundingClientRect().top < 0) {
@@ -477,6 +492,33 @@
 			: null,
 	);
 	const mapCells = $derived(report.cells[mapPeriod]);
+	const shownPeriod = $derived<Period>(hasAfter ? mapPeriod : 'before');
+	const profileRoutes = $derived(
+		report.profiles.map((route) => ({
+			key: route.key,
+			line: route.line,
+			headsign: route.headsign,
+			stops: route.stops,
+			segments: route.segments[timeWindow],
+			delays: route.delays[timeWindow],
+		})),
+	);
+	const mapFocus = $derived.by(() => {
+		const focus = profileFocus;
+		const route = focus ? report.profiles.find((item) => item.key === focus.key) : undefined;
+		if (!focus || !route) {
+			return null;
+		}
+		const segment = focus.index === null ? null : (route.paths[focus.index] ?? null);
+		return {
+			route: route.paths,
+			segment,
+			stops:
+				focus.index === null || !segment
+					? []
+					: [route.stops[focus.index], route.stops[focus.index + 1]],
+		};
+	});
 	const segment = $derived(report.segment);
 	const segmentDaily = $derived(
 		segment
@@ -524,6 +566,13 @@
 		submitFilters();
 	}
 
+	function followSegment(from: number, to: number) {
+		fromStop = from;
+		toStop = to;
+		followingSegment = true;
+		submitFilters();
+	}
+
 	function chooseStop(id: number) {
 		if (fromStop === null || toStop !== null) {
 			fromStop = id;
@@ -568,6 +617,29 @@
 	{/if}
 {/snippet}
 
+{#snippet mapToggles()}
+	<TclToggle
+		label="Mesure affichée"
+		options={[
+			{ key: 'spent', label: 'Temps passé' },
+			{ key: 'lost', label: 'Retard pris' },
+		]}
+		value={mapMetric}
+		onChange={(key) => (mapMetric = key as 'spent' | 'lost')}
+	/>
+	{#if hasAfter}
+		<TclToggle
+			label="Période affichée"
+			options={[
+				{ key: 'before', label: 'Avant', color: PERIOD_COLORS.before },
+				{ key: 'after', label: 'Après', color: PERIOD_COLORS.after },
+			]}
+			value={mapPeriod}
+			onChange={(key) => (mapPeriod = key as Period)}
+		/>
+	{/if}
+{/snippet}
+
 {#snippet metricToggle()}
 	<TclToggle
 		label="Mesure affichée"
@@ -601,6 +673,7 @@
 
 	<div bind:this={tabsTop} class="scroll-mt-11 md:scroll-mt-16"></div>
 	<div
+		bind:clientHeight={barHeight}
 		class="sticky top-11 z-20 -mx-4 mb-6 border-y border-gray-200 bg-white/95 backdrop-blur sm:-mx-6 md:top-16 lg:mx-0 lg:rounded-xl lg:border lg:shadow-sm"
 	>
 		<nav
@@ -967,26 +1040,7 @@
 				</p>
 			{/snippet}
 			{#snippet actions()}
-				<TclToggle
-					label="Mesure de la carte"
-					options={[
-						{ key: 'spent', label: 'Temps passé' },
-						{ key: 'lost', label: 'Retard pris' },
-					]}
-					value={mapMetric}
-					onChange={(key) => (mapMetric = key as 'spent' | 'lost')}
-				/>
-				{#if hasAfter}
-					<TclToggle
-						label="Période de la carte"
-						options={[
-							{ key: 'before', label: 'Avant', color: PERIOD_COLORS.before },
-							{ key: 'after', label: 'Après', color: PERIOD_COLORS.after },
-						]}
-						value={mapPeriod}
-						onChange={(key) => (mapPeriod = key as Period)}
-					/>
-				{/if}
+				{@render mapToggles()}
 			{/snippet}
 			{#snippet explain()}
 				<p>
@@ -1016,20 +1070,28 @@
 					voir ses deux valeurs et le nombre de passages.
 				</p>
 			{/snippet}
-			<div class="isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-				<TclDelayMap
-					cells={report.cells[hasAfter ? mapPeriod : 'before']}
-					cellSize={report.cell}
-					bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
-					neutralColor={NEUTRAL}
-					metric={mapMetric}
-					routes={report.routes}
-					fitKey={report.selection.key}
-					stops={report.stops}
-					{fromStop}
-					{toStop}
-					onStopClick={chooseStop}
-				/>
+			<div
+				bind:this={mapDock}
+				class={['scroll-mt-40', report.profiles.length > 0 && 'dock']}
+				style:--bar={barHeight > 0 ? `${barHeight}px` : null}
+			>
+				<div class="isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+					<TclDelayMap
+						cells={report.cells[shownPeriod]}
+						cellSize={report.cell}
+						bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
+						neutralColor={NEUTRAL}
+						metric={mapMetric}
+						routes={report.routes}
+						fitKey={report.selection.key}
+						stops={report.stops}
+						{fromStop}
+						{toStop}
+						focus={mapFocus}
+						onStopClick={chooseStop}
+						onStopHover={(id) => (mapStop = id)}
+					/>
+				</div>
 			</div>
 			{#if mapMetric === 'spent'}
 				{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
@@ -1039,10 +1101,88 @@
 			{#if mapCells.length === 0}
 				<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
 			{/if}
+
+			{#if report.profiles.length > 0}
+				<div class="mt-8">
+					<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+						<div class="min-w-0">
+							<h3 class="font-semibold text-gray-900 md:text-lg">
+								Arrêt par arrêt, le long de chaque ligne
+							</h3>
+							<p class="mt-1 max-w-3xl text-sm leading-relaxed text-gray-600">
+								Une ligne par trajet, de terminus à terminus.
+								{mapMetric === 'spent'
+									? 'Chaque barre donne le temps réel entre deux arrêts consécutifs, le trait le temps prévu par l’horaire.'
+									: 'La courbe donne le retard habituel à chaque arrêt : elle monte là où les véhicules prennent du retard.'}
+								Survolez ou touchez un tronçon pour le repérer sur la carte ; un clic l'épingle.
+							</p>
+						</div>
+						<div class="flex flex-wrap items-center gap-2">
+							{@render mapToggles()}
+						</div>
+					</div>
+					<div class="mt-3">
+						<TclRouteProfiles
+							routes={profileRoutes}
+							mode={mapMetric}
+							period={shownPeriod}
+							compare={hasAfter}
+							colors={PERIOD_COLORS}
+							labels={rangeLabels}
+							format={formatDuration}
+							{fromStop}
+							{toStop}
+							markedStop={mapStop}
+							locate={!docked.current}
+							topLimit={() =>
+								docked.current && mapDock ? mapDock.getBoundingClientRect().bottom : barHeight + 64}
+							onFocus={(focus) => (profileFocus = focus)}
+							onSelect={followSegment}
+							onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
+						/>
+					</div>
+					<details class={[FOLD, 'mt-3 max-w-3xl bg-gray-50 py-2.5']}>
+						<summary
+							class="cursor-pointer list-none text-sm font-medium text-gray-800 group-open:mb-2 marker:hidden"
+						>
+							<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+							Comment lire ce graphique
+						</summary>
+						<div class="space-y-2 text-sm leading-relaxed text-gray-700">
+							<p>
+								Chaque trajet suit le parcours le plus fréquent de la ligne dans les horaires
+								théoriques, {windowLabel}. Les arrêts sont espacés régulièrement, quelle que soit la
+								distance qui les sépare. L'échelle des temps entre arrêts est la même pour tous les
+								trajets ; celle du retard s'adapte à chaque trajet.
+							</p>
+							<p>
+								Le temps réel est la médiane des temps mesurés par GPS entre les passages à deux
+								arrêts consécutifs, temps passé au premier arrêt compris. Le temps prévu est la
+								médiane des temps de l'horaire pour les mêmes courses. Le retard à un arrêt est la
+								médiane de l'écart entre l'heure de passage mesurée et l'heure prévue.
+							</p>
+							<p>
+								Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un écart de
+								moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts qui se répètent
+								sur plusieurs tronçons de suite qui comptent.
+							</p>
+							<p>
+								Le premier tronçon n'est pas mesuré, car les véhicules attendent l'heure au terminus
+								avant de partir. Un tronçon apparaît à partir de 3 trajets mesurés. Une barre coupée
+								d'un trait blanc dépasse l'échelle.
+							</p>
+						</div>
+					</details>
+				</div>
+			{:else if report.showRoutes}
+				<p class="mt-6 text-sm text-gray-500">
+					Pas encore assez de passages mesurés aux arrêts pour tracer le détail arrêt par arrêt.
+				</p>
+			{/if}
 		</TclSection>
 
 		{#if report.selection.lines !== null}
-			<TclSection title="Temps de parcours entre deux arrêts">
+			<TclSection id="trajet" title="Temps de parcours entre deux arrêts">
 				{#snippet intro()}
 					<p>
 						Choisissez un départ puis une arrivée, ici ou sur la carte, pour comparer le temps prévu
@@ -1550,3 +1690,21 @@
 		</TclSection>
 	{/if}
 </div>
+
+<style>
+	@media (min-width: 64rem) and (min-height: 47.5rem) {
+		.dock {
+			position: sticky;
+			top: calc(4rem + var(--bar, 6rem));
+			z-index: 10;
+			margin-block: -0.5rem;
+			padding-block: 0.5rem;
+			background: var(--background);
+		}
+
+		.dock :global(.maplibregl-map) {
+			height: clamp(22.5rem, calc(100dvh - 4rem - var(--bar, 6rem) - 15.5rem), 38.75rem);
+			max-height: none;
+		}
+	}
+</style>
