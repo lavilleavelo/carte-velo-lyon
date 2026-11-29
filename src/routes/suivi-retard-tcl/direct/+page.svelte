@@ -13,15 +13,26 @@
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
-	import { goto } from '$app/navigation';
+	import { browser } from '$app/environment';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
+	import {
+		liveSearch,
+		readLiveSearch,
+		readView,
+		viewHash,
+		type LiveUrlState,
+		type LiveView,
+	} from '$lib/components/tcl/liveUrl';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import {
 		UNDERGROUND_LINES,
 		trainsAt,
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
+	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
 
@@ -101,6 +112,7 @@
 	const STOP_REFRESH_MS = 30_000;
 	const UNDERGROUND_REFRESH_MS = 120_000;
 	const MAX_SHAPE_LINES = 4;
+	const URL_SYNC_MS = 250;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
@@ -195,17 +207,42 @@
 		return BOAT_LINES.includes(line) ? 'Navigône' : line;
 	}
 
-	let mode = $state<'live' | 'replay'>('live');
-	let colorMode = $state<'line' | 'delay'>('line');
+	const requested = readLiveSearch(page.url.searchParams);
+
+	function dayOf(state: LiveUrlState): string | null {
+		return data.replay.some((item) => item.day === state.day) ? state.day : null;
+	}
+
+	function minuteOf(state: LiveUrlState): number {
+		const entry = data.replay.find((item) => item.day === dayOf(state));
+		if (!entry || state.minute === null) {
+			return firstMinute(entry?.day ?? data.replay.at(-1)?.day ?? null);
+		}
+		const last = (entry.hours.at(-1) ?? 23) * 60 + 59;
+		return Math.min(Math.max(state.minute, entry.hours[0] * 60), last);
+	}
+
+	function kindsOf(state: LiveUrlState): KindKey[] {
+		return KINDS.map((kind) => kind.key).filter((key) => state.hidden.includes(key));
+	}
+
+	let mode = $state<'live' | 'replay'>(dayOf(requested) === null ? 'live' : 'replay');
+	let replaySeen = dayOf(requested) !== null;
+	let colorMode = $state<'line' | 'delay'>(requested.colorMode);
 	let live = $derived(data.live);
-	let selection = $state<{ id: string; line: string } | null>(null);
-	let hiddenKinds = $state<KindKey[]>([]);
-	let day = $derived<string | null>(data.replay.at(-1)?.day ?? null);
-	let minute = $derived(firstMinute(data.replay.at(-1)?.day ?? null));
+	let selection = $state<{ id: string; line: string } | null>(requested.vehicle);
+	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
+	let chosenDay = $state<string | null>(dayOf(requested));
+	const day = $derived<string | null>(
+		data.replay.some((item) => item.day === chosenDay)
+			? chosenDay
+			: (data.replay.at(-1)?.day ?? null),
+	);
+	let minute = $state(minuteOf(requested));
 	let playing = $state(false);
 	let now = $state(Date.now());
 	let unreachable = $state(false);
-	let motion = $state<'estimate' | 'last'>('estimate');
+	let motion = $state<'estimate' | 'last'>(requested.motion);
 	let clockOffset = $state(0);
 	let paths = $state.raw(new Map<string, RoutePath[]>());
 	const requestedTraces = new Set<string>();
@@ -213,10 +250,12 @@
 	let undergroundTrips = $state.raw<UndergroundTrip[]>([]);
 	let allStops = $state.raw<MapStop[]>([]);
 	let stopsRequested = false;
-	let stopId = $state<number | null>(null);
+	let stopId = $state<number | null>(requested.stop);
 	let stopHint = $state.raw<{ name: string; lat: number; lon: number } | null>(null);
 	let stopAttempt = $state(0);
-	let openDelay = $state<string | null>(null);
+	let openDelay = $state<string | null>(requested.delay);
+	let view = $state.raw<LiveView | null>(browser ? readView(location.hash) : null);
+	let camera = $state.raw<LiveView | null>(browser ? readView(location.hash) : null);
 	let sheet = $state.raw<StopSheet | 'loading' | 'missing' | 'error'>('loading');
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
@@ -231,6 +270,30 @@
 	const hourEntry = $derived(hourKey ? frames.get(hourKey) : undefined);
 	const lineFilter = $derived(data.lines ? new Set(data.lines) : null);
 	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
+	const address = $derived(
+		page.url.pathname +
+			liveSearch(page.url.searchParams, {
+				stop: stopId,
+				delay: openDelay,
+				vehicle: selection,
+				hidden: hiddenKinds,
+				colorMode,
+				motion,
+				day: mode === 'replay' ? day : null,
+				minute: mode === 'replay' ? (playing ? untrack(() => minute) : minute) : null,
+			}) +
+			(camera ? viewHash(camera) : ''),
+	);
+
+	$effect(() => {
+		const target = address;
+		const timer = setTimeout(() => {
+			if (target !== location.pathname + location.search + location.hash) {
+				replaceState(target, page.state);
+			}
+		}, URL_SYNC_MS);
+		return () => clearTimeout(timer);
+	});
 	const hourStart = $derived(Math.floor(now / 3_600_000) * 3_600_000);
 	const currentHour = $derived(Math.floor(parisMinute(hourStart) / 60));
 	const today = $derived(
@@ -688,8 +751,40 @@
 		!selection && everyone.length > 0 && shown.length === 0 && replayStatus === null,
 	);
 
+	function chooseMode(value: 'live' | 'replay') {
+		mode = value;
+		playing = false;
+		selection = null;
+		if (value === 'replay' && !replaySeen) {
+			replaySeen = true;
+			minute = Math.min(Math.max(firstMinute(day), minMinute), maxMinute);
+		}
+	}
+
+	function restore() {
+		const state = readLiveSearch(new URLSearchParams(location.search));
+		mode = dayOf(state) === null ? 'live' : 'replay';
+		replaySeen ||= mode === 'replay';
+		playing = false;
+		chosenDay = dayOf(state);
+		minute = minuteOf(state);
+		colorMode = state.colorMode;
+		motion = state.motion;
+		hiddenKinds = kindsOf(state);
+		selection = state.vehicle;
+		chooseStop(state.stop);
+		openDelay = state.delay;
+		view = readView(location.hash) ?? view;
+	}
+
+	afterNavigate(({ type }) => {
+		if (type === 'popstate') {
+			restore();
+		}
+	});
+
 	function chooseDay(value: string) {
-		day = value;
+		chosenDay = value;
 		playing = false;
 		minute = Math.min(Math.max(firstMinute(value), minMinute), maxMinute);
 	}
@@ -774,11 +869,7 @@
 				{ key: 'replay', label: 'Journées passées' },
 			]}
 			value={mode}
-			onChange={(key) => {
-				mode = key as 'live' | 'replay';
-				playing = false;
-				selection = null;
-			}}
+			onChange={(key) => chooseMode(key as 'live' | 'replay')}
 		/>
 		{#if mode === 'replay' && data.replay.length > 0}
 			<select
@@ -974,6 +1065,12 @@
 	</div>
 {/snippet}
 
+<svelte:window
+	onhashchange={() => {
+		view = readView(location.hash) ?? view;
+	}}
+/>
+
 <h1 class="sr-only">Bus et trams TCL en direct</h1>
 
 <div
@@ -999,6 +1096,8 @@
 				onSelect={select}
 				onStopSelect={chooseStop}
 				onDetailZoom={loadStops}
+				{view}
+				onViewChange={(next) => (camera = next)}
 			/>
 		</div>
 
@@ -1191,7 +1290,7 @@
 							type="button"
 							class="-mt-1 -mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
 							aria-label="Fermer la fiche de l'arrêt"
-							onclick={() => (stopId = null)}>×</button
+							onclick={() => chooseStop(null)}>×</button
 						>
 					</div>
 					{#if sheet === 'loading'}
