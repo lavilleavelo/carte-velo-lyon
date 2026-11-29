@@ -1071,8 +1071,8 @@
 		<TclSection title="Jour par jour">
 			{#snippet intro()}
 				<p>
-					Un point par jour. Si l'écart avec les autres lignes se creuse après la réouverture, elle
-					en est la cause probable.
+					Si l'écart avec les autres lignes se creuse après la réouverture, elle en est la cause
+					probable.
 				</p>
 			{/snippet}
 			{#snippet actions()}
@@ -1671,7 +1671,7 @@
 						</li>
 						<li>
 							Une coupure du serveur ou de l'API laisse un trou dans les données, visible dans la
-							colonne « Plus longue coupure » du détail par jour.
+							colonne «&nbsp;Plus longue coupure&nbsp;» du détail par jour.
 						</li>
 						<li>
 							Les périodes comparées doivent éviter les semaines exceptionnelles, comme la Fête des
