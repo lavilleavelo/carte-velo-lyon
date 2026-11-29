@@ -25,6 +25,7 @@ const WINDOW_KEYS = Object.keys(WINDOWS) as WindowKey[];
 const DIRECTIONS: Direction[] = ['east', 'west'];
 const MIN_HOURLY_SAMPLES = 3;
 const MAX_ROUTE_LINES = 8;
+const IGNORED_MIN_SHARE = 0.05;
 const BUCKET_COUNT = DELAY_BUCKETS.max - DELAY_BUCKETS.min + 1;
 
 export type Period = 'before' | 'after';
@@ -329,6 +330,92 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 		heatmap,
 		hourly,
 		periods,
+	};
+}
+
+function ignoredData(selection: Selection, days: string[], grenette: string[]) {
+	const db = getTclDb();
+	const lines = selection.lines;
+	const filters = [...(lines ?? []), ...(selection.direction ? [selection.direction] : [])];
+	const selected = [
+		...(lines ? [`line IN (${placeholders(lines)})`] : []),
+		...(selection.direction ? ['direction = ?'] : []),
+	];
+	const kept = db
+		.prepare(
+			`SELECT day, hour, SUM(count) AS n FROM delays
+			 WHERE ${[...selected, ...(lines ? [] : ['line = ?'])].join(' AND ')} GROUP BY day, hour`,
+		)
+		.all(...filters, ...(lines ? [] : [GROUP_LINES.network])) as {
+		day: string;
+		hour: number;
+		n: number;
+	}[];
+	const ignored = db
+		.prepare(
+			`SELECT day, hour, SUM(stale) AS stale, SUM(off_route) AS offRoute FROM ignored_delays
+			 ${selected.length > 0 ? `WHERE ${selected.join(' AND ')}` : ''} GROUP BY day, hour`,
+		)
+		.all(...filters) as { day: string; hour: number; stale: number; offRoute: number }[];
+
+	const daily = Object.fromEntries(
+		WINDOW_KEYS.map((window) => [
+			window,
+			days.map((day) => {
+				const inDay = <T extends { day: string; hour: number }>(rows: T[]) =>
+					rows.filter((row) => row.day === day && inWindow(row.hour, window));
+				const stale = inDay(ignored).reduce((sum, row) => sum + row.stale, 0);
+				const offRoute = inDay(ignored).reduce((sum, row) => sum + row.offRoute, 0);
+				return {
+					day,
+					records: inDay(kept).reduce((sum, row) => sum + row.n, 0) + stale + offRoute,
+					stale,
+					offRoute,
+				};
+			}),
+		]),
+	) as Record<WindowKey, { day: string; records: number; stale: number; offRoute: number }[]>;
+
+	const byLine = new Map<string, { records: number; stale: number; offRoute: number }>();
+	const lineTotals = (line: string) => {
+		const totals = byLine.get(line) ?? { records: 0, stale: 0, offRoute: 0 };
+		byLine.set(line, totals);
+		return totals;
+	};
+	for (const row of db
+		.prepare(
+			"SELECT line, SUM(count) AS n FROM delays WHERE line NOT LIKE '\\_%' ESCAPE '\\' GROUP BY line",
+		)
+		.all() as { line: string; n: number }[]) {
+		lineTotals(row.line).records += row.n;
+	}
+	for (const row of db
+		.prepare(
+			'SELECT line, SUM(stale) AS stale, SUM(off_route) AS offRoute FROM ignored_delays GROUP BY line',
+		)
+		.all() as { line: string; stale: number; offRoute: number }[]) {
+		const totals = lineTotals(row.line);
+		totals.records += row.stale + row.offRoute;
+		totals.stale += row.stale;
+		totals.offRoute += row.offRoute;
+	}
+	const rows = [...byLine].map(([line, totals]) => ({
+		line,
+		...totals,
+		share: totals.records > 0 ? (totals.stale + totals.offRoute) / totals.records : 0,
+	}));
+
+	return {
+		minShare: IGNORED_MIN_SHARE,
+		daily,
+		total: {
+			records: rows.reduce((sum, row) => sum + row.records, 0),
+			stale: rows.reduce((sum, row) => sum + row.stale, 0),
+			offRoute: rows.reduce((sum, row) => sum + row.offRoute, 0),
+		},
+		lines: rows
+			.filter((row) => grenette.includes(row.line) || row.share >= IGNORED_MIN_SHARE)
+			.sort((a, b) => b.share - a.share || compareLines(a.line, b.line)),
 	};
 }
 
@@ -741,6 +828,7 @@ export async function buildTclReport(params: URLSearchParams) {
 			bytes: row.vm_bytes + row.et_bytes + row.sx_bytes + row.stops_bytes,
 		})),
 		delays: delayData(selection, days, ranges),
+		ignored: ignoredData(selection, days, grenette),
 		crossings: crossingData(selection, days, ranges),
 		cells: {
 			before: cells(selection, ranges.before, minJourneys, stamp),

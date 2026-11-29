@@ -9,6 +9,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
+	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { afterNavigate, replaceState } from '$app/navigation';
@@ -157,6 +158,10 @@
 		timeZone: 'Europe/Paris',
 	});
 	const numberFormat = new Intl.NumberFormat('fr-FR');
+	const shareFormat = new Intl.NumberFormat('fr-FR', {
+		style: 'percent',
+		maximumFractionDigits: 1,
+	});
 
 	let timeWindow = $state<WindowKey>('day');
 	let metric = $state<Metric>('median');
@@ -1272,6 +1277,11 @@
 						par tranches d'une minute. La pointe du matin va de 7 h à 9 h, celle du soir de 16 h à 19
 						h.
 					</p>
+					<p class="mt-2">
+						Deux cas sont laissés hors des retards : un véhicule dont le retard annoncé reste figé
+						alors qu'il a parcouru 500&nbsp;m ou plus, et un véhicule signalé hors itinéraire. Leur
+						part figure dans le détail par jour, et par ligne dans l'état de la collecte.
+					</p>
 				</details>
 				<details class={FOLD}>
 					<summary class={FOLD_SUMMARY}>
@@ -1311,6 +1321,7 @@
 									{COLUMN_LABELS[item.key] ?? item.label}
 								</th>
 							{/each}
+							<th class="px-3 py-2 text-right font-medium">Relevés écartés</th>
 							{#if showCrossings}
 								{#each DIRECTIONS as direction (direction.key)}
 									<th class="px-3 py-2 text-right font-medium">Traversée {direction.label}</th>
@@ -1322,6 +1333,7 @@
 					<tbody class="divide-y divide-gray-100">
 						{#each [...report.days].reverse() as row, index (row.day)}
 							{@const delayRow = report.delays.daily[timeWindow][report.days.length - 1 - index]}
+							{@const ignoredRow = report.ignored.daily[timeWindow][report.days.length - 1 - index]}
 							<tr
 								class={[
 									row.day >= ranges.after.from && row.day <= ranges.after.to
@@ -1347,6 +1359,13 @@
 										{formatMinutes(delayRow?.[item.key]?.[metric])}
 									</td>
 								{/each}
+								<td class="px-3 py-2 text-right tabular-nums">
+									{ignoredRow && ignoredRow.records > 0
+										? shareFormat.format(
+												(ignoredRow.stale + ignoredRow.offRoute) / ignoredRow.records,
+											)
+										: '—'}
+								</td>
 								{#if showCrossings}
 									{#each DIRECTIONS as direction (direction.key)}
 										{@const crossing =
@@ -1367,7 +1386,9 @@
 			</div>
 			<p class="mt-2 text-xs text-gray-500">
 				«&nbsp;Données reçues&nbsp;» compare le nombre de relevés de positions aux 2&nbsp;880
-				attendus sur une journée (un toutes les 30 secondes). Entre parenthèses : le nombre de
+				attendus sur une journée (un toutes les 30 secondes). «&nbsp;Relevés écartés&nbsp;» : part
+				des relevés de la sélection laissés hors des retards, parce que le retard annoncé restait
+				figé ou que le véhicule était signalé hors itinéraire. Entre parenthèses : le nombre de
 				traversées mesurées.
 			</p>
 		</TclSection>
@@ -1458,6 +1479,12 @@
 						: ''}.
 				</p>
 			</div>
+
+			<TclIgnoredLines
+				lines={report.ignored.lines}
+				total={report.ignored.total}
+				minShare={report.ignored.minShare}
+			/>
 
 			{#if report.gtfs.versions.length > 0}
 				<h3 class="mt-8 font-semibold text-gray-900">Versions des horaires théoriques</h3>
