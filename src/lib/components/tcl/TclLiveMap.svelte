@@ -12,6 +12,7 @@
 		textColor: string;
 		aging: boolean;
 		theoretical?: boolean;
+		boat?: boolean;
 	};
 
 	export type MapShape = {
@@ -322,18 +323,45 @@
 		return red * 0.299 + green * 0.587 + blue * 0.114 < 140;
 	}
 
+	function boatImage(color: string) {
+		return canvasImage(64, (context) => {
+			context.fillStyle = color;
+			context.beginPath();
+			context.moveTo(6, 36);
+			context.lineTo(58, 36);
+			context.lineTo(49, 52);
+			context.lineTo(15, 52);
+			context.closePath();
+			context.fill();
+			context.fillRect(20, 22, 26, 11);
+			context.fillRect(29, 10, 7, 12);
+		});
+	}
+
+	const boats = browser
+		? { light: boatImage('#ffffff'), dark: boatImage('#111827') }
+		: { light: null, dark: null };
+
 	const chevrons = browser
 		? { light: chevronImage('#ffffff'), dark: chevronImage('#111827') }
 		: { light: null, dark: null };
 
-	const orbitImages = $derived(
-		browser
-			? [...new Set(vehicles.map((vehicle) => vehicle.color))].flatMap((color) => {
-					const image = orbitImage(color);
-					return image ? [{ id: `tcl-live-orbit-${colorKey(color)}`, image }] : [];
-				})
-			: [],
-	);
+	const orbitImages = $derived.by(() => {
+		if (!browser) {
+			return [];
+		}
+		const images = new Map<string, ImageData>();
+		for (const vehicle of vehicles) {
+			const id = `tcl-live-orbit-${colorKey(vehicle.color)}`;
+			if (!images.has(id)) {
+				const image = orbitImage(vehicle.color);
+				if (image) {
+					images.set(id, image);
+				}
+			}
+		}
+		return [...images].map(([id, image]) => ({ id, image }));
+	});
 
 	function ease(track: Track, now: number): number {
 		if (track.duration <= 0) {
@@ -645,6 +673,9 @@
 				aging: vehicle.aging ? 1 : 0,
 				theoretical: vehicle.theoretical ? 1 : 0,
 			};
+			if (vehicle.boat) {
+				properties.glyph = isDark(vehicle.color) ? 'tcl-live-boat-light' : 'tcl-live-boat-dark';
+			}
 			if (bearing !== null && bearing !== 0) {
 				properties.bearing = Math.round(bearing);
 			}
@@ -902,6 +933,10 @@
 		<Image id="tcl-live-chevron-light" image={chevrons.light} options={{ pixelRatio: 2 }} />
 		<Image id="tcl-live-chevron-dark" image={chevrons.dark} options={{ pixelRatio: 2 }} />
 	{/if}
+	{#if boats.light && boats.dark}
+		<Image id="tcl-live-boat-light" image={boats.light} options={{ pixelRatio: 2 }} />
+		<Image id="tcl-live-boat-dark" image={boats.dark} options={{ pixelRatio: 2 }} />
+	{/if}
 	{#each orbitImages as item (item.id)}
 		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
 	{/each}
@@ -1116,8 +1151,33 @@
 			paint={{ 'icon-opacity': opacity }}
 		/>
 		<SymbolLayer
+			id="tcl-live-vehicles-glyph"
+			filter={['has', 'glyph']}
+			layout={{
+				'icon-image': ['get', 'glyph'],
+				'icon-size': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					10,
+					0.2,
+					DETAIL_ZOOM - 0.01,
+					0.34,
+					DETAIL_ZOOM,
+					0.5,
+					18,
+					0.7,
+				],
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+				'symbol-sort-key': ['get', 'selected'],
+			}}
+			paint={{ 'icon-opacity': opacity }}
+		/>
+		<SymbolLayer
 			id="tcl-live-vehicles-label"
 			minzoom={DETAIL_ZOOM}
+			filter={['!', ['has', 'glyph']]}
 			layout={{
 				'text-field': ['get', 'line'],
 				'text-font': ['Noto Sans Bold'],
