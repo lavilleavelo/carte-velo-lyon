@@ -189,9 +189,24 @@
 	let hoursFrom = $derived(report.hours?.from ?? DEFAULT_HOURS.from);
 	let hoursTo = $derived(report.hours?.to ?? DEFAULT_HOURS.to);
 	let metric = $state<Metric>('median');
-	let mapPeriod = $state<'before' | 'after'>('before');
-	let mapMetric = $state<'spent' | 'lost'>('spent');
-	let mapView = $state<'squares' | 'relief'>('squares');
+
+	function readMapParams(params: URLSearchParams) {
+		return {
+			view: params.get('carte') === 'relief' ? 'relief' : 'squares',
+			metric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
+			period: params.get('periode') === 'apres' ? 'after' : 'before',
+		} as const;
+	}
+
+	const initialMap = readMapParams(page.url.searchParams);
+	let mapPeriod = $state<Period>(initialMap.period);
+	let mapMetric = $state<'spent' | 'lost'>(initialMap.metric);
+	let mapView = $state<'squares' | 'relief'>(initialMap.view);
+	const mapParams = $derived({
+		carte: mapView === 'relief' ? 'relief' : null,
+		mesure: mapMetric === 'lost' ? 'retard' : null,
+		periode: mapPeriod === 'after' ? 'apres' : null,
+	});
 	let liveFeeds = $state.raw<typeof report.collector.feeds | null>(null);
 	let requestedTab = $state(page.url.searchParams.get('vue'));
 	let filtersOpen = $state(false);
@@ -207,6 +222,12 @@
 
 	afterNavigate(({ to }) => {
 		requestedTab = to?.url.searchParams.get('vue') ?? null;
+		if (to) {
+			const map = readMapParams(to.url.searchParams);
+			mapView = map.view;
+			mapMetric = map.metric;
+			mapPeriod = map.period;
+		}
 		if (followingSegment) {
 			followingSegment = false;
 			document.getElementById('trajet')?.scrollIntoView({ behavior: 'smooth' });
@@ -400,8 +421,20 @@
 		} else {
 			params.set('vue', key);
 		}
+		for (const [name, value] of Object.entries(mapParams)) {
+			if (value === null) {
+				params.delete(name);
+			} else {
+				params.set(name, value);
+			}
+		}
 		const query = params.toString();
 		return query ? `?${query}` : page.url.pathname;
+	}
+
+	function setMapOption(apply: () => void) {
+		apply();
+		replaceState(tabHref(view), page.state);
 	}
 
 	async function selectTab(event: MouseEvent, key: TabKey) {
@@ -693,7 +726,7 @@
 				{ key: 'relief', label: 'Relief 3D' },
 			]}
 			value={mapView}
-			onChange={(key) => (mapView = key as 'squares' | 'relief')}
+			onChange={(key) => setMapOption(() => (mapView = key as 'squares' | 'relief'))}
 		/>
 	{/if}
 	<TclToggle
@@ -703,7 +736,7 @@
 			{ key: 'lost', label: 'Retard pris' },
 		]}
 		value={mapMetric}
-		onChange={(key) => (mapMetric = key as 'spent' | 'lost')}
+		onChange={(key) => setMapOption(() => (mapMetric = key as 'spent' | 'lost'))}
 	/>
 	{#if hasAfter}
 		<TclToggle
@@ -713,7 +746,7 @@
 				{ key: 'after', label: 'Après', color: PERIOD_COLORS.after },
 			]}
 			value={mapPeriod}
-			onChange={(key) => (mapPeriod = key as Period)}
+			onChange={(key) => setMapOption(() => (mapPeriod = key as Period))}
 		/>
 	{/if}
 {/snippet}
@@ -927,6 +960,11 @@
 				{#if toStop !== null}
 					<input type="hidden" name="a" value={toStop} />
 				{/if}
+				{#each Object.entries(mapParams) as [name, value] (name)}
+					{#if value !== null}
+						<input type="hidden" {name} {value} />
+					{/if}
+				{/each}
 				<TclLineSelect
 					groups={report.groups}
 					grenette={report.grenette}
