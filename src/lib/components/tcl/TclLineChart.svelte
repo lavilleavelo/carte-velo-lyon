@@ -15,6 +15,7 @@
 		annotations?: ComponentProps<typeof LineChart>['annotations'];
 		xTicks?: number;
 		xDomain?: [Date, Date];
+		pointRadius?: number;
 		class?: string;
 	}
 
@@ -28,6 +29,7 @@
 		annotations = [],
 		xTicks,
 		xDomain,
+		pointRadius = 4,
 		class: className = 'aspect-auto h-[240px] w-full',
 	}: Props = $props();
 
@@ -61,14 +63,14 @@
 			{annotations}
 			{xDomain}
 			axis={true}
-			points={{ r: 4 }}
+			points={{ r: pointRadius }}
 			legend={false}
 			padding={{ left: 44, bottom: 24, top: 12, right: 12 }}
 			props={{
 				spline: { strokeWidth: 2 },
 				xAxis: { format: xFormat, ticks },
 				yAxis: { format: yFormat },
-				highlight: { points: { r: 5 } },
+				highlight: { points: { r: pointRadius + 1 } },
 			}}
 		>
 			{#snippet tooltip()}

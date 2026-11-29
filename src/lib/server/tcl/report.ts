@@ -25,6 +25,9 @@ export type WindowKey = keyof typeof WINDOWS;
 const WINDOW_KEYS = Object.keys(WINDOWS) as WindowKey[];
 const DIRECTIONS: Direction[] = ['east', 'west'];
 const MIN_HOURLY_SAMPLES = 3;
+const CROSSING_SLOT_MINUTES = [15, 30, 60];
+const CROSSING_SLOT_SAMPLES = 5;
+const CROSSING_SERVICE_HOURS = 18;
 const MAX_ROUTE_LINES = 8;
 const IGNORED_MIN_SHARE = 0.05;
 const BUCKET_COUNT = DELAY_BUCKETS.max - DELAY_BUCKETS.min + 1;
@@ -73,6 +76,18 @@ function periodOf(day: string, ranges: Ranges): Period | null {
 		return 'after';
 	}
 	return null;
+}
+
+const PARIS_CLOCK = new Intl.DateTimeFormat('en-GB', {
+	timeZone: 'Europe/Paris',
+	hour: '2-digit',
+	minute: '2-digit',
+	hourCycle: 'h23',
+});
+
+function parisSlot(epochMs: number, minutes: number): number {
+	const [hour, minute] = PARIS_CLOCK.format(epochMs).split(':').map(Number);
+	return (hour % 24) + (Math.floor(minute / minutes) * minutes) / 60;
 }
 
 function isoDay(value: string | null): string | null {
@@ -424,11 +439,12 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 	const lines = selection.lines;
 	const rows = getTclDb()
 		.prepare(
-			`SELECT day, direction, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
+			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
 		)
 		.all(...(lines ?? [])) as {
 		day: string;
 		direction: Direction;
+		enteredAt: number;
 		hour: number;
 		seconds: number;
 	}[];
@@ -436,14 +452,40 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 	const pick = (predicate: (row: (typeof rows)[number]) => boolean, source: typeof rows = rows) =>
 		quantiles(source.filter(predicate).map((row) => row.seconds));
 	const byDay = new Map<string, typeof rows>();
+	const counts = new Map<string, number>();
 	for (const row of rows) {
 		const list = byDay.get(row.day) ?? [];
 		list.push(row);
 		byDay.set(row.day, list);
+		const period = periodOf(row.day, ranges);
+		if (period) {
+			const key = `${row.direction}|${period}`;
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
 	}
+	const thinnest = Math.min(...counts.values());
+	const slotMinutes =
+		CROSSING_SLOT_MINUTES.find(
+			(minutes) => (thinnest * minutes) / (CROSSING_SERVICE_HOURS * 60) >= CROSSING_SLOT_SAMPLES,
+		) ?? 60;
+	const bySlot = new Map<string, number[]>();
+	for (const row of rows) {
+		const period = periodOf(row.day, ranges);
+		if (period) {
+			const key = `${row.direction}|${period}|${parisSlot(row.enteredAt * 1000, slotMinutes)}`;
+			const values = bySlot.get(key) ?? [];
+			values.push(row.seconds);
+			bySlot.set(key, values);
+		}
+	}
+	const slotMedian = (direction: Direction, period: Period, hour: number) => {
+		const stats = quantiles(bySlot.get(`${direction}|${period}|${hour}`) ?? []);
+		return stats.n >= MIN_HOURLY_SAMPLES ? stats.median : null;
+	};
 
 	return {
 		total: rows.length,
+		slotMinutes,
 		daily: Object.fromEntries(
 			WINDOW_KEYS.map((window) => [
 				window,
@@ -461,26 +503,15 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 				),
 			]),
 		) as Record<WindowKey, Record<Direction, ({ day: string } & Quantiles)[]>>,
-		hourly: Object.fromEntries(
+		slots: Object.fromEntries(
 			DIRECTIONS.map((direction) => [
 				direction,
-				Array.from({ length: 24 }, (_, hour) => {
-					const before = pick(
-						(row) =>
-							row.direction === direction &&
-							row.hour === hour &&
-							periodOf(row.day, ranges) === 'before',
-					);
-					const after = pick(
-						(row) =>
-							row.direction === direction &&
-							row.hour === hour &&
-							periodOf(row.day, ranges) === 'after',
-					);
+				Array.from({ length: (24 * 60) / slotMinutes }, (_, index) => {
+					const hour = (index * slotMinutes) / 60;
 					return {
 						hour,
-						before: before.n >= MIN_HOURLY_SAMPLES ? before.median : null,
-						after: after.n >= MIN_HOURLY_SAMPLES ? after.median : null,
+						before: slotMedian(direction, 'before', hour),
+						after: slotMedian(direction, 'after', hour),
 					};
 				}).filter((row) => row.before !== null || row.after !== null),
 			]),

@@ -235,14 +235,17 @@
 		return `de ${Number(value) % 24} h à ${(Number(value) + 1) % 24} h`;
 	}
 
-	function fillHours<T extends { hour: number }>(rows: T[], empty: Omit<T, 'hour'>): T[] {
+	function formatSlot(value: number): string {
+		const minutes = Math.round((value % 1) * 60);
+		const hour = `${Math.floor(value) % 24} h`;
+		return minutes > 0 ? `${hour} ${String(minutes).padStart(2, '0')}` : hour;
+	}
+
+	function fillHours<T extends { hour: number }>(rows: T[], empty: Omit<T, 'hour'>, step = 1): T[] {
 		const byHour = new Map(rows.map((row) => [row.hour, row]));
-		const hours = [...Array.from({ length: 19 }, (_, index) => index + 5), 0, 1, 2, 3, 4].filter(
-			(hour) => hour >= 5 || byHour.has(hour),
-		);
-		return hours.map(
-			(hour) => ({ ...(byHour.get(hour) ?? empty), hour: hour < 5 ? hour + 24 : hour }) as T,
-		);
+		return Array.from({ length: 24 / step }, (_, index) => 5 + index * step)
+			.filter((hour) => hour < 24 || byHour.has(hour - 24))
+			.map((hour) => ({ ...(byHour.get(hour % 24) ?? empty), hour }) as T);
 	}
 
 	function formatClock(seconds: number): string {
@@ -484,6 +487,7 @@
 
 	const delayPeriods = $derived(report.delays.periods[timeWindow]);
 	const crossingPeriods = $derived(report.crossings.periods[timeWindow]);
+	const slotStep = $derived(report.crossings.slotMinutes / 60);
 	const totalBytes = $derived(report.days.reduce((sum, row) => sum + row.bytes, 0));
 	const completeDays = $derived(report.days.filter((row) => row.complete));
 	const averageDayBytes = $derived(
@@ -965,8 +969,10 @@
 				</p>
 				<p>
 					Le temps habituel est la médiane du jour, la traversée du milieu ; 1 bus sur 10 met plus
-					que le second trait. Le profil horaire ne montre une heure que si elle compte au moins 3
-					traversées.
+					que le second trait. Le profil horaire regroupe les traversées par tranche de
+					{report.crossings.slotMinutes} minutes selon l'heure d'entrée dans la rue, et ne montre une
+					tranche que si elle compte au moins 3 traversées. Les tranches passent à 15 minutes dès que
+					chaque période compte assez de traversées, à 30 ou 60 minutes sinon.
 				</p>
 			{/snippet}
 			<div class="grid gap-4 md:grid-cols-2 md:gap-6">
@@ -1010,19 +1016,22 @@
 						<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">
 							Selon l'heure d'entrée dans la rue
 						</h4>
-						{#if report.crossings.hourly[direction.key].length === 0}
+						{#if report.crossings.slots[direction.key].length === 0}
 							<p class="p-4 text-sm text-gray-500">Pas encore assez de traversées.</p>
 						{:else}
 							<TclLineChart
-								data={fillHours(report.crossings.hourly[direction.key], {
-									before: null,
-									after: null,
-								})}
+								data={fillHours(
+									report.crossings.slots[direction.key],
+									{ before: null, after: null },
+									slotStep,
+								)}
 								x="hour"
 								series={beforeAfterSeries}
 								yFormat={formatClock}
 								xFormat={formatHour}
-								labelFormat={formatHourRange}
+								labelFormat={(value) =>
+									`de ${formatSlot(Number(value))} à ${formatSlot(Number(value) + slotStep)}`}
+								pointRadius={2}
 							/>
 						{/if}
 					</div>
