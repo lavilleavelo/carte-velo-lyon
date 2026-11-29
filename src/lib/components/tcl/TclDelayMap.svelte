@@ -12,7 +12,12 @@
 		Popup,
 	} from 'svelte-maplibre-gl';
 	import * as maplibregl from 'maplibre-gl';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { untrack } from 'svelte';
+	import MapLabels from '$lib/components/map/labels/MapLabels.svelte';
+	import { STYLE_LABEL_SUPPORT } from '$lib/components/map/labels/labelLayers';
+	import MapStyleToggle from '$lib/components/map/MapStyleToggle.svelte';
+	import { createMapStyleState } from '$lib/utils/mapStyleToggle.svelte';
 	import TclRidgeLayer, { type RidgeHit } from './TclRidgeLayer.svelte';
 
 	type Cell = [latIndex: number, lonIndex: number, journeys: number, lost: number, spent: number];
@@ -90,6 +95,19 @@
 	const FLAT_CAMERA = { pitch: 0, bearing: 0 };
 	const REFIT_DELAY_MS = 150;
 
+	const mapStyleState = createMapStyleState('positron');
+	const baseLabels = $derived.by(() => {
+		const supported = STYLE_LABEL_SUPPORT[mapStyleState.mapStyle];
+		return {
+			places: supported.includes('places'),
+			roads: supported.includes('roads'),
+			transit: false,
+			pois: false,
+			water: false,
+		};
+	});
+	const wide = new MediaQuery('(min-width: 64rem)');
+	let fullscreen = $state(false);
 	let moved = false;
 
 	const LOCALE = {
@@ -425,7 +443,7 @@
 
 <MapLibre
 	bind:map
-	style="https://tiles.openfreemap.org/styles/positron"
+	style={mapStyleState.getMapStyleUrl()}
 	center={[4.8345, 45.7632]}
 	zoom={13}
 	minZoom={10}
@@ -436,9 +454,22 @@
 	locale={LOCALE}
 	class="h-[60dvh] max-h-[620px] min-h-[360px] w-full rounded-lg"
 >
-	<FullScreenControl position="top-right" container={fullscreenContainer ?? undefined} />
+	<FullScreenControl
+		position="top-right"
+		container={fullscreenContainer ?? undefined}
+		onfullscreenstart={() => (fullscreen = true)}
+		onfullscreenend={() => (fullscreen = false)}
+	/>
 	{#if relief}
 		<NavigationControl position="top-right" visualizePitch />
+	{/if}
+	{#if wide.current || !fullscreen}
+		<MapStyleToggle
+			currentStyle={mapStyleState.mapStyle}
+			onSelect={mapStyleState.setMapStyle}
+			position="top-right"
+			variant="thumbnail"
+		/>
 	{/if}
 	<GeoJSONSource id="tcl-delay-cells" data={geojson}>
 		<FillLayer
@@ -454,6 +485,7 @@
 			paint={{ 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.8 }}
 		/>
 	</GeoJSONSource>
+	<MapLabels show={baseLabels} beforeId="tcl-delay-cells-fill" />
 	<GeoJSONSource id="tcl-routes" data={routes}>
 		<LineLayer
 			id="tcl-routes-casing"
