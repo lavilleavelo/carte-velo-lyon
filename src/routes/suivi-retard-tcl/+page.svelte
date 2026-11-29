@@ -664,6 +664,7 @@
 					groups={report.groups}
 					grenette={report.grenette}
 					selected={report.selection.lines === null ? null : [...report.selection.lines]}
+					grenetteOnly={view === 'grenette'}
 				/>
 				{#if report.selection.lines !== null && view !== 'grenette'}
 					<select

@@ -10,9 +10,10 @@
 		groups: { label: string; lines: string[] }[];
 		grenette: string[];
 		selected: string[] | null;
+		grenetteOnly?: boolean;
 	}
 
-	let { groups, grenette, selected }: Props = $props();
+	let { groups, grenette, selected, grenetteOnly = false }: Props = $props();
 
 	let open = $state(false);
 	let editing = $state(false);
@@ -20,6 +21,9 @@
 	let anchor = $state<HTMLSpanElement | null>(null);
 
 	const current = $derived(editing ? draft : selected);
+	const shownGroups = $derived(
+		grenetteOnly ? [{ label: 'Lignes de la rue Grenette', lines: grenette }] : groups,
+	);
 
 	function sameLines(a: string[] | null, b: string[] | null): boolean {
 		if (a === null || b === null) {
@@ -99,12 +103,14 @@
 						<Check class={checkClass(sameLines(draft, grenette))} />
 						Rue Grenette ({grenette.join(', ')})
 					</Command.Item>
-					<Command.Item value="raccourci tout le reseau" onSelect={() => (draft = null)}>
-						<Check class={checkClass(draft === null)} />
-						Tout le réseau
-					</Command.Item>
+					{#if !grenetteOnly}
+						<Command.Item value="raccourci tout le reseau" onSelect={() => (draft = null)}>
+							<Check class={checkClass(draft === null)} />
+							Tout le réseau
+						</Command.Item>
+					{/if}
 				</Command.Group>
-				{#each groups as group (group.label)}
+				{#each shownGroups as group (group.label)}
 					<Command.Group heading={group.label}>
 						{#each group.lines as line (line)}
 							<Command.Item value={`ligne ${line}`} onSelect={() => toggle(line)}>
