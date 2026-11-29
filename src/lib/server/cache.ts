@@ -396,16 +396,21 @@ const OVERPASS_TRAFFIC_CONTROLS_QUERY = [
 	`[out:json][timeout:180];`,
 	`(`,
 	`  node["highway"="traffic_signals"](${OVERPASS_BBOX});`,
-	`  node["highway"="stop"](${OVERPASS_BBOX});`,
-	`  node["highway"="give_way"](${OVERPASS_BBOX});`,
 	`  node["highway"="crossing"]["crossing"="traffic_signals"](${OVERPASS_BBOX});`,
 	`);`,
 	`out qt;`,
+	`(`,
+	`  node["highway"="stop"](${OVERPASS_BBOX});`,
+	`  node["highway"="give_way"](${OVERPASS_BBOX});`,
+	`);`,
+	`out qt;`,
+	`way(bn)["highway"];`,
+	`out geom qt;`,
 ].join('\n');
 const fetchOverpassTrafficControls = overpassFetcher(OVERPASS_TRAFFIC_CONTROLS_QUERY);
 
 registerEntry(
-	'overpassTrafficControls',
+	'overpassTrafficSigns',
 	async () =>
 		compactTrafficControls(
 			(await fetchOverpassTrafficControls()) as Parameters<typeof compactTrafficControls>[0],
@@ -414,7 +419,7 @@ registerEntry(
 );
 
 export async function getCachedTrafficControls(): Promise<TrafficControls> {
-	return getCached<TrafficControls>('overpassTrafficControls');
+	return getCached<TrafficControls>('overpassTrafficSigns');
 }
 
 // Counters

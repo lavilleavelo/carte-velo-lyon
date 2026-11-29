@@ -35,7 +35,12 @@
 
 	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
 
-	export type MapTrafficControls = { signals: number[]; stops: number[]; giveWays: number[] };
+	export type MapTrafficControls = {
+		lines: string[];
+		signals: number[][];
+		stops: number[][];
+		giveWays: number[][];
+	};
 </script>
 
 <script lang="ts">
@@ -71,6 +76,7 @@
 		network?: MapLine[];
 		stops?: MapStop[];
 		trafficControls?: MapTrafficControls | null;
+		trafficLines?: string[] | null;
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		hoverShape?: MapShape | null;
 		nextStop?: { lat: number; lon: number; name: string; color: string } | null;
@@ -102,6 +108,7 @@
 		network = [],
 		stops = [],
 		trafficControls = null,
+		trafficLines = null,
 		selectedStop = null,
 		hoverShape = null,
 		nextStop = null,
@@ -1065,17 +1072,28 @@
 	const trafficData = $derived.by(() => {
 		const features: PointFeature[] = [];
 		if (trafficControls) {
+			const wanted = trafficLines?.map((line) => line.toUpperCase());
+			const kept =
+				wanted === undefined
+					? null
+					: new Set(
+							trafficControls.lines.flatMap((line, index) =>
+								wanted.includes(line) ? [index] : [],
+							),
+						);
 			for (const [kind, list] of [
 				['signal', trafficControls.signals],
 				['stop', trafficControls.stops],
 				['give-way', trafficControls.giveWays],
 			] as const) {
-				for (let index = 0; index + 1 < list.length; index += 2) {
-					features.push({
-						type: 'Feature',
-						properties: { kind },
-						geometry: { type: 'Point', coordinates: [list[index] / 1e5, list[index + 1] / 1e5] },
-					});
+				for (const [lon, lat, ...lines] of list) {
+					if (kept === null || lines.some((line) => kept.has(line))) {
+						features.push({
+							type: 'Feature',
+							properties: { kind },
+							geometry: { type: 'Point', coordinates: [lon / 1e5, lat / 1e5] },
+						});
+					}
 				}
 			}
 		}

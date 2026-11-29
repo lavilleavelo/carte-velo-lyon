@@ -133,6 +133,7 @@
 	const TRACE_CHUNK = 200;
 	const URL_SYNC_MS = 250;
 	const TRAFFIC_LOAD_ZOOM = 15;
+	const TRAFFIC_RETRY_MS = 30_000;
 	const HOVER_SHAPE_DELAY_MS = 120;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
@@ -776,7 +777,7 @@
 				}
 				trafficControls = (await response.json()) as MapTrafficControls;
 			})
-			.catch(() => (trafficRequested = false));
+			.catch(() => setTimeout(() => (trafficRequested = false), TRAFFIC_RETRY_MS));
 	});
 
 	function loadStops() {
@@ -1254,8 +1255,8 @@
 					</li>
 				</ul>
 				<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
-					Les feux apparaissent en zoomant sur un quartier, les panneaux à l'échelle de la rue.
-					Source : OpenStreetMap.
+					Seuls ceux sur le trajet des lignes TCL affichées. Les feux apparaissent en zoomant sur un
+					quartier, les panneaux à l'échelle de la rue. Source : OpenStreetMap.
 				</p>
 			{/if}
 		</div>
@@ -1382,6 +1383,7 @@
 				{network}
 				stops={allStops}
 				trafficControls={signage ? trafficControls : null}
+				trafficLines={selection ? [selection.line] : data.lines}
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}
 				nextStop={nextStopMark}
