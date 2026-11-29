@@ -849,14 +849,6 @@
 			<p class="mt-1 hidden text-sm text-white/90 sm:block">
 				Retards des bus et des trams, mesurés à partir des données temps réel du réseau.
 			</p>
-			<p class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-				<span>
-					La rue Grenette {daysToReopening > 0 ? 'rouvre' : 'a rouvert'} aux voitures le
-					{fullDayFormat.format(reopening)} : les bus {report.grenette.join(', ')}
-					{daysToReopening > 0 ? 'vont-ils perdre' : 'ont-ils perdu'} du temps ?
-				</span>
-				<span class="rounded-full bg-white/15 px-2.5 py-0.5 text-xs">{countdown}</span>
-			</p>
 			<p class="mt-2 text-xs text-white/75">
 				Relevés depuis le {firstDay ? dayFormat.format(noonOf(firstDay)) : '—'} · mis à jour le {formatTime(
 					report.summaries.lastRunAt ?? report.lastComputedAt,
