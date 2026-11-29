@@ -1255,8 +1255,8 @@
 					</li>
 				</ul>
 				<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
-					Seuls ceux sur le trajet des lignes TCL affichées. Les feux apparaissent en zoomant sur un
-					quartier, les panneaux à l'échelle de la rue. Source : OpenStreetMap.
+					Feux et panneaux situés sur le trajet des lignes affichées, d'après OpenStreetMap. Les
+					feux apparaissent en zoomant sur un quartier, les panneaux à l'échelle de la rue.
 				</p>
 			{/if}
 		</div>
