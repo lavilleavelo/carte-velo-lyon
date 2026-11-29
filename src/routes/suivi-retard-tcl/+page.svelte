@@ -184,8 +184,9 @@
 						: 'day';
 		return {
 			hours,
-			view: params.get('carte') === 'relief' ? 'relief' : 'squares',
-			metric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
+			metric: params.get('retards') === 'gros' ? 'p90' : 'median',
+			mapView: params.get('carte') === 'relief' ? 'relief' : 'squares',
+			mapMetric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
 			period: params.get('periode') === 'apres' ? 'after' : 'before',
 		} as const;
 	}
@@ -207,13 +208,14 @@
 	]);
 	let hoursFrom = $derived(report.hours?.from ?? DEFAULT_HOURS.from);
 	let hoursTo = $derived(report.hours?.to ?? DEFAULT_HOURS.to);
-	let metric = $state<Metric>('median');
+	let metric = $state<Metric>(initialView.metric);
 
 	let mapPeriod = $state<Period>(initialView.period);
-	let mapMetric = $state<'spent' | 'lost'>(initialView.metric);
-	let mapView = $state<'squares' | 'relief'>(initialView.view);
+	let mapMetric = $state<'spent' | 'lost'>(initialView.mapMetric);
+	let mapView = $state<'squares' | 'relief'>(initialView.mapView);
 	const viewParams = $derived({
 		plage: windowChoice === 'morning' ? 'matin' : windowChoice === 'evening' ? 'soir' : null,
+		retards: metric === 'p90' ? 'gros' : null,
 		carte: mapView === 'relief' ? 'relief' : null,
 		mesure: mapMetric === 'lost' ? 'retard' : null,
 		periode: mapPeriod === 'after' ? 'apres' : null,
@@ -236,8 +238,9 @@
 		if (to) {
 			const params = readViewParams(to.url.searchParams);
 			windowChoice = params.hours;
-			mapView = params.view;
-			mapMetric = params.metric;
+			metric = params.metric;
+			mapView = params.mapView;
+			mapMetric = params.mapMetric;
 			mapPeriod = params.period;
 		}
 		if (followingSegment) {
@@ -854,7 +857,7 @@
 		label="Mesure affichée"
 		options={METRIC_OPTIONS}
 		value={metric}
-		onChange={(key) => (metric = key as Metric)}
+		onChange={(key) => setViewOption(() => (metric = key as Metric))}
 	/>
 {/snippet}
 
