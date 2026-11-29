@@ -1254,7 +1254,8 @@
 					</li>
 				</ul>
 				<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
-					Visibles en zoomant à l'échelle de la rue. Source : OpenStreetMap.
+					Les feux apparaissent en zoomant sur un quartier, les panneaux à l'échelle de la rue.
+					Source : OpenStreetMap.
 				</p>
 			{/if}
 		</div>
