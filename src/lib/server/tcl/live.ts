@@ -1,5 +1,5 @@
 import { getTclDb } from './db';
-import { getLatestVehicles, type LiveVehicle } from './vehicles';
+import { getLatestVehicles, type TrackedVehicle } from './vehicles';
 
 const NAMES_TTL_MS = 60 * 60 * 1000;
 
@@ -24,7 +24,7 @@ function stopNames(): Map<number, string> {
 	return names.map;
 }
 
-export type LiveVehicleView = Omit<LiveVehicle, 'journey'> & {
+export type LiveVehicleView = Omit<TrackedVehicle, 'journey'> & {
 	destinationName: string | null;
 	stopName: string | null;
 };
@@ -44,6 +44,7 @@ export function liveVehicles(): { receivedAt: string | null; vehicles: LiveVehic
 			lat: vehicle.lat,
 			lon: vehicle.lon,
 			bearing: vehicle.bearing,
+			speed: vehicle.speed,
 			delay: vehicle.delay,
 			status: vehicle.status,
 			recordedAt: vehicle.recordedAt,

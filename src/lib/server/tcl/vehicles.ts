@@ -9,7 +9,11 @@ import {
 } from './siri';
 
 const LATEST_KEY = '__carteVeloLyonTclLatestVehicles';
+const SPEEDS_KEY = '__carteVeloLyonTclSpeeds';
 const STALE_JOURNEY_M = 500;
+const MIN_SPEED_GAP_S = 5;
+const MAX_SPEED_GAP_S = 180;
+const MAX_SPEED_MS = 25;
 
 type Position = { lat: number; lon: number };
 
@@ -28,7 +32,9 @@ export type LiveVehicle = {
 	stop: number | null;
 };
 
-export type LiveSnapshot = { receivedAt: string; vehicles: LiveVehicle[] };
+export type TrackedVehicle = LiveVehicle & { speed: number | null };
+
+export type LiveSnapshot = { receivedAt: string; vehicles: TrackedVehicle[] };
 
 function text(value: unknown): string | null {
 	if (typeof value === 'string') {
@@ -92,11 +98,37 @@ export function createStaleJourneyTracker() {
 	};
 }
 
+type SpeedTrack = { lat: number; lon: number; at: number; speed: number | null };
+
 export function setLatestVehicles(receivedAt: string, activities: Record<string, unknown>[]): void {
+	const scope = globalThis as Record<string, unknown>;
+	const previous = (scope[SPEEDS_KEY] as Map<string, SpeedTrack> | undefined) ?? new Map();
+	const tracks = new Map<string, SpeedTrack>();
 	const vehicles = activities
 		.map(compactVehicle)
-		.filter((vehicle): vehicle is LiveVehicle => vehicle !== null);
-	(globalThis as Record<string, unknown>)[LATEST_KEY] = { receivedAt, vehicles };
+		.filter((vehicle): vehicle is LiveVehicle => vehicle !== null)
+		.map((vehicle): TrackedVehicle => {
+			const key = `${vehicle.id}|${vehicle.line}`;
+			const at = Date.parse(vehicle.recordedAt) / 1000;
+			const known = previous.get(key);
+			let track: SpeedTrack = { lat: vehicle.lat, lon: vehicle.lon, at, speed: null };
+			if (known) {
+				const gap = at - known.at;
+				if (gap < MIN_SPEED_GAP_S) {
+					track = known;
+				} else if (gap <= MAX_SPEED_GAP_S) {
+					const measured = Math.min(MAX_SPEED_MS, distanceMeters(known, vehicle) / gap);
+					track.speed = known.speed === null ? measured : (measured + known.speed) / 2;
+				}
+			}
+			tracks.set(key, track);
+			return {
+				...vehicle,
+				speed: track.speed === null ? null : Math.round(track.speed * 10) / 10,
+			};
+		});
+	scope[SPEEDS_KEY] = tracks;
+	scope[LATEST_KEY] = { receivedAt, vehicles };
 }
 
 export function getLatestVehicles(): LiveSnapshot | null {
