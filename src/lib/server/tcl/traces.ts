@@ -25,8 +25,10 @@ type Position = [number, number];
 
 export type TracePath = { d: 'outbound' | 'inbound' | 'any'; p: number[] };
 
+export type LineStops = { outbound: number[]; inbound: number[] };
+
 let lastFailureAt = 0;
-let known: { at: number; lines: Set<string> } | null = null;
+let known: { at: number; lines: Set<string>; stops: Map<string, LineStops> } | null = null;
 let queue: Promise<void> = Promise.resolve();
 
 function meters(a: Position, b: Position): number {
@@ -203,24 +205,52 @@ async function refresh(lines: string[]): Promise<void> {
 	}
 }
 
-function knownLines(): Set<string> {
+function knownStops() {
 	if (!known || Date.now() - known.at > KNOWN_TTL_MS) {
-		const rows = getTclDb().prepare('SELECT lines FROM stops').all() as { lines: string }[];
-		known = {
-			at: Date.now(),
-			lines: new Set(
-				rows.flatMap((row) => row.lines.split(',').map((entry) => entry.split(':')[0])),
-			),
-		};
+		const rows = getTclDb().prepare('SELECT lat, lon, lines FROM stops').all() as {
+			lat: number;
+			lon: number;
+			lines: string;
+		}[];
+		const stops = new Map<string, LineStops>();
+		for (const row of rows) {
+			for (const entry of row.lines.split(',')) {
+				const [line, side] = entry.split(':');
+				if (!line) {
+					continue;
+				}
+				const sides = stops.get(line) ?? { outbound: [], inbound: [] };
+				(side === 'R' ? sides.inbound : sides.outbound).push(
+					Math.round(row.lon * 1e5),
+					Math.round(row.lat * 1e5),
+				);
+				stops.set(line, sides);
+			}
+		}
+		known = { at: Date.now(), lines: new Set(stops.keys()), stops };
 	}
-	return known.lines;
+	return known;
+}
+
+function safeLines(lines: string[]): string[] {
+	const served = knownStops().lines;
+	return [...new Set(lines.map((line) => line.toUpperCase()))]
+		.filter((line) => /^[A-Z0-9]+$/.test(line) && (served.has(line) || served.has(lineName(line))))
+		.slice(0, MAX_LINES);
+}
+
+export function lineStops(lines: string[]): Record<string, LineStops> {
+	const stops = knownStops().stops;
+	return Object.fromEntries(
+		safeLines(lines).flatMap((line) => {
+			const found = stops.get(line) ?? stops.get(lineName(line));
+			return found ? [[line, found]] : [];
+		}),
+	);
 }
 
 export async function lineTraces(lines: string[]): Promise<Record<string, TracePath[]>> {
-	const served = knownLines();
-	const safe = [...new Set(lines.map((line) => line.toUpperCase()))]
-		.filter((line) => /^[A-Z0-9]+$/.test(line) && (served.has(line) || served.has(lineName(line))))
-		.slice(0, MAX_LINES);
+	const safe = safeLines(lines);
 	if (safe.length === 0) {
 		return {};
 	}
