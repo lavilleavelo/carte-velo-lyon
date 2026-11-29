@@ -109,6 +109,11 @@ const SCHEMA = `
 		archive TEXT
 	);
 
+	CREATE TABLE IF NOT EXISTS gtfs_lines (
+		route_id TEXT PRIMARY KEY,
+		line TEXT NOT NULL
+	) WITHOUT ROWID;
+
 	CREATE TABLE IF NOT EXISTS gtfs_trips (
 		id INTEGER PRIMARY KEY,
 		trip_id TEXT NOT NULL UNIQUE,

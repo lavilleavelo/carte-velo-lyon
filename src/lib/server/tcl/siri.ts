@@ -1,3 +1,5 @@
+import { lineOfRoute, routeOfLine } from './gtfs';
+
 type Json = Record<string, unknown>;
 
 function object(value: unknown): Json {
@@ -48,11 +50,11 @@ export function situations(data: unknown): Json[] {
 
 export function lineCode(item: Json): string | null {
 	const ref = text(object(item.MonitoredVehicleJourney ?? item).LineRef);
-	return ref ? (ref.match(/::([^:]+):/)?.[1] ?? ref).toUpperCase() : null;
+	return ref ? lineOfRoute((ref.match(/::([^:]+):/)?.[1] ?? ref).toUpperCase()) : null;
 }
 
 export function lineRef(code: string): string {
-	return `ActIV:Line::${code}:SYTRAL`;
+	return `ActIV:Line::${routeOfLine(code)}:SYTRAL`;
 }
 
 export function vehicleKey(activity: Json): string | null {

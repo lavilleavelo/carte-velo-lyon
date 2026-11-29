@@ -22,6 +22,9 @@ const CONTENT_FILES = [
 	'calendar_dates.txt',
 ];
 const MAX_CALL_DIFF_S = 120;
+const IMPORT_VERSION = '2';
+const FERRY_ROUTE_TYPE = '4';
+const FERRY_PREFIX = 'NAVI';
 
 export type TripStop = { seq: number; stopId: number; arrival: number; lat: number; lon: number };
 
@@ -60,6 +63,37 @@ const status: GtfsStatus = {
 
 let lastCheck = 0;
 const activeCache = new Map<string, Set<string>>();
+let lineMaps: { byRoute: Map<string, string>; byLine: Map<string, string> } | null = null;
+
+function routeLine(route: Record<string, string>): string {
+	const short = (route.route_short_name ?? '').toUpperCase();
+	if (!/^[A-Z0-9]+$/.test(short)) {
+		return route.route_id.toUpperCase();
+	}
+	return route.route_type === FERRY_ROUTE_TYPE ? `${FERRY_PREFIX}${short}` : short;
+}
+
+function loadLineMaps() {
+	if (!lineMaps) {
+		const rows = getTclDb().prepare('SELECT route_id, line FROM gtfs_lines').all() as {
+			route_id: string;
+			line: string;
+		}[];
+		lineMaps = {
+			byRoute: new Map(rows.map((row) => [row.route_id, row.line])),
+			byLine: new Map(rows.map((row) => [row.line, row.route_id])),
+		};
+	}
+	return lineMaps;
+}
+
+export function lineOfRoute(routeId: string): string {
+	return loadLineMaps().byRoute.get(routeId) ?? routeId;
+}
+
+export function routeOfLine(line: string): string {
+	return loadLineMaps().byLine.get(line) ?? line;
+}
 
 function meta(db: DatabaseSync, key: string): string | null {
 	const row = db.prepare('SELECT value FROM gtfs_meta WHERE key = ?').get(key) as
@@ -129,10 +163,11 @@ async function importArchive(path: string): Promise<void> {
 	const db = getTclDb();
 	const lines = new Map<string, string>();
 	for await (const row of readZipCsv(path, 'routes.txt')) {
-		lines.set(row.route_id, (row.route_short_name || row.route_id).toUpperCase());
+		lines.set(row.route_id, routeLine(row));
 	}
 
 	for (const table of [
+		'gtfs_lines',
 		'gtfs_stop_times',
 		'gtfs_trips',
 		'gtfs_stops',
@@ -144,6 +179,14 @@ async function importArchive(path: string): Promise<void> {
 
 	const batch = batched(db);
 	try {
+		const insertLine = db.prepare(
+			'INSERT OR REPLACE INTO gtfs_lines (route_id, line) VALUES (?, ?)',
+		);
+		for (const [routeId, line] of lines) {
+			insertLine.run(routeId.toUpperCase(), line);
+			batch.tick();
+		}
+
 		const insertStop = db.prepare(
 			'INSERT OR REPLACE INTO gtfs_stops (id, name, lat, lon) VALUES (?, ?, ?, ?)',
 		);
@@ -222,10 +265,13 @@ async function importArchive(path: string): Promise<void> {
 		setMeta(db, 'valid_from', validFrom);
 		setMeta(db, 'valid_to', validTo);
 		setMeta(db, 'imported_at', new Date().toISOString());
+		setMeta(db, 'import_version', IMPORT_VERSION);
 		batch.done();
 	} catch (error) {
 		batch.abort();
 		throw error;
+	} finally {
+		lineMaps = null;
 	}
 	activeCache.clear();
 }
@@ -354,8 +400,30 @@ function recordVersion(
 	);
 }
 
+function latestArchive(db: DatabaseSync): string | null {
+	const row = db
+		.prepare('SELECT archive FROM gtfs_versions WHERE archive IS NOT NULL ORDER BY id DESC LIMIT 1')
+		.get() as { archive: string } | undefined;
+	return row?.archive ?? null;
+}
+
+async function upgradeImport(): Promise<void> {
+	const db = getTclDb();
+	const archive = latestArchive(db);
+	if (status.trips === 0 || !archive || meta(db, 'import_version') === IMPORT_VERSION) {
+		return;
+	}
+	try {
+		await importArchive(archive);
+		console.log('[tcl] GTFS reimported');
+	} catch (error) {
+		console.error('[tcl] GTFS reimport failed:', error);
+	}
+}
+
 export async function refreshGtfs(): Promise<void> {
 	loadStatus();
+	await upgradeImport();
 	if (Date.now() - lastCheck < CHECK_INTERVAL_MS) {
 		return;
 	}
@@ -368,7 +436,11 @@ export async function refreshGtfs(): Promise<void> {
 		await download(temporary);
 		const hash = await contentHash(temporary);
 		const db = getTclDb();
-		if (hash === meta(db, 'content_hash') && status.trips > 0) {
+		if (
+			hash === meta(db, 'content_hash') &&
+			status.trips > 0 &&
+			meta(db, 'import_version') === IMPORT_VERSION
+		) {
 			await rm(temporary, { force: true });
 		} else {
 			const before = tripsPerLine(db);
@@ -524,19 +596,17 @@ let colorCache: {
 } | null = null;
 
 export async function lineColors(): Promise<Record<string, { color: string; text: string }>> {
-	const row = getTclDb()
-		.prepare('SELECT archive FROM gtfs_versions WHERE archive IS NOT NULL ORDER BY id DESC LIMIT 1')
-		.get() as { archive: string } | undefined;
-	if (!row) {
+	const archive = latestArchive(getTclDb());
+	if (!archive) {
 		return {};
 	}
-	if (colorCache?.archive === row.archive) {
+	if (colorCache?.archive === archive) {
 		return colorCache.colors;
 	}
 	const colors: Record<string, { color: string; text: string }> = {};
 	try {
-		for await (const route of readZipCsv(row.archive, 'routes.txt')) {
-			const line = (route.route_short_name || route.route_id).toUpperCase();
+		for await (const route of readZipCsv(archive, 'routes.txt')) {
+			const line = routeLine(route);
 			if (/^[0-9A-Fa-f]{6}$/.test(route.route_color ?? '')) {
 				colors[line] = {
 					color: `#${route.route_color}`,
@@ -549,6 +619,6 @@ export async function lineColors(): Promise<Record<string, { color: string; text
 	} catch {
 		return {};
 	}
-	colorCache = { archive: row.archive, colors };
+	colorCache = { archive, colors };
 	return colors;
 }
