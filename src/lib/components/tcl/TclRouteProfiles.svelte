@@ -8,6 +8,7 @@
 		stops: { id: number; name: string }[];
 		segments: Record<Period, ([n: number, planned: number, actual: number] | null)[]>;
 		delays: Record<Period, ([n: number, delay: number] | null)[]>;
+		dwells: Record<Period, ([n: number, seconds: number] | null)[]>;
 	};
 
 	export type ProfileFocus = { key: string; index: number | null };
@@ -62,6 +63,7 @@
 	const MUTED = '#64748b';
 	const RULE = '#cbd5e1';
 	const GRID = '#eef2f6';
+	const HELD = '#94a3b8';
 	const FROM = '#1e3a8a';
 	const TO = '#f54900';
 	const TOP = 8;
@@ -90,6 +92,9 @@
 	);
 	const drawn = $derived<Period[]>(
 		both && (mode === 'lost' || !narrow) ? ['before', 'after'] : [period],
+	);
+	const hasDwell = $derived(
+		routes.some((route) => drawn.some((key) => route.dwells[key].some(Boolean))),
 	);
 	const active = $derived.by(() => {
 		const focus = hovered ?? pinned;
@@ -233,7 +238,12 @@
 										const clipped = actual > axis.max;
 										const yActual = axis.y(Math.min(actual, axis.max));
 										const yPlanned = axis.y(Math.min(planned, axis.max));
+										const dwell = route.dwells[key][index];
+										const yDwell = dwell ? axis.y(Math.min(dwell[1], actual, axis.max)) : base;
+										const held = base - yDwell >= 1.5;
+										const floor = held ? yDwell - 1 : base;
 										const within = Math.max(yActual, yPlanned);
+										const top = Math.min(yPlanned, floor);
 										return [
 											{
 												id: `${key}${index}`,
@@ -244,13 +254,20 @@
 												yActual,
 												yPlanned,
 												body:
-													actual > planned
-														? `M${x},${base}V${within}H${x + barWidth}V${base}Z`
-														: roundedTop(x, within, barWidth, base - within),
+													floor - within < 0.5
+														? null
+														: actual > planned
+															? `M${x},${floor}V${within}H${x + barWidth}V${floor}Z`
+															: roundedTop(x, within, barWidth, floor - within),
 												excess:
-													actual > planned && yPlanned - yActual >= 0.5
-														? roundedTop(x, yActual, barWidth, yPlanned - yActual)
+													actual > planned && top - yActual >= 0.5
+														? roundedTop(x, yActual, barWidth, top - yActual)
 														: null,
+												held: !held
+													? null
+													: floor - yActual < 0.5
+														? roundedTop(x, yDwell, barWidth, base - yDwell)
+														: `M${x},${base}V${yDwell}H${x + barWidth}V${base}Z`,
 											},
 										];
 									}),
@@ -306,6 +323,19 @@
 							(sum, stat, index) => sum + (stat && measured(key, index) ? stat[column] : 0),
 							0,
 						);
+					const stopped = (key: Period) => {
+						let sum = 0;
+						for (let index = 0; index < count; index++) {
+							if (measured(key, index)) {
+								const dwell = route.dwells[key][index];
+								if (!dwell) {
+									return null;
+								}
+								sum += dwell[1];
+							}
+						}
+						return sum > 0 ? sum : null;
+					};
 					const peak = (key: Period) =>
 						route.delays[key].reduce<{ delay: number; name: string } | null>(
 							(best, stat, index) =>
@@ -342,6 +372,7 @@
 								: lines.every((line) => line.points.length === 0),
 						planned: total(period, 1),
 						actual: total(period, 2),
+						stopped: stopped(period),
 						reference: both ? total(other, 2) : null,
 						peak: peak(period),
 						referencePeak: both ? peak(other) : null,
@@ -362,9 +393,11 @@
 		const columns = (both ? (['before', 'after'] as Period[]) : [period]).map((key) => {
 			const stat = route.segments[key][index];
 			const arrival = route.delays[key][index + 1];
+			const dwell = stat ? route.dwells[key][index] : null;
 			return {
 				key,
 				n: stat?.[0] ?? 0,
+				stopped: dwell ? format(dwell[1]) : null,
 				planned: stat ? format(stat[1]) : '—',
 				actual: stat ? format(stat[2]) : '—',
 				gap: stat ? signed(stat[2] - stat[1]) : '—',
@@ -493,9 +526,10 @@
 			return 'Aucun tronçon choisi';
 		}
 		const stat = row.route.segments[period][index];
+		const dwell = row.route.dwells[period][index];
 		const name = `${row.route.stops[index].name} vers ${row.route.stops[index + 1].name}`;
 		return stat
-			? `${name} : réel ${format(stat[2])}, prévu ${format(stat[1])}, ${stat[0]} trajets`
+			? `${name} : réel ${format(stat[2])}${dwell ? `, dont ${format(dwell[1])} à l’arrêt de départ` : ''}, prévu ${format(stat[1])}, ${stat[0]} trajets`
 			: `${name} : pas assez de trajets mesurés`;
 	}
 </script>
@@ -532,6 +566,12 @@
 				<span class="inline-flex items-center gap-1.5">
 					{@render swatch(colors[period], 1)}
 					dont au-delà du temps prévu
+				</span>
+			{/if}
+			{#if hasDwell}
+				<span class="inline-flex items-center gap-1.5">
+					{@render swatch(HELD, 1)}
+					dont à l'arrêt de départ
 				</span>
 			{/if}
 			<span class="inline-flex items-center gap-1.5">
@@ -596,7 +636,8 @@
 							<span class="text-gray-500">· prévu {format(row.planned)}</span>
 						{:else if mode === 'spent'}
 							<span class="font-semibold text-gray-900">{format(row.actual)}</span> en réel pour
-							{format(row.planned)} prévues
+							{format(row.planned)} prévues{#if row.stopped !== null}, dont {format(row.stopped)} aux
+								arrêts{/if}
 						{:else if row.peak}
 							Jusqu'à <span class="font-semibold text-gray-900">{format(row.peak.delay)}</span>
 							de retard, à {row.peak.name}
@@ -702,9 +743,14 @@
 						{/each}
 
 						{#each row.bars as bar (bar.id)}
-							<path d={bar.body} fill={bar.color} opacity="0.4" />
+							{#if bar.body}
+								<path d={bar.body} fill={bar.color} opacity="0.4" />
+							{/if}
 							{#if bar.excess}
 								<path d={bar.excess} fill={bar.color} />
+							{/if}
+							{#if bar.held}
+								<path d={bar.held} fill={HELD} />
 							{/if}
 							{#if bar.clipped}
 								<path
@@ -853,6 +899,18 @@
 											</td>
 										{/each}
 									</tr>
+									{#if detail.columns.some((column) => column.stopped !== null)}
+										<tr>
+											<th class="py-0.5 text-left font-normal whitespace-nowrap text-gray-600">
+												dont arrêt de départ
+											</th>
+											{#each detail.columns as column (column.key)}
+												<td class="pl-3 text-right whitespace-nowrap text-gray-900">
+													{column.stopped ?? '—'}
+												</td>
+											{/each}
+										</tr>
+									{/if}
 									<tr>
 										<th class="py-0.5 text-left font-normal text-gray-600">Temps prévu</th>
 										{#each detail.columns as column (column.key)}

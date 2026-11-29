@@ -540,6 +540,7 @@
 			stops: route.stops,
 			segments: route.segments[timeWindow],
 			delays: route.delays[timeWindow],
+			dwells: route.dwells[timeWindow],
 		})),
 	);
 	const mapFocus = $derived.by(() => {
@@ -1438,6 +1439,16 @@
 												et l'heure prévue.
 											</p>
 											<p>
+												La base grise d'une barre est le temps moyen passé à moins de 40 m de
+												l'arrêt de départ du tronçon : approche, arrêt et redémarrage. Un feu ou un
+												bouchon dans ce rayon y compte aussi, et l'horaire ne donne pas de temps
+												prévu à l'arrêt. Chaque position relevée dans le rayon compte pour la durée
+												qui la sépare de la suivante, car un véhicule immobile ne renvoie pas
+												toujours de nouvelle position. La mesure ne vaut donc qu'en moyenne : elle
+												apparaît à partir de 10 passages, hors terminus, et un intervalle de plus de
+												10 minutes sans nouvelle position n'est pas compté.
+											</p>
+											<p>
 												Les horaires publiés sont arrondis à la minute : sur un seul tronçon, un
 												écart de moins de 30 secondes peut venir de cet arrondi. Ce sont les écarts
 												qui se répètent sur plusieurs tronçons de suite qui comptent.
@@ -1655,8 +1666,9 @@
 					</summary>
 					<ul class="list-disc space-y-1.5 pl-5">
 						<li>
-							Une position toutes les 30 secondes environ : un passage interpolé peut être décalé de
-							quelques secondes, et un arrêt à plus de 40 m de la trajectoire n'est pas détecté.
+							Une position toutes les 30 secondes environ : un passage interpolé peut être décalé
+							d'une vingtaine de secondes, et un arrêt à plus de 40 m de la trajectoire n'est pas
+							détecté. Le temps passé à un arrêt n'est connu qu'en moyenne sur de nombreux passages.
 						</li>
 						<li>
 							Une course qui ne se retrouve pas dans les horaires théoriques n'a pas de temps prévu.
