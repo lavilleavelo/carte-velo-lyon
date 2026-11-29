@@ -35,6 +35,7 @@
 		trainsAt,
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
+	import { expectedLabel, passedLabel } from '$lib/components/tcl/stopTimes';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -55,8 +56,10 @@
 		destinationName: string | null;
 		stopName: string | null;
 		stopId: number | null;
+		stopAimed: number | null;
 		nextStopName: string | null;
 		nextStopId: number | null;
+		nextStopAimed: number | null;
 		age: number | null;
 		fixAt: number | null;
 		speed: number | null;
@@ -435,8 +438,10 @@
 					destinationName: vehicle.destinationName,
 					stopName: vehicle.stopName,
 					stopId: vehicle.stop,
+					stopAimed: vehicle.stopAimed ?? null,
 					nextStopName: vehicle.nextStopName ?? null,
 					nextStopId: vehicle.nextStop ?? null,
+					nextStopAimed: vehicle.nextStopAimed ?? null,
 					age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 					fixAt: Date.parse(vehicle.recordedAt),
 					speed: vehicle.speed ?? null,
@@ -467,8 +472,10 @@
 				destinationName: null,
 				stopName: null,
 				stopId: null,
+				stopAimed: null,
 				nextStopName: null,
 				nextStopId: null,
+				nextStopAimed: null,
 				age: null,
 				fixAt: null,
 				speed: null,
@@ -513,8 +520,10 @@
 			destinationName: train.destination,
 			stopName: train.stop,
 			stopId: train.stopId,
+			stopAimed: train.stopAt,
 			nextStopName: train.nextStop,
 			nextStopId: train.nextStopId,
+			nextStopAimed: train.nextStopAt,
 			age: null,
 			fixAt: null,
 			speed: null,
@@ -957,6 +966,12 @@
 	}
 </script>
 
+{#snippet stopTime(label: string | null)}
+	{#if label}
+		<dd class="col-span-2 text-right text-gray-500 tabular-nums">{label}</dd>
+	{/if}
+{/snippet}
+
 {#snippet stopLink(name: string | null, id: number | null)}
 	{#if id !== null}
 		<button
@@ -1348,11 +1363,12 @@
 					</div>
 					{#if selected?.theoretical}
 						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
-							<div class="flex justify-between gap-3">
+							<div class="grid grid-cols-[auto_1fr] gap-x-3">
 								<dt>Prochain arrêt</dt>
 								<dd class="text-right font-medium text-gray-900">
 									{@render stopLink(selected.nextStopName, selected.nextStopId)}
 								</dd>
+								{@render stopTime(expectedLabel(selected.nextStopAimed, null, 0))}
 							</div>
 						</dl>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
@@ -1381,19 +1397,33 @@
 						</div>
 						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
 							{#if selected.stopName}
-								<div class="flex justify-between gap-3">
+								<div class="grid grid-cols-[auto_1fr] gap-x-3">
 									<dt>Dernier arrêt atteint</dt>
 									<dd class="text-right font-medium text-gray-900">
 										{@render stopLink(selected.stopName, selected.stopId)}
 									</dd>
+									{@render stopTime(
+										passedLabel(
+											selected.stopAimed,
+											selected.delay,
+											selected.fixAt === null ? null : selected.fixAt / 1000,
+										),
+									)}
 								</div>
 							{/if}
 							{#if selected.nextStopName}
-								<div class="flex justify-between gap-3">
+								<div class="grid grid-cols-[auto_1fr] gap-x-3">
 									<dt>Prochain arrêt</dt>
 									<dd class="text-right font-medium text-gray-900">
 										{@render stopLink(selected.nextStopName, selected.nextStopId)}
 									</dd>
+									{@render stopTime(
+										expectedLabel(
+											selected.nextStopAimed,
+											selected.delay,
+											(coarseNow + clockOffset) / 1000,
+										),
+									)}
 								</div>
 							{/if}
 							<div class="flex justify-between gap-3">

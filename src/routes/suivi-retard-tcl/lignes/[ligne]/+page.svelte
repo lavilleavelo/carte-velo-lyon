@@ -13,6 +13,7 @@
 	import { resolve } from '$app/paths';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
+	import { expectedLabel, passedLabel } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
 	import type { PageProps } from './$types';
 
@@ -30,7 +31,9 @@
 		delay: number | null;
 		destinationName: string | null;
 		stopName: string | null;
+		stopAimed: number | null;
 		nextStopName: string | null;
+		nextStopAimed: number | null;
 		age: number | null;
 		fixAt: number | null;
 		speed: number | null;
@@ -362,7 +365,9 @@
 				delay: null,
 				destinationName: train.destination,
 				stopName: train.stop,
+				stopAimed: train.stopAt,
 				nextStopName: train.nextStop,
+				nextStopAimed: train.nextStopAt,
 				age: null,
 				fixAt: null,
 				speed: null,
@@ -380,7 +385,9 @@
 				delay: vehicle.delay,
 				destinationName: vehicle.destinationName,
 				stopName: vehicle.stopName,
+				stopAimed: vehicle.stopAimed,
 				nextStopName: vehicle.nextStopName,
+				nextStopAimed: vehicle.nextStopAimed,
 				age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 				fixAt: Date.parse(vehicle.recordedAt),
 				speed: vehicle.speed,
@@ -548,6 +555,12 @@
 		'inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20';
 	const TEXT_LINK = 'text-sm font-medium text-brand-navy underline-offset-2 hover:underline';
 </script>
+
+{#snippet stopTime(label: string | null)}
+	{#if label}
+		<dd class="col-span-2 text-right text-gray-500 tabular-nums">{label}</dd>
+	{/if}
+{/snippet}
 
 <div class="py-4 md:py-6">
 	<header class="mb-4 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5">
@@ -885,17 +898,31 @@
 										{/if}
 										<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
 											{#if selected.stopName}
-												<div class="flex justify-between gap-3">
+												<div class="grid grid-cols-[auto_1fr] gap-x-3">
 													<dt>Dernier arrêt</dt>
 													<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
+													{@render stopTime(
+														passedLabel(
+															selected.stopAimed,
+															selected.delay,
+															selected.fixAt === null ? null : selected.fixAt / 1000,
+														),
+													)}
 												</div>
 											{/if}
 											{#if selected.nextStopName}
-												<div class="flex justify-between gap-3">
+												<div class="grid grid-cols-[auto_1fr] gap-x-3">
 													<dt>Prochain arrêt</dt>
 													<dd class="text-right font-medium text-gray-900">
 														{selected.nextStopName}
 													</dd>
+													{@render stopTime(
+														expectedLabel(
+															selected.nextStopAimed,
+															selected.delay,
+															(coarseNow + clockOffset) / 1000,
+														),
+													)}
 												</div>
 											{/if}
 											{#if selected.number}
