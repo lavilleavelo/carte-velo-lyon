@@ -745,17 +745,22 @@
 					grenetteOnly={view === 'grenette'}
 				/>
 				{#if report.selection.lines !== null && view !== 'grenette'}
-					<select
-						name="sens"
-						aria-label="Sens de circulation"
-						class="h-9 max-w-full rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
-						value={directionParam}
-						onchange={(event) => event.currentTarget.form?.requestSubmit()}
-					>
-						<option value="">Les deux sens</option>
-						<option value="aller">{capitalize(report.directionLabels.outbound)}</option>
-						<option value="retour">{capitalize(report.directionLabels.inbound)}</option>
-					</select>
+					<span class="relative inline-flex max-w-full">
+						<select
+							name="sens"
+							aria-label="Sens de circulation"
+							class="h-9 max-w-full appearance-none rounded-md border border-gray-300 bg-white bg-none py-0 pr-9 pl-3 text-sm text-gray-900"
+							value={directionParam}
+							onchange={(event) => event.currentTarget.form?.requestSubmit()}
+						>
+							<option value="">Les deux sens</option>
+							<option value="aller">{capitalize(report.directionLabels.outbound)}</option>
+							<option value="retour">{capitalize(report.directionLabels.inbound)}</option>
+						</select>
+						<ChevronDown
+							class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
+						/>
+					</span>
 				{:else if directionParam}
 					<input type="hidden" name="sens" value={directionParam} />
 				{/if}
