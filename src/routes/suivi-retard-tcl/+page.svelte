@@ -6,7 +6,14 @@
 	import TclStopSelect from '$lib/components/tcl/TclStopSelect.svelte';
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
 	import TclStat from '$lib/components/tcl/TclStat.svelte';
+	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
+	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
+	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import type { PageProps } from './$types';
 
@@ -16,6 +23,37 @@
 
 	type WindowKey = 'day' | 'morning' | 'evening';
 	type Metric = 'median' | 'p90';
+	type Period = 'before' | 'after';
+	type Delta = { text: string; tone: 'worse' | 'better' | 'same' };
+
+	const TABS = [
+		{ key: 'ensemble', label: 'Vue d’ensemble' },
+		{ key: 'grenette', label: 'Rue Grenette' },
+		{ key: 'carte', label: 'Carte et trajets' },
+		{ key: 'methode', label: 'Méthode et données' },
+	] as const;
+	type TabKey = (typeof TABS)[number]['key'];
+
+	const WINDOW_OPTIONS: { key: WindowKey; label: string }[] = [
+		{ key: 'day', label: 'Journée' },
+		{ key: 'morning', label: '7–9 h' },
+		{ key: 'evening', label: '16–19 h' },
+	];
+
+	const METRIC_OPTIONS: { key: Metric; label: string }[] = [
+		{ key: 'median', label: 'Retard habituel' },
+		{ key: 'p90', label: 'Gros retards' },
+	];
+
+	const PERIOD_COLORS: Record<Period, string> = {
+		before: 'var(--chart-2)',
+		after: 'var(--chart-1)',
+	};
+	const NAVY = 'var(--color-brand-navy)';
+	const MUTED = '#6b7280';
+	const FOLD = 'group rounded-lg border border-gray-200 bg-white px-4 py-3';
+	const FOLD_SUMMARY =
+		'cursor-pointer list-none font-semibold text-gray-900 group-open:mb-2 marker:hidden';
 
 	const DIRECTIONS = [
 		{
@@ -38,9 +76,9 @@
 	] as const;
 
 	const SERIES_COLORS: Record<string, string> = {
-		selection: 'var(--chart-1)',
-		fortes: 'var(--chart-2)',
-		trams: 'var(--chart-6)',
+		selection: NAVY,
+		fortes: 'var(--chart-7)',
+		trams: 'var(--chart-8)',
 	};
 
 	const MAP_BINS = [
@@ -125,6 +163,13 @@
 	let mapPeriod = $state<'before' | 'after'>('before');
 	let mapMetric = $state<'spent' | 'lost'>('spent');
 	let liveFeeds = $state.raw<typeof report.collector.feeds | null>(null);
+	let requestedTab = $state(page.url.searchParams.get('vue'));
+	let filtersOpen = $state(false);
+	let tabsTop = $state<HTMLDivElement | null>(null);
+
+	afterNavigate(({ to }) => {
+		requestedTab = to?.url.searchParams.get('vue') ?? null;
+	});
 
 	$effect(() => {
 		const timer = setInterval(async () => {
@@ -190,21 +235,32 @@
 			: `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} min`;
 	}
 
-	function minutesDelta(after: number | null, before: number | null): string | null {
+	function minutesDelta(after: number | null, before: number | null): Delta | null {
 		if (after === null || before === null) {
 			return null;
 		}
 		const delta = Math.round((after - before) * 10) / 10;
-		const sign = delta > 0 ? '+' : delta < 0 ? '−' : '±';
-		return `${sign}${Math.abs(delta).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} min`;
+		if (Math.abs(delta) < 0.2) {
+			return { text: 'stable', tone: 'same' };
+		}
+		return {
+			text: `${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} min`,
+			tone: delta > 0 ? 'worse' : 'better',
+		};
 	}
 
-	function secondsDelta(after: number | null, before: number | null): string | null {
+	function secondsDelta(after: number | null, before: number | null): Delta | null {
 		if (after === null || before === null) {
 			return null;
 		}
 		const delta = after - before;
-		return `${delta > 0 ? '+' : delta < 0 ? '' : '±'}${formatDuration(delta)}`;
+		if (Math.abs(delta) < 5) {
+			return { text: 'stable', tone: 'same' };
+		}
+		return {
+			text: `${delta > 0 ? '+' : ''}${formatDuration(delta)}`,
+			tone: delta > 0 ? 'worse' : 'better',
+		};
 	}
 
 	function formatBytes(bytes: number): string {
@@ -250,31 +306,95 @@
 	});
 	const windowLabel = $derived(report.windows[timeWindow].toLowerCase());
 	const metricLabel = $derived(
-		metric === 'median' ? 'retard médian' : 'retard dépassé par 1 véhicule sur 10',
+		metric === 'median' ? 'retard habituel (médiane)' : 'retard dépassé par 1 véhicule sur 10',
 	);
 	const isGrenette = $derived(report.selection.key === 'grenette');
 	const showCrossings = $derived(isGrenette || report.crossings.total > 0);
 	const firstDay = $derived(report.days[0]?.day ?? null);
+	const lastDay = $derived(report.days.at(-1)?.day ?? null);
 
-	const sections = $derived([
-		{ id: 'resume', label: 'Résumé' },
-		{ id: 'retards', label: 'Retard par jour' },
-		{ id: 'heures', label: 'Heure par heure' },
-		...(showCrossings ? [{ id: 'grenette', label: 'Rue Grenette' }] : []),
-		{ id: 'carte', label: 'Carte' },
-		...(report.selection.lines !== null ? [{ id: 'arrets', label: 'Entre deux arrêts' }] : []),
-		{ id: 'collecte', label: 'Collecte' },
-		{ id: 'methode', label: 'Méthode et limites' },
-	]);
+	const tabs = $derived(TABS.filter((item) => item.key !== 'grenette' || showCrossings));
+	const view = $derived<TabKey>(tabs.find((item) => item.key === requestedTab)?.key ?? 'ensemble');
+
+	const pinnedDates = $derived({
+		ref_du: page.url.searchParams.get('ref_du'),
+		ref_au: page.url.searchParams.get('ref_au'),
+		cmp_du: page.url.searchParams.get('cmp_du'),
+		cmp_au: page.url.searchParams.get('cmp_au'),
+	});
+
+	const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+	const daysToReopening = $derived(
+		Math.round((noonOf(report.reopeningDay).getTime() - noonOf(today).getTime()) / 86_400_000),
+	);
+	const countdown = $derived(
+		daysToReopening > 1
+			? `Réouverture dans ${daysToReopening} jours`
+			: daysToReopening === 1
+				? 'Réouverture demain'
+				: daysToReopening === 0
+					? 'Réouverture aujourd’hui'
+					: `Rouverte depuis ${-daysToReopening} jour${daysToReopening < -1 ? 's' : ''}`,
+	);
+
+	function tabHref(key: TabKey): string {
+		const params = new URLSearchParams(page.url.searchParams);
+		if (key === 'ensemble') {
+			params.delete('vue');
+		} else {
+			params.set('vue', key);
+		}
+		const query = params.toString();
+		return query ? `?${query}` : page.url.pathname;
+	}
+
+	async function selectTab(event: MouseEvent, key: TabKey) {
+		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+			return;
+		}
+		event.preventDefault();
+		requestedTab = key;
+		replaceState(tabHref(key), page.state);
+		await tick();
+		if (tabsTop && tabsTop.getBoundingClientRect().top < 0) {
+			tabsTop.scrollIntoView();
+		}
+	}
+
+	function pickPeriod<T extends { n: number }>(periods: Record<Period, T>) {
+		const compared = hasAfter && periods.after.n > 0;
+		return {
+			compared,
+			current: compared ? periods.after : periods.before,
+			before: periods.before,
+			tag: {
+				label: compared ? 'après' : 'avant',
+				color: PERIOD_COLORS[compared ? 'after' : 'before'],
+			},
+			pending: !compared && hasAfter ? 'Pas encore de mesure « après »' : null,
+		};
+	}
+
+	const dailyDomain = $derived.by((): [Date, Date] | undefined => {
+		if (hasAfter || !firstDay || !lastDay) {
+			return undefined;
+		}
+		const start = noonOf(ranges.after.from);
+		const gap = (start.getTime() - noonOf(lastDay).getTime()) / 86_400_000;
+		if (gap <= 0 || gap > 45) {
+			return undefined;
+		}
+		return [new Date(`${firstDay}T00:00:00`), new Date(start.getTime() + 36 * 3_600_000)];
+	});
 
 	const annotations = $derived(
-		hasAfter
+		hasAfter || dailyDomain
 			? [
 					{
 						type: 'line' as const,
 						x: new Date(`${ranges.after.from}T00:00:00`),
-						label: 'Période comparée',
-						labelPlacement: 'top-right' as const,
+						label: ranges.after.from === report.reopeningDay ? 'Réouverture' : 'Début « après »',
+						labelPlacement: hasAfter ? ('top-right' as const) : ('top-left' as const),
 						props: {
 							line: { class: 'stroke-gray-500 [stroke-dasharray:4_4]' },
 							label: { class: 'fill-gray-600 text-xs' },
@@ -313,9 +433,9 @@
 	);
 
 	const beforeAfterSeries = $derived([
-		{ key: 'before', label: `Référence (${rangeLabels.before})`, color: 'var(--chart-2)' },
+		{ key: 'before', label: `Avant (${rangeLabels.before})`, color: PERIOD_COLORS.before },
 		...(hasAfter
-			? [{ key: 'after', label: `Comparée (${rangeLabels.after})`, color: 'var(--chart-1)' }]
+			? [{ key: 'after', label: `Après (${rangeLabels.after})`, color: PERIOD_COLORS.after }]
 			: []),
 	]);
 
@@ -420,87 +540,126 @@
 	</div>
 {/snippet}
 
-{#snippet toggle(
-	options: { key: string; label: string }[],
-	current: string,
-	onSelect: (key: string) => void,
-)}
-	<div class="inline-flex flex-wrap rounded-lg border border-gray-200 bg-white p-1" role="group">
-		{#each options as option (option.key)}
-			<button
-				type="button"
-				class={[
-					'rounded-md px-3 py-1.5 text-sm transition-colors',
-					current === option.key ? 'bg-brand-navy text-white' : 'text-gray-700 hover:bg-gray-100',
-				]}
-				aria-pressed={current === option.key}
-				onclick={() => onSelect(option.key)}
-			>
-				{option.label}
-			</button>
-		{/each}
-	</div>
+{#snippet pendingNotice(className: string)}
+	{#if !hasAfter}
+		<TclNotice label="Comparaison pas encore disponible" class={className}>
+			<strong class="font-semibold text-gray-900">
+				La comparaison commence le {longDayFormat.format(noonOf(ranges.after.from))}.
+			</strong>
+			Les chiffres décrivent pour l'instant la situation «&nbsp;avant&nbsp;»{firstDay
+				? `, relevée depuis le ${longDayFormat.format(noonOf(firstDay))}`
+				: ''}.
+		</TclNotice>
+	{/if}
 {/snippet}
 
-<div class="py-8">
-	<header class="mb-6 rounded-2xl bg-brand-navy p-6 text-white shadow-lg md:p-8">
-		<p class="text-sm font-medium tracking-wide text-white/70 uppercase">Suivi des retards TCL</p>
-		<h1 class="mt-1 text-2xl font-bold md:text-4xl">{report.selection.label}</h1>
-		<p class="mt-4 max-w-3xl leading-relaxed text-white/90">
-			Cette page mesure les retards des bus et des trams lyonnais à partir des données temps réel
-			que TCL publie sur data.grandlyon.com. Elle a été créée pour suivre la rue Grenette, dans le 2<sup
-				>e</sup
-			>
-			arrondissement : réservée depuis juin 2025 aux lignes {report.grenette.join(', ')}, aux vélos
-			et aux piétons, elle rouvre aux voitures le {fullDayFormat.format(reopening)}. Comparer les
-			semaines avant et après cette date dira si les bus y perdent du temps.
-		</p>
+{#snippet metricToggle()}
+	<TclToggle
+		label="Mesure affichée"
+		options={METRIC_OPTIONS}
+		value={metric}
+		onChange={(key) => (metric = key as Metric)}
+	/>
+{/snippet}
+
+<div class="py-4 md:py-6">
+	<header
+		class="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5"
+	>
+		<div class="min-w-0">
+			<h1 class="text-2xl font-bold md:text-3xl">Suivi des retards TCL</h1>
+			<p class="mt-1 text-sm text-white/90">
+				Retards des bus et des trams, mesurés à partir des données temps réel du réseau.
+			</p>
+			<p class="mt-2 text-xs text-white/75">
+				Relevés depuis le {firstDay ? dayFormat.format(noonOf(firstDay)) : '—'} · mis à jour le {formatTime(
+					report.summaries.lastRunAt ?? report.lastComputedAt,
+				)}
+			</p>
+		</div>
 		<a
 			href={resolve('/suivi-retard-tcl/direct')}
-			class="mt-4 inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/20"
-			>Voir les bus et les trams sur la carte, en direct ou en rejeu →</a
+			class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+			>Carte en direct →</a
 		>
-		<dl class="mt-5 flex flex-wrap gap-x-8 gap-y-2 text-sm text-white/80">
-			<div>
-				<dt class="inline">Relevés depuis le</dt>
-				<dd class="inline font-medium text-white">
-					{firstDay ? longDayFormat.format(noonOf(firstDay)) : '—'}
-				</dd>
-			</div>
-			<div>
-				<dt class="inline">Jours complets :</dt>
-				<dd class="inline font-medium text-white">{completeDays.length}</dd>
-			</div>
-			<div>
-				<dt class="inline">Dernier calcul :</dt>
-				<dd class="inline font-medium text-white">
-					{formatTime(report.summaries.lastRunAt ?? report.lastComputedAt)}
-				</dd>
-			</div>
-		</dl>
 	</header>
 
+	<div bind:this={tabsTop} class="scroll-mt-11 md:scroll-mt-16"></div>
 	<div
-		class="sticky top-0 z-20 -mx-2 mb-4 space-y-2 rounded-xl border border-gray-200 bg-white/95 px-3 py-3 shadow-sm backdrop-blur"
+		class="sticky top-11 z-20 -mx-4 mb-6 border-y border-gray-200 bg-white/95 backdrop-blur sm:-mx-6 md:top-16 lg:mx-0 lg:rounded-xl lg:border lg:shadow-sm"
 	>
-		<form
-			id="tcl-filters"
-			method="get"
-			class="flex flex-wrap items-center gap-x-4 gap-y-2"
-			data-sveltekit-noscroll
-			data-sveltekit-keepfocus
+		<nav
+			aria-label="Vues de la page"
+			class="flex overflow-x-auto px-1 [scrollbar-width:none] lg:px-2"
 		>
-			<TclLineSelect
-				groups={report.groups}
-				grenette={report.grenette}
-				selected={report.selection.lines === null ? null : [...report.selection.lines]}
-			/>
-			{#if report.selection.lines !== null}
-				<label class="flex items-center gap-2 text-sm text-gray-700">
-					Sens
+			{#each tabs as item (item.key)}
+				<a
+					href={tabHref(item.key)}
+					aria-current={view === item.key ? 'page' : undefined}
+					class={[
+						'inline-flex h-11 shrink-0 items-center border-b-2 px-3 text-sm whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none focus-visible:ring-inset',
+						view === item.key
+							? 'border-brand-navy font-semibold text-brand-navy'
+							: 'border-transparent font-medium text-gray-600 hover:text-gray-900',
+					]}
+					onclickcapture={(event) => selectTab(event, item.key)}
+				>
+					{item.label}
+				</a>
+			{/each}
+		</nav>
+		<div class="border-t border-gray-100 px-3 py-2">
+			<div class="flex items-center gap-2 sm:hidden">
+				<button
+					type="button"
+					class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-left text-sm text-gray-900"
+					aria-expanded={filtersOpen}
+					aria-controls="tcl-filters"
+					onclick={() => (filtersOpen = !filtersOpen)}
+				>
+					<SlidersHorizontal class="size-4 shrink-0 text-gray-500" />
+					<span class="truncate">
+						{report.selection.label} · {WINDOW_OPTIONS.find((item) => item.key === timeWindow)
+							?.label}
+					</span>
+					<ChevronDown
+						class={[
+							'ml-auto size-4 shrink-0 text-gray-500 transition-transform',
+							filtersOpen && 'rotate-180',
+						]}
+					/>
+				</button>
+				{@render pendingNotice('')}
+			</div>
+			<form
+				id="tcl-filters"
+				method="get"
+				class={[
+					filtersOpen ? 'mt-2 flex' : 'hidden',
+					'flex-col items-start gap-2 sm:mt-0 sm:flex sm:flex-row sm:flex-wrap sm:items-center',
+				]}
+				data-sveltekit-noscroll
+				data-sveltekit-keepfocus
+			>
+				{#if view !== 'ensemble'}
+					<input type="hidden" name="vue" value={view} />
+				{/if}
+				{#if fromStop !== null}
+					<input type="hidden" name="de" value={fromStop} />
+				{/if}
+				{#if toStop !== null}
+					<input type="hidden" name="a" value={toStop} />
+				{/if}
+				<TclLineSelect
+					groups={report.groups}
+					grenette={report.grenette}
+					selected={report.selection.lines === null ? null : [...report.selection.lines]}
+				/>
+				{#if report.selection.lines !== null}
 					<select
 						name="sens"
-						class="rounded-md border-gray-300 py-1 text-sm"
+						aria-label="Sens de circulation"
+						class="h-9 max-w-full rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
 						value={report.selection.direction === 'outbound'
 							? 'aller'
 							: report.selection.direction === 'inbound'
@@ -512,253 +671,234 @@
 						<option value="aller">{capitalize(report.directionLabels.outbound)}</option>
 						<option value="retour">{capitalize(report.directionLabels.inbound)}</option>
 					</select>
-				</label>
-			{/if}
-			{#each [{ key: 'before', label: 'Référence', from: 'ref_du', to: 'ref_au', color: 'var(--chart-2)' }, { key: 'after', label: 'Comparée', from: 'cmp_du', to: 'cmp_au', color: 'var(--chart-1)' }] as const as period (period.key)}
-				<fieldset class="flex items-center gap-1.5 text-sm text-gray-700">
-					<legend class="sr-only">Période {period.label.toLowerCase()}</legend>
-					<span class="size-2.5 rounded-[2px]" style:background={period.color}></span>
-					{period.label} du
-					<input
-						type="date"
-						name={period.from}
-						value={ranges[period.key].from}
-						class="rounded-md border-gray-300 py-1 text-sm"
-						onchange={(event) => event.currentTarget.form?.requestSubmit()}
-					/>
-					au
-					<input
-						type="date"
-						name={period.to}
-						value={ranges[period.key].to}
-						class="rounded-md border-gray-300 py-1 text-sm"
-						onchange={(event) => event.currentTarget.form?.requestSubmit()}
-					/>
-				</fieldset>
-			{/each}
-			<noscript><button type="submit" class="text-sm underline">Afficher</button></noscript>
-		</form>
-		<div class="flex flex-wrap items-center gap-3">
-			{@render toggle(
-				Object.entries(report.windows).map(([key, label]) => ({ key, label })),
-				timeWindow,
-				(key) => (timeWindow = key as WindowKey),
-			)}
-			{@render toggle(
-				[
-					{ key: 'median', label: 'Retard médian' },
-					{ key: 'p90', label: '1 véhicule sur 10 au-delà' },
-				],
-				metric,
-				(key) => (metric = key as Metric),
-			)}
+				{/if}
+				<TclPeriodSelect {ranges} pinned={pinnedDates} {hasAfter} colors={PERIOD_COLORS} />
+				{@render pendingNotice('hidden sm:inline-flex')}
+				<TclToggle
+					label="Plage horaire"
+					options={WINDOW_OPTIONS}
+					value={timeWindow}
+					onChange={(key) => (timeWindow = key as WindowKey)}
+				/>
+				<noscript><button type="submit" class="text-sm underline">Afficher</button></noscript>
+			</form>
 		</div>
 	</div>
 
-	<nav aria-label="Sommaire" class="mb-10 flex flex-wrap gap-2 text-sm">
-		{#each sections as section (section.id)}
-			<a
-				href={`#${section.id}`}
-				class="rounded-full border border-gray-200 bg-white px-3 py-1 text-gray-700 hover:border-gray-400 hover:text-gray-900"
-				>{section.label}</a
-			>
-		{/each}
-	</nav>
-
-	<TclSection id="resume" title="Résumé">
-		{#snippet intro()}
-			<p>
-				{hasAfter
-					? `Chiffres de la période comparée (${rangeLabels.after}), avec ceux de la période de référence (${rangeLabels.before}) sous chaque valeur ; plage horaire : ${windowLabel}.`
-					: `Chiffres de la période de référence (${rangeLabels.before}) ; plage horaire : ${windowLabel}. La période comparée commence le ${longDayFormat.format(noonOf(ranges.after.from))}.`}
-			</p>
-		{/snippet}
-		<div class="grid grid-cols-2 gap-4 md:grid-cols-4">
+	{#if view === 'ensemble'}
+		{@const delay = pickPeriod(delayPeriods)}
+		<div class="mb-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
 			<TclStat
-				label="Retard médian"
-				value={formatMinutes(hasAfter ? delayPeriods.after.median : delayPeriods.before.median)}
-				reference={hasAfter ? formatMinutes(delayPeriods.before.median) : null}
-				delta={hasAfter
-					? minutesDelta(delayPeriods.after.median, delayPeriods.before.median)
-					: null}
-				note="la moitié des véhicules font mieux"
+				label="Retard habituel"
+				value={formatMinutes(delay.current.median)}
+				period={delay.tag}
+				reference={delay.compared ? formatMinutes(delay.before.median) : null}
+				delta={delay.compared ? minutesDelta(delay.current.median, delay.before.median) : null}
+				pending={delay.pending}
+				note="La moitié des véhicules ont moins de retard."
 			/>
 			<TclStat
-				label="1 véhicule sur 10 au-delà de"
-				value={formatMinutes(hasAfter ? delayPeriods.after.p90 : delayPeriods.before.p90)}
-				reference={hasAfter ? formatMinutes(delayPeriods.before.p90) : null}
-				delta={hasAfter ? minutesDelta(delayPeriods.after.p90, delayPeriods.before.p90) : null}
-				note="les gros retards"
+				label="Gros retards"
+				value={formatMinutes(delay.current.p90)}
+				period={delay.tag}
+				reference={delay.compared ? formatMinutes(delay.before.p90) : null}
+				delta={delay.compared ? minutesDelta(delay.current.p90, delay.before.p90) : null}
+				pending={delay.pending}
+				note="1 véhicule sur 10 dépasse ce retard."
 			/>
 			{#if showCrossings}
 				{#each DIRECTIONS as direction (direction.key)}
-					{@const periods = crossingPeriods[direction.key]}
+					{@const crossing = pickPeriod(crossingPeriods[direction.key])}
 					<TclStat
-						label={`Rue Grenette, ${direction.label}`}
-						value={formatDuration(hasAfter ? periods.after.median : periods.before.median)}
-						reference={hasAfter ? formatDuration(periods.before.median) : null}
-						delta={hasAfter ? secondsDelta(periods.after.median, periods.before.median) : null}
-						note={`traversée médiane, ${numberFormat.format(hasAfter ? periods.after.n : periods.before.n)} mesures`}
+						label={`Traversée ${direction.label}`}
+						value={formatDuration(crossing.current.median)}
+						period={crossing.tag}
+						reference={crossing.compared ? formatDuration(crossing.before.median) : null}
+						delta={crossing.compared
+							? secondsDelta(crossing.current.median, crossing.before.median)
+							: null}
+						pending={crossing.pending}
+						note={`Temps habituel pour parcourir la rue Grenette, ${numberFormat.format(crossing.current.n)} bus mesurés.`}
 					/>
 				{/each}
 			{:else}
 				<TclStat
 					label="Positions analysées"
 					value={numberFormat.format(delayPeriods.before.n + delayPeriods.after.n)}
-					note={windowLabel}
+					note={capitalize(windowLabel)}
 				/>
 				<TclStat
-					label="Jours collectés"
+					label="Jours de relevés"
 					value={numberFormat.format(report.days.length)}
-					note={`${completeDays.length} complets`}
+					note={`Dont ${completeDays.length} complet${completeDays.length > 1 ? 's' : ''}.`}
 				/>
 			{/if}
 		</div>
-	</TclSection>
 
-	<TclSection id="retards" title="Retard par jour">
-		{#snippet intro()}
-			<p>
-				Chaque point est le {metricLabel} de la journée, {windowLabel}. Les lignes témoins (autres
-				lignes fortes et trams) subissent les mêmes aléas que la sélection, comme la Fête des
-				Lumières, les vacances, la météo ou une grève, sans passer par la rue Grenette. Si l'écart
-				entre la sélection et les témoins se creuse après le 9 décembre, la réouverture en est
-				probablement la cause.
-			</p>
-		{/snippet}
-		{#snippet explain()}
-			<p>
-				Le retard est celui que TCL annonce pour chaque véhicule dans son flux temps réel (champ
-				<code>Delay</code> du format SIRI), c'est-à-dire son écart à l'horaire publié. Il est relevé
-				toutes les 30 secondes pour chaque véhicule en circulation, soit environ 120 valeurs par véhicule
-				et par heure.
-			</p>
-			<p>
-				La médiane coupe ces valeurs en deux : la moitié des véhicules ont moins de retard, l'autre
-				moitié plus. Le 90<sup>e</sup> centile montre les gros retards : 1 véhicule sur 10 fait pire.
-				Les véhicules encore à leur terminus de départ ne sont pas comptés, car ils attendent souvent
-				l'heure.
-			</p>
-			<p>
-				La pointe du matin va de 7 h à 9 h, celle du soir de 16 h à 19 h. Le trait vertical marque
-				le début de la période comparée.
-			</p>
-		{/snippet}
-		<div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
-			{#if delayDaily.length === 0}
-				<p class="p-6 text-sm text-gray-500">Aucune donnée pour l'instant.</p>
-			{:else}
-				<TclLineChart
-					data={delayDaily}
-					x="date"
-					series={delaySeries}
-					yFormat={(value) => formatMinutes(value)}
-					xFormat={formatDay}
-					labelFormat={formatLongDay}
-					{annotations}
-					xTicks={6}
-				/>
-			{/if}
-		</div>
-	</TclSection>
-
-	<TclSection id="heures" title="Heure par heure">
-		{#snippet intro()}
-			<p>
-				Une valeur par jour lisse les pointes. La grille donne le {metricLabel} heure par heure, un jour
-				par ligne, pour la sélection ({report.selection.label}) ; la courbe compare le profil
-				horaire des deux périodes.
-			</p>
-		{/snippet}
-		{#snippet explain()}
-			<p>
-				Chaque case regroupe toutes les positions relevées pendant l'heure. Une case vide correspond
-				à une heure sans service ou sans relevé. Le trait horizontal sépare les jours de la période
-				comparée de ceux qui la précèdent.
-			</p>
-			<p>
-				Le profil horaire additionne tous les jours de chaque période : il montre à quelle heure les
-				retards apparaissent en temps normal, et si la réouverture les déplace.
-			</p>
-		{/snippet}
-		<div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
-			<TclHeatmap
-				rows={[...report.delays.heatmap].reverse()}
-				{metric}
-				bins={HEATMAP_BINS[metric]}
-				neutralColor={NEUTRAL}
-				dividerDay={ranges.after.from}
-				formatDay={(day) => shortDayFormat.format(noonOf(day))}
-				formatValue={(value) => formatMinutes(value)}
-			/>
-			{@render legend(
-				HEATMAP_BINS[metric],
-				`moins de ${HEATMAP_BINS[metric][0].min} min`,
-				metric === 'median' ? 'de retard médian' : 'de retard au 90e centile',
-			)}
-		</div>
-		<div class="mt-4 rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
-			<h3 class="mb-2 font-semibold text-gray-900">Profil horaire des deux périodes</h3>
-			{#if delayHourly.length === 0}
-				<p class="p-6 text-sm text-gray-500">Aucune donnée pour l'instant.</p>
-			{:else}
-				<TclLineChart
-					data={delayHourly}
-					x="hour"
-					series={beforeAfterSeries}
-					yFormat={(value) => formatMinutes(value)}
-					xFormat={formatHour}
-					labelFormat={formatHourRange}
-				/>
-			{/if}
-		</div>
-	</TclSection>
-
-	{#if showCrossings}
-		<TclSection id="grenette" title="Traversée de la rue Grenette">
+		<TclSection title="Jour par jour">
 			{#snippet intro()}
 				<p>
-					Temps mis par les bus pour parcourir la rue Grenette entre deux lignes tracées en travers
-					de la rue, l'une côté quai Saint-Antoine, l'autre côté rue de la République, à environ 250
-					m l'une de l'autre. Les arrêts Terrasses Presqu'île et Cordeliers sont en dehors de ce
-					tronçon : l'attente aux arrêts n'est pas comptée. {numberFormat.format(
-						report.crossings.total,
-					)} traversées mesurées en tout.
+					Un point par jour. Si l'écart avec les autres lignes se creuse après la réouverture, elle
+					en est la cause probable.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				{@render metricToggle()}
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Chaque point est le {metricLabel} de la journée, {windowLabel}. Les autres lignes fortes
+					et les trams servent de témoins : ils subissent les mêmes aléas (Fête des Lumières,
+					vacances, météo, grève) sans passer par la rue Grenette.
+				</p>
+				<p>
+					Le retard est celui que TCL annonce pour chaque véhicule dans son flux temps réel (champ
+					<code>Delay</code> du format SIRI), c'est-à-dire son écart à l'horaire publié. Il est relevé
+					toutes les 30 secondes pour chaque véhicule en circulation.
+				</p>
+				<p>
+					La médiane coupe ces valeurs en deux : la moitié des véhicules ont moins de retard,
+					l'autre moitié plus. Les «&nbsp;gros retards&nbsp;» sont le 90<sup>e</sup> centile : 1 véhicule
+					sur 10 fait pire. Les véhicules encore à leur terminus de départ ne sont pas comptés, car ils
+					attendent souvent l'heure.
+				</p>
+			{/snippet}
+			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				{#if delayDaily.length === 0}
+					<p class="p-6 text-sm text-gray-500">Aucune donnée pour l'instant.</p>
+				{:else}
+					<TclLineChart
+						data={delayDaily}
+						x="date"
+						series={delaySeries}
+						yFormat={(value) => formatMinutes(value)}
+						xFormat={formatDay}
+						labelFormat={formatLongDay}
+						{annotations}
+						xDomain={dailyDomain}
+						xTicks={6}
+						class="aspect-auto h-[260px] w-full md:h-[300px]"
+					/>
+				{/if}
+			</div>
+		</TclSection>
+
+		<TclSection title="Heure par heure">
+			{#snippet intro()}
+				<p>
+					Une ligne par jour, une case par heure : plus la case est foncée, plus le retard est fort.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				{@render metricToggle()}
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Chaque case regroupe toutes les positions relevées pendant l'heure pour {report.selection
+						.label}. Une case vide correspond à une heure sans service ou sans relevé. Le trait
+					horizontal sépare les jours «&nbsp;après&nbsp;» de ceux qui les précèdent.
+				</p>
+				<p>
+					Le profil horaire additionne tous les jours de chaque période : il montre à quelle heure
+					les retards apparaissent en temps normal, et si la réouverture les déplace.
+				</p>
+			{/snippet}
+			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				<TclHeatmap
+					rows={[...report.delays.heatmap].reverse()}
+					{metric}
+					bins={HEATMAP_BINS[metric]}
+					neutralColor={NEUTRAL}
+					dividerDay={ranges.after.from}
+					formatDay={(day) => shortDayFormat.format(noonOf(day))}
+					formatValue={(value) => formatMinutes(value)}
+				/>
+				{@render legend(
+					HEATMAP_BINS[metric],
+					`moins de ${HEATMAP_BINS[metric][0].min} min`,
+					metric === 'median' ? 'de retard habituel' : 'pour les gros retards',
+				)}
+			</div>
+			<div class="mt-4 rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				<h3 class="mb-2 text-sm font-semibold text-gray-900">
+					Profil d'une journée{hasAfter ? ', avant et après' : ''}
+				</h3>
+				{#if delayHourly.length === 0}
+					<p class="p-6 text-sm text-gray-500">Aucune donnée pour l'instant.</p>
+				{:else}
+					<TclLineChart
+						data={delayHourly}
+						x="hour"
+						series={beforeAfterSeries}
+						yFormat={(value) => formatMinutes(value)}
+						xFormat={formatHour}
+						labelFormat={formatHourRange}
+					/>
+				{/if}
+			</div>
+		</TclSection>
+	{:else if view === 'grenette'}
+		<TclSection title="Traversée de la rue Grenette">
+			{#snippet intro()}
+				<p>
+					Temps mis par les bus pour parcourir les 250 m de la rue, hors arrêts, dans chaque sens.
 				</p>
 			{/snippet}
 			{#snippet explain()}
+				<p>
+					Le temps est mesuré entre deux lignes tracées en travers de la rue, l'une côté quai
+					Saint-Antoine, l'autre côté rue de la République. Les arrêts Terrasses Presqu'île et
+					Cordeliers sont en dehors de ce tronçon : l'attente aux arrêts n'est pas comptée.
+					{numberFormat.format(report.crossings.total)} traversées mesurées en tout.
+				</p>
 				<p>
 					Une traversée est comptée quand un même bus franchit une ligne puis l'autre, à moins de 20
 					minutes d'intervalle. L'heure de franchissement de chaque ligne est interpolée entre les
 					deux positions GPS qui l'encadrent, relevées à environ 30 secondes d'écart.
 				</p>
 				<p>
-					La médiane du jour est la traversée du milieu ; le 90<sup>e</sup> centile est celle que 1 bus
-					sur 10 dépasse. Le profil horaire ne montre une heure que si elle compte au moins 3 traversées.
+					Le temps habituel est la médiane du jour, la traversée du milieu ; 1 bus sur 10 met plus
+					que le second trait. Le profil horaire ne montre une heure que si elle compte au moins 3
+					traversées.
 				</p>
 			{/snippet}
-			<div class="grid gap-6 md:grid-cols-2">
+			<div class="grid gap-4 md:grid-cols-2 md:gap-6">
 				{#each DIRECTIONS as direction (direction.key)}
-					{@const periods = crossingPeriods[direction.key]}
-					<div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
+					{@const crossing = pickPeriod(crossingPeriods[direction.key])}
+					<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
 						<h3 class="font-semibold text-gray-900">{direction.label}</h3>
-						<p class="mb-3 text-xs text-gray-500">
-							{direction.detail}. Médiane de référence : {formatDuration(
-								periods.before.median,
-							)}{hasAfter ? `, comparée : ${formatDuration(periods.after.median)}` : ''}.
-						</p>
+						<p class="text-xs text-gray-500">{capitalize(direction.detail)}</p>
+						<div class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+							<span class="text-3xl font-semibold text-gray-900 tabular-nums">
+								{formatDuration(crossing.current.median)}
+							</span>
+							<span class="inline-flex items-center gap-1 text-xs text-gray-600">
+								<span class="size-2 rounded-[2px]" style:background={crossing.tag.color}></span>
+								{crossing.tag.label} · {numberFormat.format(crossing.current.n)} bus
+							</span>
+							{#if crossing.compared}
+								{@const delta = secondsDelta(crossing.current.median, crossing.before.median)}
+								<span class="text-xs text-gray-700">
+									{delta?.tone === 'same' ? 'stable' : delta?.text} par rapport à avant ({formatDuration(
+										crossing.before.median,
+									)})
+								</span>
+							{/if}
+						</div>
+						<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">Jour par jour</h4>
 						<TclLineChart
 							data={crossingDaily[direction.key]}
 							x="date"
 							series={[
-								{ key: 'median', label: 'Médiane', color: 'var(--chart-1)' },
+								{ key: 'median', label: 'Temps habituel', color: NAVY },
 								{ key: 'p90', label: '1 bus sur 10 au-delà', color: 'var(--chart-6)' },
 							]}
 							yFormat={formatClock}
 							xFormat={formatDay}
 							labelFormat={formatLongDay}
 							{annotations}
-							xTicks={6}
+							xDomain={dailyDomain}
+							xTicks={5}
 						/>
 						<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">
 							Selon l'heure d'entrée dans la rue
@@ -782,529 +922,595 @@
 				{/each}
 			</div>
 		</TclSection>
-	{/if}
 
-	<TclSection id="carte" title="Où les véhicules perdent du temps">
-		{#snippet intro()}
-			<p>
-				{mapMetric === 'spent'
-					? 'Chaque carré d’environ 100 m montre le temps moyen qu’un véhicule y passe. Cette mesure ne dépend que des positions GPS : elle reste comparable si SYTRAL modifie ses horaires après la réouverture.'
-					: 'Chaque carré d’environ 100 m montre de combien le retard d’un véhicule augmente, en moyenne, quand il le traverse. Gris : il n’en prend pas, ou en regagne. Cette mesure dépend de l’horaire publié : si SYTRAL ajoute du temps prévu sur un tronçon, le retard pris y baisse même si les bus roulent aussi lentement.'}
-				{report.showRoutes
-					? ' Le trait noir est le tracé officiel de chaque ligne, les points blancs ses arrêts.'
-					: ' Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.'}
+		<div
+			class="mb-10 max-w-3xl rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-700"
+		>
+			<h2 class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+				Pourquoi suivre la rue Grenette
+				<span class="rounded-full bg-brand-navy px-2.5 py-0.5 text-xs font-medium text-white">
+					{countdown}
+				</span>
+			</h2>
+			<p class="mt-1">
+				Réservée aux bus, aux vélos et aux piétons depuis juin 2025, la rue
+				{daysToReopening > 0 ? 'rouvre' : 'a rouvert'} aux voitures le {fullDayFormat.format(
+					reopening,
+				)}. Comparer les temps des lignes {report.grenette.join(', ')} avant et après cette date dira
+				si les bus y perdent du temps.
 			</p>
-		{/snippet}
-		{#snippet explain()}
-			<p>
-				Les positions d'un véhicule sont relevées toutes les 30 secondes environ. Chaque intervalle
-				entre deux positions est attribué au carré situé à mi-chemin, avec sa durée et la variation
-				du retard annoncé. Le temps passé d'un carré est la somme de ces durées divisée par le
-				nombre de passages ; le retard pris, la somme des variations de retard divisée par le même
-				nombre. Toutes les heures de la période choisie sont additionnées.
-			</p>
-			<p>
-				Le temps passé dépend aussi de la longueur du trajet dans le carré : un bus qui en coupe un
-				coin y reste moins longtemps. Il se compare donc d'une période à l'autre pour un même carré,
-				pas d'un carré à l'autre.
-			</p>
-			<p>
-				Avec un sens choisi en haut de page, seuls les passages des véhicules qui roulent dans ce
-				sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés.
-			</p>
-			<p>
-				Un carré n'apparaît que s'il a été traversé au moins {report.minJourneys} fois, pour écarter
-				les cas isolés. Survolez un carré pour voir ses deux valeurs et le nombre de passages. Cliquez
-				sur deux arrêts pour mesurer le temps de parcours entre eux, dans la section suivante.
-			</p>
-		{/snippet}
-		<div class="mb-3 flex flex-wrap items-center gap-3">
-			{@render toggle(
-				[
-					{ key: 'spent', label: 'Temps passé' },
-					{ key: 'lost', label: 'Retard pris' },
-				],
-				mapMetric,
-				(key) => (mapMetric = key as 'spent' | 'lost'),
-			)}
-			{@render toggle(
-				[
-					{ key: 'before', label: `Référence (${rangeLabels.before})` },
-					{ key: 'after', label: `Comparée (${rangeLabels.after})` },
-				],
-				mapPeriod,
-				(key) => (mapPeriod = key as 'before' | 'after'),
-			)}
 		</div>
-		<div class="overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-			<TclDelayMap
-				cells={mapCells}
-				cellSize={report.cell}
-				bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
-				neutralColor={NEUTRAL}
-				metric={mapMetric}
-				routes={report.routes}
-				fitKey={report.selection.key}
-				stops={report.stops}
-				{fromStop}
-				{toStop}
-				onStopClick={chooseStop}
-			/>
-		</div>
-		{#if mapMetric === 'spent'}
-			{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
-		{:else}
-			{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
-		{/if}
-		{#if mapCells.length === 0}
-			<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
-		{/if}
-	</TclSection>
-
-	{#if report.selection.lines !== null}
-		<TclSection id="arrets" title="Temps de parcours entre deux arrêts">
+	{:else if view === 'carte'}
+		<TclSection title="Où les véhicules perdent du temps">
 			{#snippet intro()}
 				<p>
-					Choisissez un arrêt de départ puis un arrêt d'arrivée, dans les menus ou en cliquant sur
-					la carte. La page compare le temps prévu par les horaires théoriques au temps réellement
-					mis par les véhicules, course par course.
+					{mapMetric === 'spent'
+						? 'Plus un carré est foncé, plus les véhicules y passent de temps.'
+						: 'Plus un carré est foncé, plus les véhicules y prennent de retard sur l’horaire.'}
+					{report.showRoutes
+						? 'Cliquez sur deux arrêts (points blancs) pour mesurer le trajet entre eux.'
+						: 'Choisissez une ou plusieurs lignes pour voir leur tracé et leurs arrêts.'}
 				</p>
+			{/snippet}
+			{#snippet actions()}
+				<TclToggle
+					label="Mesure de la carte"
+					options={[
+						{ key: 'spent', label: 'Temps passé' },
+						{ key: 'lost', label: 'Retard pris' },
+					]}
+					value={mapMetric}
+					onChange={(key) => (mapMetric = key as 'spent' | 'lost')}
+				/>
+				{#if hasAfter}
+					<TclToggle
+						label="Période de la carte"
+						options={[
+							{ key: 'before', label: 'Avant', color: PERIOD_COLORS.before },
+							{ key: 'after', label: 'Après', color: PERIOD_COLORS.after },
+						]}
+						value={mapPeriod}
+						onChange={(key) => (mapPeriod = key as Period)}
+					/>
+				{/if}
 			{/snippet}
 			{#snippet explain()}
 				<p>
-					Le temps prévu vient des horaires théoriques que SYTRAL Mobilités publie au format GTFS
-					sur data.gouv.fr, rechargés chaque jour. Le temps réel vient des positions GPS : un
-					véhicule passe à un arrêt au moment où sa trajectoire en est la plus proche, à moins de 40
-					m, par interpolation entre deux positions.
+					Chaque carré mesure environ 100 m. «&nbsp;Temps passé&nbsp;» est le temps moyen qu'un
+					véhicule y reste : cette mesure ne dépend que des positions GPS et reste comparable si
+					SYTRAL modifie ses horaires. «&nbsp;Retard pris&nbsp;» est l'augmentation moyenne du
+					retard pendant la traversée du carré ; gris : le véhicule n'en prend pas, ou en regagne.
+					Cette mesure dépend de l'horaire publié : si SYTRAL ajoute du temps prévu sur un tronçon,
+					le retard pris y baisse même si les bus roulent aussi lentement.
 				</p>
 				<p>
-					Chaque course du flux temps réel est rattachée à la course correspondante des horaires
-					théoriques, par son identifiant quand l'heure prévue annoncée concorde, sinon par l'arrêt
-					et l'heure prévue qu'elle annonce. Le retard pris entre les deux arrêts est le temps réel
-					moins le temps prévu, calculé pour chaque course.
+					Les positions d'un véhicule sont relevées toutes les 30 secondes environ. Chaque
+					intervalle entre deux positions est attribué au carré situé à mi-chemin, avec sa durée et
+					la variation du retard annoncé. Toutes les heures de la période
+					{hasAfter ? (mapPeriod === 'before' ? '« avant »' : '« après »') : '« avant »'}
+					({rangeLabels[hasAfter ? mapPeriod : 'before']}) sont additionnées.
 				</p>
 				<p>
-					La liste des arrivées ne propose que les arrêts situés après le départ sur la même ligne
-					et dans le même sens.
+					Le temps passé dépend aussi de la longueur du trajet dans le carré : un bus qui en coupe
+					un coin y reste moins longtemps. Il se compare donc d'une période à l'autre pour un même
+					carré, pas d'un carré à l'autre.
+				</p>
+				<p>
+					Avec un sens choisi dans les filtres, seuls les passages des véhicules qui roulent dans ce
+					sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Un carré
+					n'apparaît que s'il a été traversé au moins {report.minJourneys} fois. Survolez un carré pour
+					voir ses deux valeurs et le nombre de passages.
 				</p>
 			{/snippet}
-			{#if report.stopOptions.length === 0}
-				<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
-					{report.gtfs.trips === 0
-						? 'Les horaires théoriques (GTFS) ne sont pas encore chargés.'
-						: 'Pas encore de passages mesurés pour cette sélection.'}
-				</p>
+			<div class="isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+				<TclDelayMap
+					cells={report.cells[hasAfter ? mapPeriod : 'before']}
+					cellSize={report.cell}
+					bins={mapMetric === 'spent' ? SPENT_BINS : MAP_BINS}
+					neutralColor={NEUTRAL}
+					metric={mapMetric}
+					routes={report.routes}
+					fitKey={report.selection.key}
+					stops={report.stops}
+					{fromStop}
+					{toStop}
+					onStopClick={chooseStop}
+				/>
+			</div>
+			{#if mapMetric === 'spent'}
+				{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
 			{:else}
-				<div class="mb-4 flex flex-wrap items-center gap-3 text-sm text-gray-700">
-					<TclStopSelect
-						name="de"
-						form="tcl-filters"
-						label="Départ"
-						color="#1e3a8a"
-						groups={report.stopOptions}
-						value={fromStop}
-						onChange={chooseFrom}
-					/>
-					<TclStopSelect
-						name="a"
-						form="tcl-filters"
-						label="Arrivée"
-						color="#f54900"
-						groups={arrivalOptions}
-						value={toStop}
-						placeholder={fromStop === null ? 'Choisir d’abord le départ' : 'Choisir un arrêt'}
-						onChange={chooseTo}
-					/>
-				</div>
-				{#if segment}
-					{@const periods = segment.periods[timeWindow]}
-					{@const current = hasAfter && periods.after.n > 0 ? periods.after : periods.before}
-					{@const compared = hasAfter && periods.after.n > 0}
-					<h3 class="mb-3 text-lg font-semibold text-gray-900">
-						{segment.from.name} → {segment.to.name}
-						<span class="text-sm font-normal text-gray-500">
-							{segment.lines.length > 0 ? `(${segment.lines.join(', ')})` : ''}
-						</span>
-					</h3>
-					{#if periods.before.n + periods.after.n === 0}
-						<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
-							Aucune course mesurée entre ces deux arrêts sur la plage choisie.
-						</p>
-					{:else}
-						<div class="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-							<TclStat
-								label="Temps prévu"
-								value={formatDuration(current.planned)}
-								reference={compared ? formatDuration(periods.before.planned) : null}
-								note={`${numberFormat.format(current.n)} trajets mesurés`}
-							/>
-							<TclStat
-								label="Temps réel médian"
-								value={formatDuration(current.actual)}
-								reference={compared ? formatDuration(periods.before.actual) : null}
-								delta={compared ? secondsDelta(periods.after.actual, periods.before.actual) : null}
-							/>
-							<TclStat
-								label="1 trajet sur 10 au-delà de"
-								value={formatDuration(current.actualP90)}
-								reference={compared ? formatDuration(periods.before.actualP90) : null}
-								delta={compared
-									? secondsDelta(periods.after.actualP90, periods.before.actualP90)
-									: null}
-							/>
-							<TclStat
-								label="Retard pris entre les deux"
-								value={formatDuration(current.lost)}
-								reference={compared ? formatDuration(periods.before.lost) : null}
-								note={`retard médian au départ ${formatDuration(current.delayFrom)}, à l'arrivée ${formatDuration(current.delayTo)}`}
-							/>
-						</div>
-						<div class="grid gap-6 md:grid-cols-2">
-							<div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
-								<h4 class="mb-2 text-sm font-medium text-gray-700">Par jour</h4>
-								<TclLineChart
-									data={segmentDaily}
-									x="date"
-									series={[
-										{ key: 'planned', label: 'Prévu', color: 'var(--chart-2)' },
-										{ key: 'actual', label: 'Réel médian', color: 'var(--chart-1)' },
-										{ key: 'actualP90', label: '1 sur 10 au-delà', color: 'var(--chart-6)' },
-									]}
-									yFormat={formatClock}
-									xFormat={formatDay}
-									labelFormat={formatLongDay}
-									{annotations}
-									xTicks={6}
-								/>
-							</div>
-							<div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
-								<h4 class="mb-2 text-sm font-medium text-gray-700">Selon l'heure de départ</h4>
-								{#if segment.hourly.length === 0}
-									<p class="p-4 text-sm text-gray-500">Pas encore assez de trajets.</p>
-								{:else}
-									<TclLineChart
-										data={fillHours(segment.hourly, { planned: null, before: null, after: null })}
-										x="hour"
-										series={[
-											{ key: 'planned', label: 'Prévu', color: 'var(--chart-6)' },
-											...beforeAfterSeries,
-										]}
-										yFormat={formatClock}
-										xFormat={formatHour}
-										labelFormat={formatHourRange}
-									/>
-								{/if}
-							</div>
-						</div>
-					{/if}
-				{:else if fromStop !== null}
-					<p class="text-sm text-gray-600">Choisissez maintenant l'arrêt d'arrivée.</p>
-				{/if}
+				{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
+			{/if}
+			{#if mapCells.length === 0}
+				<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
 			{/if}
 		</TclSection>
-	{/if}
 
-	<TclSection id="collecte" title="État de la collecte">
-		{#snippet intro()}
-			<p>
-				{#if report.collector.enabled}
-					La collecte tourne depuis le {formatTime(report.collector.startedAt)}.
+		{#if report.selection.lines !== null}
+			<TclSection title="Temps de parcours entre deux arrêts">
+				{#snippet intro()}
+					<p>
+						Choisissez un départ puis une arrivée, ici ou sur la carte, pour comparer le temps prévu
+						et le temps réel.
+					</p>
+				{/snippet}
+				{#snippet explain()}
+					<p>
+						Le temps prévu vient des horaires théoriques que SYTRAL Mobilités publie au format GTFS
+						sur data.gouv.fr, rechargés chaque jour. Le temps réel vient des positions GPS : un
+						véhicule passe à un arrêt au moment où sa trajectoire en est la plus proche, à moins de
+						40 m, par interpolation entre deux positions.
+					</p>
+					<p>
+						Chaque course du flux temps réel est rattachée à la course correspondante des horaires
+						théoriques, par son identifiant quand l'heure prévue annoncée concorde, sinon par
+						l'arrêt et l'heure prévue qu'elle annonce. Le retard pris entre les deux arrêts est le
+						temps réel moins le temps prévu, calculé pour chaque course.
+					</p>
+					<p>
+						La liste des arrivées ne propose que les arrêts situés après le départ sur la même ligne
+						et dans le même sens.
+					</p>
+				{/snippet}
+				{#if report.stopOptions.length === 0}
+					<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
+						{report.gtfs.trips === 0
+							? 'Les horaires théoriques (GTFS) ne sont pas encore chargés.'
+							: 'Pas encore de passages mesurés pour cette sélection.'}
+					</p>
 				{:else}
-					La collecte est arrêtée sur ce serveur : les identifiants Grand Lyon ne sont pas
-					renseignés.
+					<div class="mb-4 flex flex-wrap items-center gap-2 text-sm text-gray-700">
+						<TclStopSelect
+							label="Départ"
+							color="#1e3a8a"
+							groups={report.stopOptions}
+							value={fromStop}
+							onChange={chooseFrom}
+						/>
+						<TclStopSelect
+							label="Arrivée"
+							color="#f54900"
+							groups={arrivalOptions}
+							value={toStop}
+							placeholder={fromStop === null ? 'Choisir d’abord le départ' : 'Choisir un arrêt'}
+							onChange={chooseTo}
+						/>
+					</div>
+					{#if segment}
+						{@const trip = pickPeriod(segment.periods[timeWindow])}
+						<h3 class="mb-3 font-semibold text-gray-900">
+							{segment.from.name} → {segment.to.name}
+							<span class="text-sm font-normal text-gray-500">
+								{segment.lines.length > 0 ? `(${segment.lines.join(', ')})` : ''}
+							</span>
+						</h3>
+						{#if trip.current.n + trip.before.n === 0}
+							<p class="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
+								Aucune course mesurée entre ces deux arrêts sur la plage choisie.
+							</p>
+						{:else}
+							<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+								<TclStat
+									label="Temps prévu"
+									value={formatDuration(trip.current.planned)}
+									period={trip.tag}
+									note={`D'après les horaires, ${numberFormat.format(trip.current.n)} trajets mesurés.`}
+								/>
+								<TclStat
+									label="Temps réel habituel"
+									value={formatDuration(trip.current.actual)}
+									period={trip.tag}
+									reference={trip.compared ? formatDuration(trip.before.actual) : null}
+									delta={trip.compared
+										? secondsDelta(trip.current.actual, trip.before.actual)
+										: null}
+									pending={trip.pending}
+									note="La moitié des trajets sont plus rapides."
+								/>
+								<TclStat
+									label="Trajets les plus lents"
+									value={formatDuration(trip.current.actualP90)}
+									period={trip.tag}
+									reference={trip.compared ? formatDuration(trip.before.actualP90) : null}
+									delta={trip.compared
+										? secondsDelta(trip.current.actualP90, trip.before.actualP90)
+										: null}
+									pending={trip.pending}
+									note="1 trajet sur 10 dépasse ce temps."
+								/>
+								<TclStat
+									label="Retard pris entre les deux"
+									value={formatDuration(trip.current.lost)}
+									period={trip.tag}
+									reference={trip.compared ? formatDuration(trip.before.lost) : null}
+									delta={trip.compared ? secondsDelta(trip.current.lost, trip.before.lost) : null}
+									pending={trip.pending}
+									note={`Retard au départ ${formatDuration(trip.current.delayFrom)}, à l'arrivée ${formatDuration(trip.current.delayTo)}.`}
+								/>
+							</div>
+							<div class="grid gap-4 md:grid-cols-2 md:gap-6">
+								<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+									<h4 class="mb-2 text-sm font-medium text-gray-700">Jour par jour</h4>
+									<TclLineChart
+										data={segmentDaily}
+										x="date"
+										series={[
+											{ key: 'planned', label: 'Prévu', color: MUTED },
+											{ key: 'actual', label: 'Réel habituel', color: NAVY },
+											{ key: 'actualP90', label: '1 sur 10 au-delà', color: 'var(--chart-6)' },
+										]}
+										yFormat={formatClock}
+										xFormat={formatDay}
+										labelFormat={formatLongDay}
+										{annotations}
+										xDomain={dailyDomain}
+										xTicks={5}
+									/>
+								</div>
+								<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+									<h4 class="mb-2 text-sm font-medium text-gray-700">Selon l'heure de départ</h4>
+									{#if segment.hourly.length === 0}
+										<p class="p-4 text-sm text-gray-500">Pas encore assez de trajets.</p>
+									{:else}
+										<TclLineChart
+											data={fillHours(segment.hourly, { planned: null, before: null, after: null })}
+											x="hour"
+											series={[
+												{ key: 'planned', label: 'Prévu', color: MUTED },
+												...beforeAfterSeries,
+											]}
+											yFormat={formatClock}
+											xFormat={formatHour}
+											labelFormat={formatHourRange}
+										/>
+									{/if}
+								</div>
+							</div>
+						{/if}
+					{:else if fromStop !== null}
+						<p class="text-sm text-gray-600">Choisissez maintenant l'arrêt d'arrivée.</p>
+					{/if}
 				{/if}
-				Les chiffres de la page sont recalculés toutes les 15 minutes ; dernier calcul le {formatTime(
-					report.summaries.lastRunAt,
-				)}{report.summaries.running ? ', en cours' : ''}.
-				{#if report.summaries.lastError}
-					<span class="text-red-700">Dernière erreur : {report.summaries.lastError}</span>
-				{/if}
-			</p>
-		{/snippet}
-		<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
-			<table class="min-w-full text-sm">
-				<thead class="bg-gray-50 text-left text-gray-600">
-					<tr>
-						<th class="px-3 py-2 font-medium">Flux</th>
-						<th class="px-3 py-2 font-medium">Fréquence</th>
-						<th class="px-3 py-2 font-medium">Dernier relevé réussi</th>
-						<th class="px-3 py-2 text-right font-medium">Relevés</th>
-						<th class="px-3 py-2 text-right font-medium">Éléments gardés aujourd'hui</th>
-						<th class="px-3 py-2 font-medium">Dernière erreur</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-gray-100">
-					{#each FEEDS as feed (feed.key)}
-						{@const state = feeds[feed.key]}
-						<tr>
-							<td class="px-3 py-2 font-medium text-gray-900">{feed.label}</td>
-							<td class="px-3 py-2 text-gray-700">
-								{state ? formatDuration(state.intervalMs / 1000) : '—'}
-							</td>
-							<td class="px-3 py-2 text-gray-700">{formatTime(state?.lastSuccessAt)}</td>
-							<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
-								{state ? numberFormat.format(state.polls) : '—'}
-							</td>
-							<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
-								{state ? numberFormat.format(state.storedToday) : '—'}
-							</td>
-							<td class="px-3 py-2 text-gray-700">
-								{#if state?.lastError}
-									<span class={state.consecutiveFailures > 0 ? 'text-red-700' : 'text-gray-500'}>
-										{formatTime(state.lastErrorAt)} : {state.lastError}
-									</span>
-								{:else}
-									—
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<div class="mt-3 grid gap-1 text-sm text-gray-600">
-			<p>
-				Horaires théoriques :
-				{#if report.gtfs.trips > 0}
-					{numberFormat.format(report.gtfs.trips)} courses, valables du {compactDay(
-						report.gtfs.validFrom,
-					)} au {compactDay(report.gtfs.validTo)}, chargées le {formatTime(report.gtfs.importedAt)}.
-				{:else}
-					pas encore chargés.
-				{/if}
-				{#if report.gtfs.lastError}
-					<span class="text-red-700">Erreur : {report.gtfs.lastError}</span>
-				{/if}
-			</p>
-			<p>
-				Les versions du GTFS sont détectées sur le contenu des horaires, pas sur la date d'export :
-				une nouvelle ligne apparaît ci-dessous seulement quand des courses, des arrêts ou des
-				calendriers changent. Chaque version est archivée, et les 14 derniers jours qu'elle couvre
-				sont recalculés.
-			</p>
-			<p>
-				Relevés bruts stockés : {formatBytes(totalBytes)}{averageDayBytes !== null
-					? `, soit ${formatBytes(averageDayBytes)} par jour complet en moyenne`
-					: ''}.
-			</p>
-		</div>
+			</TclSection>
+		{/if}
+	{:else}
+		<TclSection title="Méthode et limites">
+			{#snippet intro()}
+				<p>Comment les chiffres sont calculés, et ce qu'ils ne mesurent pas.</p>
+			{/snippet}
+			<div class="max-w-3xl space-y-2 text-[15px] leading-relaxed text-gray-700">
+				<details class={FOLD} open>
+					<summary class={FOLD_SUMMARY}>
+						<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+						Les limites
+					</summary>
+					<ul class="list-disc space-y-1.5 pl-5">
+						<li>
+							Une position toutes les 30 secondes environ : un passage interpolé peut être décalé de
+							quelques secondes, et un arrêt à plus de 40 m de la trajectoire n'est pas détecté.
+						</li>
+						<li>
+							Une course qui ne se retrouve pas dans les horaires théoriques n'a pas de temps prévu.
+							Elle compte quand même dans les retards et sur la carte.
+						</li>
+						<li>
+							Le retard annoncé est celui que calcule TCL ; la page le reprend tel quel. Lui et le
+							retard pris sur la carte dépendent de l'horaire publié : si SYTRAL rallonge les temps
+							prévus après la réouverture, ils baissent même si les bus roulent aussi lentement. La
+							traversée de la rue Grenette, le temps passé sur la carte et le temps réel entre deux
+							arrêts ne dépendent que des positions GPS.
+						</li>
+						<li>
+							Une coupure du serveur ou de l'API laisse un trou dans les données, visible dans la
+							colonne « Plus longue coupure » du détail par jour.
+						</li>
+						<li>
+							Les périodes comparées doivent éviter les semaines exceptionnelles, comme la Fête des
+							Lumières début décembre ou les vacances de Noël. Les dates se règlent dans les
+							filtres.
+						</li>
+					</ul>
+				</details>
+				<details class={FOLD}>
+					<summary class={FOLD_SUMMARY}>
+						<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+						Les données
+					</summary>
+					<ul class="list-disc space-y-1.5 pl-5">
+						<li>
+							Positions des véhicules (flux SIRI Lite <code>vehicle-monitoring</code> de data.grandlyon.com),
+							relevées toutes les 30 secondes pour tout le réseau. Pour chaque bus ou tram en circulation,
+							elles donnent sa position, sa ligne, son sens, sa course et le retard annoncé par TCL.
+						</li>
+						<li>
+							Horaires aux arrêts (<code>estimated-timetables</code>), relevés toutes les minutes
+							pour les lignes {report.grenette.join(', ')} et archivés pour des vérifications ultérieures.
+						</li>
+						<li>
+							Perturbations (<code>situation-exchange</code>), relevées toutes les 10 minutes et
+							gardées quand elles changent.
+						</li>
+						<li>
+							Liste des arrêts (<code>tcl_sytral.tclarret</code>), relue toutes les 6 heures, et
+							tracés des lignes (service WFS du Grand Lyon), relus une fois par jour.
+						</li>
+						<li>
+							Horaires théoriques au format GTFS, publiés par SYTRAL Mobilités sur data.gouv.fr et
+							vérifiés chaque jour. Quand leur contenu change, la nouvelle version est archivée,
+							notée dans le tableau des versions, et les 14 derniers jours qu'elle couvre sont
+							recalculés : un horaire publié en retard complète ainsi les jours déjà passés.
+						</li>
+					</ul>
+				</details>
+				<details class={FOLD}>
+					<summary class={FOLD_SUMMARY}>
+						<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+						Les calculs
+					</summary>
+					<p>
+						Les relevés bruts sont gardés tels quels, compressés, dans un fichier par jour et par
+						flux. Toutes les 15 minutes, le serveur relit ceux du jour et met à jour une base de
+						données : les retards par ligne et par heure, les traversées de la rue Grenette, les
+						carrés de la carte et les passages aux arrêts. Une journée terminée n'est plus
+						recalculée. Les relevés bruts permettent de refaire tous ces calculs plus tard si la
+						méthode change.
+					</p>
+					<p class="mt-2">
+						Pour les retards, chaque position compte une fois : une même position relevée deux fois
+						(le serveur de TCL renvoie parfois une copie déjà vue) est écartée. Les médianes et les
+						90<sup>es</sup> centiles viennent de la répartition des retards de chaque heure, comptée
+						par tranches d'une minute. La pointe du matin va de 7 h à 9 h, celle du soir de 16 h à 19
+						h.
+					</p>
+				</details>
+				<details class={FOLD}>
+					<summary class={FOLD_SUMMARY}>
+						<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+						Le contrôle
+					</summary>
+					<p>
+						Le retard mesuré par GPS aux arrêts et le retard annoncé par TCL viennent de deux
+						calculs indépendants. Sur les relevés des 27 et 28 novembre 2026, ils diffèrent de 31
+						secondes en médiane pour une même course, et 93&nbsp;% des 1&nbsp;308 courses comparées
+						sont à moins de 3 minutes près.
+					</p>
+				</details>
+			</div>
+		</TclSection>
 
-		{#if report.gtfs.versions.length > 0}
-			<h3 class="mt-8 mb-3 text-lg font-semibold text-gray-900">
-				Versions des horaires théoriques
-			</h3>
+		<TclSection title="Détail par jour">
+			{#snippet intro()}
+				<p>
+					Les relevés de chaque journée, {windowLabel}. Jours «&nbsp;après&nbsp;» surlignés, jours
+					hors des deux périodes grisés.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				{@render metricToggle()}
+			{/snippet}
 			<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
 				<table class="min-w-full text-sm">
 					<thead class="bg-gray-50 text-left text-gray-600">
 						<tr>
-							<th class="px-3 py-2 font-medium">Chargée le</th>
-							<th class="px-3 py-2 font-medium">Valable</th>
-							<th class="px-3 py-2 text-right font-medium">Courses</th>
-							<th class="px-3 py-2 font-medium">Changements</th>
-							<th class="px-3 py-2 font-medium">Jours recalculés</th>
+							<th class="sticky left-0 bg-gray-50 px-3 py-2 font-medium">Jour</th>
+							<th class="px-3 py-2 text-right font-medium">Données reçues</th>
+							<th class="px-3 py-2 text-right font-medium">Plus longue coupure</th>
+							{#each report.delays.series as item (item.key)}
+								<th class="px-3 py-2 text-right font-medium">
+									{metric === 'median' ? 'Retard habituel' : 'Gros retards'},
+									{COLUMN_LABELS[item.key] ?? item.label}
+								</th>
+							{/each}
+							{#if showCrossings}
+								{#each DIRECTIONS as direction (direction.key)}
+									<th class="px-3 py-2 text-right font-medium">Traversée {direction.label}</th>
+								{/each}
+							{/if}
+							<th class="px-3 py-2 text-right font-medium">Stockage</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-gray-100">
-						{#each report.gtfs.versions as version (version.importedAt)}
-							<tr>
-								<td class="px-3 py-2 whitespace-nowrap text-gray-900">
-									{formatTime(version.importedAt)}
+						{#each [...report.days].reverse() as row, index (row.day)}
+							{@const delayRow = report.delays.daily[timeWindow][report.days.length - 1 - index]}
+							<tr
+								class={[
+									row.day >= ranges.after.from && row.day <= ranges.after.to
+										? 'bg-orange-50'
+										: 'bg-white',
+									(row.day < ranges.before.from || row.day > ranges.before.to) &&
+										(row.day < ranges.after.from || row.day > ranges.after.to) &&
+										'text-gray-400',
+								]}
+							>
+								<td class="sticky left-0 bg-inherit px-3 py-2 whitespace-nowrap">
+									{capitalize(shortDayFormat.format(noonOf(row.day)))}
+									{#if !row.complete}<span class="text-xs text-gray-500">(en cours)</span>{/if}
 								</td>
-								<td class="px-3 py-2 whitespace-nowrap text-gray-700">
-									{version.validFrom && version.validTo
-										? `du ${yearDayFormat.format(noonOf(version.validFrom))} au ${yearDayFormat.format(noonOf(version.validTo))}`
-										: '—'}
-								</td>
-								<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
-									{numberFormat.format(version.trips)}
-								</td>
-								<td class="px-3 py-2 text-gray-700">
-									{#if version.changes === null}
-										première version chargée
-									{:else if version.changes.length === 0}
-										même nombre de courses par ligne
-									{:else}
-										{version.changes.length} ligne{version.changes.length > 1 ? 's' : ''} :
-										{version.changes
-											.slice(0, 8)
-											.map(
-												(change) =>
-													`${change.line} ${change.after - change.before > 0 ? '+' : '−'}${numberFormat.format(Math.abs(change.after - change.before))}`,
-											)
-											.join(', ')}{version.changes.length > 8 ? '…' : ''}
-									{/if}
-								</td>
-								<td class="px-3 py-2 whitespace-nowrap text-gray-700">
-									{version.recomputedFrom && version.recomputedTo
-										? `du ${dayFormat.format(noonOf(version.recomputedFrom))} au ${dayFormat.format(noonOf(version.recomputedTo))}`
-										: '—'}
-								</td>
+								<td class="px-3 py-2 text-right tabular-nums"
+									>{Math.round(row.coverage * 100)}&nbsp;%</td
+								>
+								<td class="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+									>{formatDuration(row.vmMaxGapS)}</td
+								>
+								{#each report.delays.series as item (item.key)}
+									<td class="px-3 py-2 text-right tabular-nums">
+										{formatMinutes(delayRow?.[item.key]?.[metric])}
+									</td>
+								{/each}
+								{#if showCrossings}
+									{#each DIRECTIONS as direction (direction.key)}
+										{@const crossing =
+											report.crossings.daily[timeWindow][direction.key][
+												report.days.length - 1 - index
+											]}
+										<td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+											{formatDuration(crossing?.[metric])}
+											<span class="text-xs text-gray-500">({crossing?.n ?? 0})</span>
+										</td>
+									{/each}
+								{/if}
+								<td class="px-3 py-2 text-right tabular-nums">{formatBytes(row.bytes)}</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
 			<p class="mt-2 text-xs text-gray-500">
-				Changements : écart du nombre de courses par ligne avec la version précédente.
+				«&nbsp;Données reçues&nbsp;» compare le nombre de relevés de positions aux 2&nbsp;880
+				attendus sur une journée (un toutes les 30 secondes). Entre parenthèses : le nombre de
+				traversées mesurées.
 			</p>
-		{/if}
+		</TclSection>
 
-		<h3 class="mt-8 mb-3 text-lg font-semibold text-gray-900">Détail par jour</h3>
-		<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
-			<table class="min-w-full text-sm">
-				<thead class="bg-gray-50 text-left text-gray-600">
-					<tr>
-						<th class="px-3 py-2 font-medium">Jour</th>
-						<th class="px-3 py-2 text-right font-medium">Couverture</th>
-						<th class="px-3 py-2 text-right font-medium">Plus long trou</th>
-						<th class="px-3 py-2 text-right font-medium">Stockage</th>
-						{#each report.delays.series as item (item.key)}
-							<th class="px-3 py-2 text-right font-medium">
-								{metric === 'median' ? 'Médiane' : '90e centile'}
-								{COLUMN_LABELS[item.key] ?? item.label}
-							</th>
-						{/each}
-						{#if showCrossings}
-							{#each DIRECTIONS as direction (direction.key)}
-								<th class="px-3 py-2 text-right font-medium">Traversée {direction.label}</th>
-							{/each}
-						{/if}
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-gray-100">
-					{#each [...report.days].reverse() as row, index (row.day)}
-						{@const delayRow = report.delays.daily[timeWindow][report.days.length - 1 - index]}
-						<tr
-							class={[
-								row.day >= ranges.after.from && row.day <= ranges.after.to && 'bg-orange-50/40',
-								(row.day < ranges.before.from || row.day > ranges.before.to) &&
-									(row.day < ranges.after.from || row.day > ranges.after.to) &&
-									'text-gray-400',
-							]}
-						>
-							<td class="px-3 py-2 whitespace-nowrap">
-								{formatLongDay(noonOf(row.day))}
-								{#if !row.complete}<span class="text-xs text-gray-500">(en cours)</span>{/if}
-							</td>
-							<td class="px-3 py-2 text-right tabular-nums"
-								>{Math.round(row.coverage * 100)}&nbsp;%</td
-							>
-							<td class="px-3 py-2 text-right tabular-nums">{formatDuration(row.vmMaxGapS)}</td>
-							<td class="px-3 py-2 text-right tabular-nums">{formatBytes(row.bytes)}</td>
-							{#each report.delays.series as item (item.key)}
-								<td class="px-3 py-2 text-right tabular-nums">
-									{formatMinutes(delayRow?.[item.key]?.[metric])}
-								</td>
-							{/each}
-							{#if showCrossings}
-								{#each DIRECTIONS as direction (direction.key)}
-									{@const crossing =
-										report.crossings.daily[timeWindow][direction.key][
-											report.days.length - 1 - index
-										]}
-									<td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">
-										{formatDuration(crossing?.[metric])}
-										<span class="text-xs text-gray-500">({crossing?.n ?? 0})</span>
-									</td>
-								{/each}
-							{/if}
+		<TclSection title="État de la collecte">
+			{#snippet intro()}
+				<p>
+					{#if report.collector.enabled}
+						La collecte tourne depuis le {formatTime(report.collector.startedAt)}.
+					{:else}
+						La collecte est arrêtée sur ce serveur : les identifiants Grand Lyon ne sont pas
+						renseignés.
+					{/if}
+					Chiffres recalculés toutes les 15 minutes ; dernier calcul le {formatTime(
+						report.summaries.lastRunAt,
+					)}{report.summaries.running ? ', en cours' : ''}.
+					{#if report.summaries.lastError}
+						<span class="text-red-700">Dernière erreur : {report.summaries.lastError}</span>
+					{/if}
+				</p>
+			{/snippet}
+			<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
+				<table class="min-w-full text-sm">
+					<thead class="bg-gray-50 text-left text-gray-600">
+						<tr>
+							<th class="sticky left-0 bg-gray-50 px-3 py-2 font-medium">Flux</th>
+							<th class="px-3 py-2 font-medium">Fréquence</th>
+							<th class="px-3 py-2 font-medium">Dernier relevé réussi</th>
+							<th class="px-3 py-2 text-right font-medium">Relevés</th>
+							<th class="px-3 py-2 text-right font-medium">Éléments gardés aujourd'hui</th>
+							<th class="px-3 py-2 font-medium">Dernière erreur</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<p class="mt-2 text-xs text-gray-500">
-			La couverture compare le nombre de relevés de positions aux 2&nbsp;880 attendus sur une
-			journée (un toutes les 30 secondes). Les jours de la période comparée sont surlignés ; les
-			jours hors des deux périodes sont grisés.
-		</p>
-	</TclSection>
+					</thead>
+					<tbody class="divide-y divide-gray-100">
+						{#each FEEDS as feed (feed.key)}
+							{@const state = feeds[feed.key]}
+							<tr>
+								<td
+									class="sticky left-0 bg-white px-3 py-2 font-medium whitespace-nowrap text-gray-900"
+								>
+									{feed.label}
+								</td>
+								<td class="px-3 py-2 whitespace-nowrap text-gray-700">
+									{state ? formatDuration(state.intervalMs / 1000) : '—'}
+								</td>
+								<td class="px-3 py-2 whitespace-nowrap text-gray-700">
+									{formatTime(state?.lastSuccessAt)}
+								</td>
+								<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
+									{state ? numberFormat.format(state.polls) : '—'}
+								</td>
+								<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
+									{state ? numberFormat.format(state.storedToday) : '—'}
+								</td>
+								<td class="px-3 py-2 text-gray-700">
+									{#if state?.lastError}
+										<span class={state.consecutiveFailures > 0 ? 'text-red-700' : 'text-gray-500'}>
+											{formatTime(state.lastErrorAt)} : {state.lastError}
+										</span>
+									{:else}
+										—
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+			<div class="mt-3 grid max-w-3xl gap-1 text-sm text-gray-600">
+				<p>
+					Horaires théoriques :
+					{#if report.gtfs.trips > 0}
+						{numberFormat.format(report.gtfs.trips)} courses, valables du {compactDay(
+							report.gtfs.validFrom,
+						)} au {compactDay(report.gtfs.validTo)}, chargées le {formatTime(
+							report.gtfs.importedAt,
+						)}.
+					{:else}
+						pas encore chargés.
+					{/if}
+					{#if report.gtfs.lastError}
+						<span class="text-red-700">Erreur : {report.gtfs.lastError}</span>
+					{/if}
+				</p>
+				<p>
+					Relevés bruts stockés : {formatBytes(totalBytes)}{averageDayBytes !== null
+						? `, soit ${formatBytes(averageDayBytes)} par jour complet en moyenne`
+						: ''}.
+				</p>
+			</div>
 
-	<TclSection id="methode" title="Méthode et limites">
-		<div class="max-w-3xl space-y-6 text-[15px] leading-relaxed text-gray-700">
-			<div>
-				<h3 class="mb-2 font-semibold text-gray-900">Les données</h3>
-				<ul class="list-disc space-y-1.5 pl-5">
-					<li>
-						Positions des véhicules (flux SIRI Lite <code>vehicle-monitoring</code> de data.grandlyon.com),
-						relevées toutes les 30 secondes pour tout le réseau. Pour chaque bus ou tram en circulation,
-						elles donnent sa position, sa ligne, son sens, sa course et le retard annoncé par TCL.
-					</li>
-					<li>
-						Horaires aux arrêts (<code>estimated-timetables</code>), relevés toutes les minutes pour
-						les lignes {report.grenette.join(', ')} et archivés pour des vérifications ultérieures.
-					</li>
-					<li>
-						Perturbations (<code>situation-exchange</code>), relevées toutes les 10 minutes et
-						gardées quand elles changent.
-					</li>
-					<li>
-						Liste des arrêts (<code>tcl_sytral.tclarret</code>), relue toutes les 6 heures, et
-						tracés des lignes (service WFS du Grand Lyon), relus une fois par jour.
-					</li>
-					<li>
-						Horaires théoriques au format GTFS, publiés par SYTRAL Mobilités sur data.gouv.fr et
-						vérifiés chaque jour. Quand leur contenu change, la nouvelle version est archivée, notée
-						dans le tableau des versions, et les 14 derniers jours qu'elle couvre sont recalculés :
-						un horaire publié en retard complète ainsi les jours déjà passés.
-					</li>
-				</ul>
-			</div>
-			<div>
-				<h3 class="mb-2 font-semibold text-gray-900">Les calculs</h3>
-				<p>
-					Les relevés bruts sont gardés tels quels, compressés, dans un fichier par jour et par
-					flux. Toutes les 15 minutes, le serveur relit ceux du jour et met à jour une base de
-					données : les retards par ligne et par heure, les traversées de la rue Grenette, les
-					carrés de la carte et les passages aux arrêts. Une journée terminée n'est plus recalculée.
-					Les relevés bruts permettent de refaire tous ces calculs plus tard si la méthode change.
+			{#if report.gtfs.versions.length > 0}
+				<h3 class="mt-8 font-semibold text-gray-900">Versions des horaires théoriques</h3>
+				<p class="mt-1 mb-3 max-w-3xl text-sm text-gray-600">
+					Une ligne apparaît quand des courses, des arrêts ou des calendriers changent. Chaque
+					version est archivée, et les 14 derniers jours qu'elle couvre sont recalculés.
 				</p>
-				<p class="mt-2">
-					Pour les retards, chaque position compte une fois : une même position relevée deux fois
-					(le serveur de TCL renvoie parfois une copie déjà vue) est écartée. Les médianes et les 90<sup
-						>es</sup
-					> centiles viennent de la répartition des retards de chaque heure, comptée par tranches d'une
-					minute.
+				<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
+					<table class="min-w-full text-sm">
+						<thead class="bg-gray-50 text-left text-gray-600">
+							<tr>
+								<th class="sticky left-0 bg-gray-50 px-3 py-2 font-medium">Chargée le</th>
+								<th class="px-3 py-2 font-medium">Valable</th>
+								<th class="px-3 py-2 text-right font-medium">Courses</th>
+								<th class="px-3 py-2 font-medium">Changements</th>
+								<th class="px-3 py-2 font-medium">Jours recalculés</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-gray-100">
+							{#each report.gtfs.versions as version (version.importedAt)}
+								<tr>
+									<td class="sticky left-0 bg-white px-3 py-2 whitespace-nowrap text-gray-900">
+										{formatTime(version.importedAt)}
+									</td>
+									<td class="px-3 py-2 whitespace-nowrap text-gray-700">
+										{version.validFrom && version.validTo
+											? `du ${yearDayFormat.format(noonOf(version.validFrom))} au ${yearDayFormat.format(noonOf(version.validTo))}`
+											: '—'}
+									</td>
+									<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
+										{numberFormat.format(version.trips)}
+									</td>
+									<td class="px-3 py-2 text-gray-700">
+										{#if version.changes === null}
+											première version chargée
+										{:else if version.changes.length === 0}
+											même nombre de courses par ligne
+										{:else}
+											{version.changes.length} ligne{version.changes.length > 1 ? 's' : ''} :
+											{version.changes
+												.slice(0, 8)
+												.map(
+													(change) =>
+														`${change.line} ${change.after - change.before > 0 ? '+' : '−'}${numberFormat.format(Math.abs(change.after - change.before))}`,
+												)
+												.join(', ')}{version.changes.length > 8 ? '…' : ''}
+										{/if}
+									</td>
+									<td class="px-3 py-2 whitespace-nowrap text-gray-700">
+										{version.recomputedFrom && version.recomputedTo
+											? `du ${dayFormat.format(noonOf(version.recomputedFrom))} au ${dayFormat.format(noonOf(version.recomputedTo))}`
+											: '—'}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<p class="mt-2 text-xs text-gray-500">
+					Changements : écart du nombre de courses par ligne avec la version précédente.
 				</p>
-			</div>
-			<div>
-				<h3 class="mb-2 font-semibold text-gray-900">Le contrôle</h3>
-				<p>
-					Le retard mesuré par GPS aux arrêts et le retard annoncé par TCL viennent de deux calculs
-					indépendants. Sur les relevés des 27 et 28 novembre 2026, ils diffèrent de 31 secondes en
-					médiane pour une même course, et 93&nbsp;% des 1&nbsp;308 courses comparées sont à moins
-					de 3 minutes près.
-				</p>
-			</div>
-			<div>
-				<h3 class="mb-2 font-semibold text-gray-900">Les limites</h3>
-				<ul class="list-disc space-y-1.5 pl-5">
-					<li>
-						Une position toutes les 30 secondes environ : un passage interpolé peut être décalé de
-						quelques secondes, et un arrêt à plus de 40 m de la trajectoire n'est pas détecté.
-					</li>
-					<li>
-						Une course qui ne se retrouve pas dans les horaires théoriques n'a pas de temps prévu.
-						Elle compte quand même dans les retards et sur la carte.
-					</li>
-					<li>
-						Le retard annoncé est celui que calcule TCL ; la page le reprend tel quel. Lui et le
-						retard pris sur la carte dépendent de l'horaire publié : si SYTRAL rallonge les temps
-						prévus après la réouverture, ils baissent même si les bus roulent aussi lentement. La
-						traversée de la rue Grenette, le temps passé sur la carte et le temps réel entre deux
-						arrêts ne dépendent que des positions GPS.
-					</li>
-					<li>
-						Une coupure du serveur ou de l'API laisse un trou dans les données, visible dans la
-						colonne « Plus long trou » du détail par jour.
-					</li>
-					<li>
-						Les périodes comparées doivent éviter les semaines exceptionnelles, comme la Fête des
-						Lumières début décembre ou les vacances de Noël. Les dates se règlent en haut de la
-						page.
-					</li>
-				</ul>
-			</div>
-		</div>
-	</TclSection>
+			{/if}
+		</TclSection>
+	{/if}
 </div>

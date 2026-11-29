@@ -83,7 +83,7 @@
 
 <Popover.Root bind:open {onOpenChange}>
 	<Popover.Trigger
-		class="inline-flex max-w-[22rem] items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-left text-sm text-gray-900 hover:bg-gray-50"
+		class="inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-left text-sm text-gray-900 hover:bg-gray-50 sm:max-w-[22rem]"
 	>
 		<span class="text-gray-600">Lignes</span>
 		<span class="truncate font-medium">{summary}</span>

@@ -13,8 +13,6 @@
 	};
 
 	interface Props {
-		name: string;
-		form: string;
 		label: string;
 		color: string;
 		groups: Group[];
@@ -23,16 +21,7 @@
 		onChange: (id: number | null) => void;
 	}
 
-	let {
-		name,
-		form,
-		label,
-		color,
-		groups,
-		value,
-		placeholder = 'Choisir un arrêt',
-		onChange,
-	}: Props = $props();
+	let { label, color, groups, value, placeholder = 'Choisir un arrêt', onChange }: Props = $props();
 
 	let open = $state(false);
 
@@ -48,11 +37,9 @@
 	}
 </script>
 
-<input type="hidden" {name} {form} value={value ?? ''} />
-
 <Popover.Root bind:open>
 	<Popover.Trigger
-		class="inline-flex max-w-[20rem] items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-left text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+		class="inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-left text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
 		disabled={groups.length === 0}
 	>
 		<span class="size-3 shrink-0 rounded-full border-2 border-gray-800" style:background={color}
