@@ -256,6 +256,7 @@
 	let hoverShapeLine = $state<string | null>(null);
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
+	let metroTraces = $state(requested.metroTraces);
 	let chosenDay = $state<string | null>(dayOf(requested));
 	const day = $derived<string | null>(
 		data.replay.some((item) => item.day === chosenDay)
@@ -303,6 +304,7 @@
 				vehicle: selection,
 				hidden: hiddenKinds,
 				traces: tracedKinds,
+				metroTraces,
 				colorMode,
 				motion,
 				day: mode === 'replay' ? day : null,
@@ -621,8 +623,20 @@
 		),
 	);
 
-	const traceKinds = $derived(
-		TRACE_KINDS.map((kind) => {
+	const traceKinds = $derived([
+		...(showUnderground && underground.length > 0
+			? [
+					{
+						key: 'metro' as const,
+						label: 'Métro',
+						width: 4,
+						lines: [] as string[],
+						active: metroTraces,
+						loading: false,
+					},
+				]
+			: []),
+		...TRACE_KINDS.map((kind) => {
 			const lines = data.network[kind.key];
 			const active = tracedKinds.includes(kind.key);
 			return {
@@ -632,7 +646,7 @@
 				loading: active && lines.some((line) => !loadedTraces.has(line)),
 			};
 		}).filter((kind) => kind.lines.length > 0),
-	);
+	]);
 
 	const network = $derived(
 		selection
@@ -789,7 +803,7 @@
 	});
 
 	const baseShapes = $derived(
-		showUnderground && !selection
+		showUnderground && metroTraces && !selection
 			? underground.map(
 					(shape): MapShape => ({
 						line: shape.line,
@@ -913,6 +927,7 @@
 		motion = state.motion;
 		hiddenKinds = kindsOf(state);
 		tracedKinds = tracesOf(state);
+		metroTraces = state.metroTraces;
 		selection = state.vehicle;
 		chooseStop(state.stop);
 		openDelay = state.delay;
@@ -980,7 +995,11 @@
 			: [...hiddenKinds, key];
 	}
 
-	function toggleTrace(key: TraceKey) {
+	function toggleTrace(key: TraceKey | 'metro') {
+		if (key === 'metro') {
+			metroTraces = !metroTraces;
+			return;
+		}
 		tracedKinds = tracedKinds.includes(key)
 			? tracedKinds.filter((item) => item !== key)
 			: [...tracedKinds, key];
