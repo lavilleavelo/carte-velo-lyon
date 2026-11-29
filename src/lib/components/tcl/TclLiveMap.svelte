@@ -141,6 +141,10 @@
 	const RAW_MARK_M = 12;
 	const DETAIL_ZOOM = 13.5;
 	const STOPS_ZOOM = 14.5;
+	const STOP_NAMES_ZOOM = 16;
+	const STOP_LINES_ZOOM = 17;
+	const STATION_RADIUS_M = 90;
+	const MAX_STOP_LINES = 5;
 	const STOP_LAYERS = [
 		'tcl-live-all-stops-circle',
 		'tcl-live-base-stops-circle',
@@ -198,6 +202,26 @@
 		15 / DISC_RADIUS,
 	] as maplibregl.ExpressionSpecification;
 	const opacity = ['match', ['get', 'aging'], 1, 0.5, 1] as maplibregl.ExpressionSpecification;
+
+	const isNamed = ['==', ['get', 'named'], 1] as maplibregl.ExpressionSpecification;
+	const linesStyle: { 'text-font': maplibregl.ExpressionSpecification; 'text-color': string } = {
+		'text-font': ['literal', ['Noto Sans Bold']],
+		'text-color': '#4b5563',
+	};
+	const stopLabel = [
+		'step',
+		['zoom'],
+		['case', isNamed, ['format', ['get', 'name'], {}], ['format', '', {}]],
+		STOP_LINES_ZOOM,
+		[
+			'case',
+			['all', isNamed, ['!=', ['get', 'lines'], '']],
+			['format', ['get', 'name'], {}, '\n', {}, ['get', 'lines'], linesStyle],
+			isNamed,
+			['format', ['get', 'name'], {}],
+			['format', ['get', 'lines'], linesStyle],
+		],
+	] as maplibregl.ExpressionSpecification;
 
 	const mapStyleState = createMapStyleState('positron');
 	const baseLabels = $derived.by(() => {
@@ -629,13 +653,59 @@
 	const stopData = $derived(stopFeatures(shapes));
 	const baseRouteData = $derived(routeFeatures(baseShapes));
 	const baseStopData = $derived(stopFeatures(baseShapes));
-	const allStopData = $derived({
-		type: 'FeatureCollection' as const,
-		features: stops.map(([id, name, lat, lon]) => ({
-			type: 'Feature' as const,
-			properties: { id, name },
-			geometry: { type: 'Point' as const, coordinates: [lon, lat] },
-		})),
+	function stationNameStops(list: MapStop[]): Set<number> {
+		const byName = new Map<string, { lon: number; lat: number; members: MapStop[] }[]>();
+		for (const stop of list) {
+			const stations = byName.get(stop[1]) ?? [];
+			byName.set(stop[1], stations);
+			const station = stations.find(
+				(item) => metersBetween([item.lon, item.lat], [stop[3], stop[2]]) <= STATION_RADIUS_M,
+			);
+			if (station) {
+				station.members.push(stop);
+				station.lon += (stop[3] - station.lon) / station.members.length;
+				station.lat += (stop[2] - station.lat) / station.members.length;
+			} else {
+				stations.push({ lon: stop[3], lat: stop[2], members: [stop] });
+			}
+		}
+		const named = new Set<number>();
+		for (const stations of byName.values()) {
+			for (const station of stations) {
+				let best = station.members[0];
+				let bestDistance = Infinity;
+				for (const member of station.members) {
+					const distance = metersBetween([station.lon, station.lat], [member[3], member[2]]);
+					if (distance < bestDistance) {
+						best = member;
+						bestDistance = distance;
+					}
+				}
+				named.add(best[0]);
+			}
+		}
+		return named;
+	}
+
+	function linesLabel(lines: string): string {
+		const codes = lines
+			.split(',')
+			.filter((code) => code !== '')
+			.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+		const shown = codes.slice(0, MAX_STOP_LINES).join(' · ');
+		return codes.length > MAX_STOP_LINES ? `${shown} +${codes.length - MAX_STOP_LINES}` : shown;
+	}
+
+	const allStopData = $derived.by(() => {
+		const named = stationNameStops(stops);
+		return {
+			type: 'FeatureCollection' as const,
+			features: stops.map(([id, name, lat, lon, lines]) => ({
+				type: 'Feature' as const,
+				properties: { id, name, lines: linesLabel(lines), named: named.has(id) ? 1 : 0 },
+				geometry: { type: 'Point' as const, coordinates: [lon, lat] },
+			})),
+		};
 	});
 	const selectedStopData = $derived({
 		type: 'FeatureCollection' as const,
@@ -783,14 +853,16 @@
 		/>
 		<SymbolLayer
 			id="tcl-live-all-stops-label"
-			minzoom={16}
+			minzoom={STOP_NAMES_ZOOM}
 			layout={{
-				'text-field': ['get', 'name'],
+				'text-field': stopLabel,
 				'text-font': ['Noto Sans Regular'],
 				'text-size': 10.5,
 				'text-anchor': 'left',
+				'text-justify': 'left',
 				'text-offset': [0.8, 0],
 				'text-optional': true,
+				'symbol-sort-key': ['-', 1, ['get', 'named']],
 			}}
 			paint={{ 'text-color': '#4b5563', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }}
 		/>
