@@ -42,6 +42,17 @@ const SCHEMA = `
 	) WITHOUT ROWID;
 	CREATE INDEX IF NOT EXISTS delays_day ON delays (day);
 
+	CREATE TABLE IF NOT EXISTS ignored_delays (
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		day TEXT NOT NULL,
+		hour INTEGER NOT NULL,
+		stale INTEGER NOT NULL,
+		off_route INTEGER NOT NULL,
+		PRIMARY KEY (line, direction, day, hour)
+	) WITHOUT ROWID;
+	CREATE INDEX IF NOT EXISTS ignored_delays_day ON ignored_delays (day);
+
 	CREATE TABLE IF NOT EXISTS cells (
 		line TEXT NOT NULL,
 		direction TEXT NOT NULL,

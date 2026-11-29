@@ -11,7 +11,7 @@ import { createReplayWriter } from './replay';
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters } from './vehicles';
 
-export const SUMMARY_VERSION = 8;
+export const SUMMARY_VERSION = 9;
 
 export const GRENETTE = {
 	westLon: 4.8327,
@@ -59,6 +59,8 @@ type CellTotals = {
 
 type HourDelays = { count: number; total: number; histogram: number[] };
 
+type HourIgnored = { stale: number; offRoute: number };
+
 type DaySummary = {
 	day: string;
 	complete: boolean;
@@ -67,6 +69,7 @@ type DaySummary = {
 	bytes: Record<(typeof FEEDS)[number], number>;
 	crossings: Crossing[];
 	delays: Map<string, HourDelays[]>;
+	ignored: Map<string, HourIgnored[]>;
 	cells: Map<string, Map<string, CellTotals>>;
 	passages: Passage[];
 };
@@ -118,6 +121,15 @@ function emptyHour(): HourDelays {
 		total: 0,
 		histogram: Array.from({ length: DELAY_BUCKETS.max - DELAY_BUCKETS.min + 1 }, () => 0),
 	};
+}
+
+function hoursOf<T>(byLine: Map<string, T[]>, lineKey: string, empty: () => T): T[] {
+	let hours = byLine.get(lineKey);
+	if (!hours) {
+		hours = Array.from({ length: 24 }, empty);
+		byLine.set(lineKey, hours);
+	}
+	return hours;
 }
 
 function addDelay(slot: HourDelays, delay: number): void {
@@ -188,6 +200,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 		},
 		crossings: [],
 		delays: new Map(),
+		ignored: new Map(),
 		cells: new Map(),
 		passages: [],
 	};
@@ -241,23 +254,20 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			const lon = Number(location.Longitude);
 			const parsedDelay = parseDuration(journey.Delay);
 			const stale = staleJourneys.flag(key, parsedDelay, lat, lon);
-			const delay =
+			const offRoute = journey.VehicleStatus === 'OFF_ROUTE';
+			const usable =
 				parsedDelay !== null &&
-				!stale &&
 				Math.abs(parsedDelay) <= MAX_DELAY_S &&
 				journey.VehicleStatus !== 'CANCELLED' &&
-				journey.VehicleStatus !== 'AT_ORIGIN' &&
-				journey.VehicleStatus !== 'OFF_ROUTE'
-					? parsedDelay
-					: null;
+				journey.VehicleStatus !== 'AT_ORIGIN';
+			const delay = usable && !stale && !offRoute ? parsedDelay : null;
 			const lineKey = `${line}|${directionOf(journey)}`;
+			const slot = hour ?? parisHour(t * 1000);
 			if (delay !== null) {
-				let hours = summary.delays.get(lineKey);
-				if (!hours) {
-					hours = Array.from({ length: 24 }, emptyHour);
-					summary.delays.set(lineKey, hours);
-				}
-				addDelay(hours[hour ?? parisHour(t * 1000)], delay);
+				addDelay(hoursOf(summary.delays, lineKey, emptyHour)[slot], delay);
+			} else if (usable) {
+				const ignored = hoursOf(summary.ignored, lineKey, () => ({ stale: 0, offRoute: 0 }));
+				ignored[slot][offRoute ? 'offRoute' : 'stale']++;
 			}
 
 			if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
@@ -340,6 +350,9 @@ function store(summary: DaySummary): void {
 	const insertDelay = db.prepare(
 		'INSERT INTO delays (line, direction, day, hour, count, total_s, histogram) VALUES (?, ?, ?, ?, ?, ?, ?)',
 	);
+	const insertIgnored = db.prepare(
+		'INSERT INTO ignored_delays (line, direction, day, hour, stale, off_route) VALUES (?, ?, ?, ?, ?, ?)',
+	);
 	const insertCell = db.prepare(
 		'INSERT INTO cells (line, direction, day, lat_index, lon_index, journeys, lost_s, bus_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 	);
@@ -347,7 +360,7 @@ function store(summary: DaySummary): void {
 		'INSERT INTO passages (day, line, direction, journey, stop_id, stop_order, aimed, actual) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 	);
 	transaction(db, () => {
-		for (const table of ['crossings', 'delays', 'cells', 'passages', 'days']) {
+		for (const table of ['crossings', 'delays', 'ignored_delays', 'cells', 'passages', 'days']) {
 			db.prepare(`DELETE FROM ${table} WHERE day = ?`).run(summary.day);
 		}
 		db.prepare(
@@ -388,6 +401,14 @@ function store(summary: DaySummary): void {
 						Math.round(slot.total),
 						JSON.stringify(slot.histogram),
 					);
+				}
+			});
+		}
+		for (const [lineKey, hours] of summary.ignored) {
+			const [line, direction] = lineKey.split('|');
+			hours.forEach((slot, hour) => {
+				if (slot.stale + slot.offRoute > 0) {
+					insertIgnored.run(line, direction, summary.day, hour, slot.stale, slot.offRoute);
 				}
 			});
 		}
