@@ -12,6 +12,11 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { decodePath, type RoutePath } from '$lib/components/tcl/routePath';
+	import {
+		UNDERGROUND_LINES,
+		trainsAt,
+		type UndergroundTrip,
+	} from '$lib/components/tcl/underground';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
 
@@ -33,12 +38,13 @@
 		age: number | null;
 		fixAt: number | null;
 		speed: number | null;
+		theoretical: boolean;
 	};
 	type LineShape = {
 		routes: MapShape['routes'];
 		stops: MapShape['stops'];
 	};
-	type KindKey = 'tram' | 'strong' | 'bus';
+	type KindKey = 'metro' | 'tram' | 'strong' | 'bus';
 	type StopSheet = {
 		id: number;
 		name: string;
@@ -63,6 +69,7 @@
 	};
 
 	const KINDS: { key: KindKey; label: string; width: number }[] = [
+		{ key: 'metro', label: 'Métro', width: 4 },
 		{ key: 'tram', label: 'Trams', width: 4 },
 		{ key: 'strong', label: 'Lignes C et TB', width: 3 },
 		{ key: 'bus', label: 'Autres bus', width: 2.5 },
@@ -84,6 +91,7 @@
 	const PLAY_STEP_MS = 400;
 	const FALLBACK_POLL_MS = 15_000;
 	const STOP_REFRESH_MS = 30_000;
+	const UNDERGROUND_REFRESH_MS = 120_000;
 	const MAX_SHAPE_LINES = 4;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
@@ -142,6 +150,9 @@
 	}
 
 	function kindOf(line: string): KindKey {
+		if (UNDERGROUND_LINES.includes(line)) {
+			return 'metro';
+		}
 		if (/^(T\d+|RX)$/.test(line)) {
 			return 'tram';
 		}
@@ -175,7 +186,7 @@
 	let paths = $state.raw(new Map<string, RoutePath[]>());
 	const requestedTraces = new Set<string>();
 	let panelOpen = $state(true);
-	let showUnderground = $state(true);
+	let undergroundTrips = $state.raw<UndergroundTrip[]>([]);
 	let allStops = $state.raw<MapStop[]>([]);
 	let stopsRequested = false;
 	let stopId = $state<number | null>(null);
@@ -310,6 +321,7 @@
 					age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 					fixAt: Date.parse(vehicle.recordedAt),
 					speed: vehicle.speed ?? null,
+					theoretical: false,
 				}))
 				.filter((vehicle) => vehicle.age < GONE_S);
 		}
@@ -331,12 +343,55 @@
 				age: null,
 				fixAt: null,
 				speed: null,
+				theoretical: false,
 			}),
 		);
 	});
 
+	const showUnderground = $derived(!hiddenKinds.includes('metro'));
+
+	$effect(() => {
+		if (mode !== 'live' || !showUnderground) {
+			return;
+		}
+		const load = async () => {
+			if (document.visibilityState !== 'visible') {
+				return;
+			}
+			const response = await fetch('/api/tcl/metro/courses').catch(() => null);
+			if (response?.ok) {
+				undergroundTrips = ((await response.json()) as { trips: UndergroundTrip[] }).trips;
+			}
+		};
+		load();
+		const timer = setInterval(load, UNDERGROUND_REFRESH_MS);
+		return () => clearInterval(timer);
+	});
+
+	const trains = $derived.by((): Shown[] => {
+		if (mode !== 'live' || !showUnderground) {
+			return [];
+		}
+		return trainsAt(undergroundTrips, paths, (now + clockOffset) / 1000).map((train) => ({
+			id: `rame|${train.id}`,
+			number: '',
+			line: train.line,
+			direction: train.direction,
+			lat: train.lat,
+			lon: train.lon,
+			bearing: train.bearing,
+			delay: null,
+			destinationName: train.destination,
+			stopName: null,
+			age: null,
+			fixAt: null,
+			speed: null,
+			theoretical: true,
+		}));
+	});
+
 	const candidates = $derived(
-		everyone.filter((vehicle) => !lineFilter || lineFilter.has(vehicle.line)),
+		[...everyone, ...trains].filter((vehicle) => !lineFilter || lineFilter.has(vehicle.line)),
 	);
 
 	const kinds = $derived(
@@ -351,6 +406,8 @@
 			selection ? vehicle.line === selection.line : !hiddenKinds.includes(kindOf(vehicle.line)),
 		),
 	);
+
+	const liveCount = $derived(shown.filter((vehicle) => !vehicle.theoretical).length);
 
 	const selected = $derived(
 		selection ? (shown.find((vehicle) => vehicle.id === selection?.id) ?? null) : null,
@@ -367,6 +424,7 @@
 				direction: vehicle.direction,
 				fixAt: vehicle.fixAt,
 				speed: vehicle.speed,
+				theoretical: vehicle.theoretical,
 				color:
 					colorMode === 'delay'
 						? delayColor(vehicle.delay)
@@ -379,12 +437,12 @@
 	);
 
 	$effect(() => {
-		if (motion !== 'estimate') {
-			return;
-		}
-		const wanted = [...new Set(everyone.map((vehicle) => vehicle.line))].filter(
-			(line) => !requestedTraces.has(line),
-		);
+		const wanted = [
+			...new Set([
+				...(motion === 'estimate' ? everyone.map((vehicle) => vehicle.line) : []),
+				...(showUnderground ? UNDERGROUND_LINES : []),
+			]),
+		].filter((line) => !requestedTraces.has(line));
 		if (wanted.length === 0) {
 			return;
 		}
@@ -773,20 +831,11 @@
 			{/if}
 		</div>
 
-		<label class="flex items-center gap-2 text-sm text-gray-800">
-			<input
-				type="checkbox"
-				class="size-4 rounded border-gray-300 text-brand-navy focus:ring-brand-navy"
-				bind:checked={showUnderground}
-			/>
-			Tracés du métro et du funiculaire
-		</label>
-
 		<div class="space-y-2 border-t border-gray-100 pt-4 text-xs leading-relaxed text-gray-600">
 			<p>Cliquez sur un véhicule pour n'afficher que sa ligne, avec son tracé et ses arrêts.</p>
 			<p>
-				Métro et funiculaire : seuls le tracé et les stations sont affichés, TCL ne publie pas la
-				position des rames.
+				Métro et funiculaire : TCL ne publie pas la position des rames. Elles sont placées d'après
+				les horaires théoriques et cerclées de blanc.
 			</p>
 			<details class="group">
 				<summary class="cursor-pointer list-none font-medium text-gray-800 marker:hidden">
@@ -800,10 +849,14 @@
 					</p>
 					<p>
 						En position estimée, la carte prolonge le trajet de chaque véhicule le long du tracé de
-						sa ligne, à la vitesse mesurée entre ses derniers relevés ; l'avance ralentit puis
-						s'arrête si aucun relevé n'arrive. Un véhicule à plus de 80 m du tracé reste à sa
-						position transmise. À la sélection d'un véhicule, un cercle blanc marque sa dernière
-						position reçue.
+						sa ligne, à la vitesse mesurée entre ses derniers relevés, puis le rapproche sans à-coup
+						de chaque nouveau relevé. Le tracé est choisi d'après le cap transmis ; un véhicule à
+						plus de 80 m du tracé reste à sa position transmise. À la sélection d'un véhicule, un
+						cercle blanc marque sa dernière position reçue.
+					</p>
+					<p>
+						Les rames de métro et de funiculaire sont placées d'après les horaires théoriques :
+						elles ne tiennent compte ni des retards ni des interruptions.
 					</p>
 					<p>
 						Une position de plus d'une minute et demie est estompée ; au-delà de 2 minutes 30, le
@@ -851,7 +904,7 @@
 				{clockOffset}
 				glideMs={mode === 'live' ? LIVE_GLIDE_MS : playing ? PLAY_STEP_MS : 0}
 				glideEasing={mode === 'live' ? 'out' : 'linear'}
-				maxGlideMeters={mode === 'live' ? 500 : 2_500}
+				maxGlideMeters={mode === 'live' ? 3_000 : 2_500}
 				class="h-full w-full"
 				onSelect={select}
 				onStopSelect={chooseStop}
@@ -874,7 +927,7 @@
 								: 'bg-amber-500',
 						]}
 					></span>
-					{shown.length} véhicule{shown.length > 1 ? 's' : ''} en direct
+					{liveCount} véhicule{liveCount > 1 ? 's' : ''} en direct
 				{:else}
 					{replayStatus ??
 						`${shown.length} véhicule${shown.length > 1 ? 's' : ''} à ${minuteLabel(minute)}`}
@@ -946,7 +999,12 @@
 							onclick={() => (selection = null)}>×</button
 						>
 					</div>
-					{#if selected}
+					{#if selected?.theoretical}
+						<p class="mt-2 text-xs leading-relaxed text-gray-600">
+							Position théorique, calculée d'après les horaires : TCL ne publie pas la position des
+							rames.
+						</p>
+					{:else if selected}
 						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
 							<span
 								class={['rounded-full px-2 py-0.5 text-xs font-medium', delayTone(selected.delay)]}
