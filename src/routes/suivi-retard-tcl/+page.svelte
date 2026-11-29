@@ -318,6 +318,14 @@
 	const tabs = $derived(TABS.filter((item) => item.key !== 'grenette' || showCrossings));
 	const view = $derived<TabKey>(tabs.find((item) => item.key === requestedTab)?.key ?? 'ensemble');
 
+	const directionParam = $derived(
+		report.selection.direction === 'outbound'
+			? 'aller'
+			: report.selection.direction === 'inbound'
+				? 'retour'
+				: '',
+	);
+
 	const pinnedDates = $derived({
 		ref_du: page.url.searchParams.get('ref_du'),
 		ref_au: page.url.searchParams.get('ref_au'),
@@ -657,22 +665,20 @@
 					grenette={report.grenette}
 					selected={report.selection.lines === null ? null : [...report.selection.lines]}
 				/>
-				{#if report.selection.lines !== null}
+				{#if report.selection.lines !== null && view !== 'grenette'}
 					<select
 						name="sens"
 						aria-label="Sens de circulation"
 						class="h-9 max-w-full rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
-						value={report.selection.direction === 'outbound'
-							? 'aller'
-							: report.selection.direction === 'inbound'
-								? 'retour'
-								: ''}
+						value={directionParam}
 						onchange={(event) => event.currentTarget.form?.requestSubmit()}
 					>
 						<option value="">Les deux sens</option>
 						<option value="aller">{capitalize(report.directionLabels.outbound)}</option>
 						<option value="retour">{capitalize(report.directionLabels.inbound)}</option>
 					</select>
+				{:else if directionParam}
+					<input type="hidden" name="sens" value={directionParam} />
 				{/if}
 				<TclPeriodSelect {ranges} pinned={pinnedDates} {hasAfter} colors={PERIOD_COLORS} />
 				{@render pendingNotice('hidden sm:inline-flex')}
