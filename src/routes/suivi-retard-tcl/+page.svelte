@@ -269,7 +269,14 @@
 	}
 
 	function formatClock(seconds: number): string {
-		return `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+		const total = Math.round(seconds);
+		const rest = total % 60;
+		if (total < 60) {
+			return `${total} s`;
+		}
+		return rest === 0
+			? `${total / 60} min`
+			: `${Math.floor(total / 60)} min ${String(rest).padStart(2, '0')}`;
 	}
 
 	function formatMinutes(value: number | null | undefined): string {
@@ -745,6 +752,7 @@
 						{ key: 'p90', label: '1 bus sur 10 au-delà', color: 'var(--chart-6)' },
 					]}
 					yFormat={formatClock}
+					leftPadding={62}
 					xFormat={formatDay}
 					labelFormat={formatLongDay}
 					{annotations}
@@ -760,6 +768,7 @@
 						x="hour"
 						series={beforeAfterSeries}
 						yFormat={formatClock}
+						leftPadding={62}
 						xFormat={formatHour}
 						labelFormat={(value) =>
 							`de ${formatSlot(Number(value))} à ${formatSlot(Number(value) + step)}`}

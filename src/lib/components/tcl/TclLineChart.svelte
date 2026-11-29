@@ -16,6 +16,7 @@
 		xTicks?: number;
 		xDomain?: [Date, Date];
 		pointRadius?: number;
+		leftPadding?: number;
 		class?: string;
 	}
 
@@ -30,13 +31,20 @@
 		xTicks,
 		xDomain,
 		pointRadius = 4,
+		leftPadding = 44,
 		class: className = 'aspect-auto h-[240px] w-full',
 	}: Props = $props();
 
 	let width = $state(0);
 
-	const ticks = $derived(
+	const tickCount = $derived(
 		xTicks !== undefined && width > 0 && width < 480 ? Math.min(xTicks, 3) : xTicks,
+	);
+	const dates = $derived(data.map((row) => row[x]).filter((value) => value instanceof Date));
+	const ticks = $derived(
+		tickCount !== undefined && dates.length > 0 && dates.length <= 14
+			? dates.filter((_, index) => index % Math.ceil(dates.length / tickCount) === 0)
+			: tickCount,
 	);
 
 	const config = $derived(
@@ -65,7 +73,7 @@
 			axis={true}
 			points={{ r: pointRadius }}
 			legend={false}
-			padding={{ left: 44, bottom: 24, top: 12, right: 12 }}
+			padding={{ left: leftPadding, bottom: 24, top: 12, right: 12 }}
 			props={{
 				spline: { strokeWidth: 2 },
 				xAxis: { format: xFormat, ticks },
