@@ -8,7 +8,7 @@
 		actions?: Snippet;
 		explain?: Snippet;
 		explainTitle?: string;
-		children: Snippet;
+		children?: Snippet;
 	}
 
 	let {
@@ -38,9 +38,11 @@
 			</div>
 		{/if}
 	</div>
-	<div class="mt-4">
-		{@render children()}
-	</div>
+	{#if children}
+		<div class="mt-4">
+			{@render children()}
+		</div>
+	{/if}
 	{#if explain}
 		<details class="group mt-3 max-w-3xl rounded-lg border border-gray-200 bg-gray-50 px-4 py-2.5">
 			<summary

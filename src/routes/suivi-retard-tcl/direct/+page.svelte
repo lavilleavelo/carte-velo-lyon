@@ -1,7 +1,15 @@
 <script lang="ts">
-	import TclLiveMap, { type MapVehicle } from '$lib/components/tcl/TclLiveMap.svelte';
+	import TclLiveMap, {
+		type MapShape,
+		type MapStop,
+		type MapVehicle,
+	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclLineSelect from '$lib/components/tcl/TclLineSelect.svelte';
-	import TclSection from '$lib/components/tcl/TclSection.svelte';
+	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
+	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
+	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -12,36 +20,72 @@
 	type Frame = { t: number; v: FrameVehicle[] };
 	type Shown = {
 		id: string;
+		number: string;
 		line: string;
 		direction: string;
 		lat: number;
 		lon: number;
+		bearing: number | null;
 		delay: number | null;
 		destinationName: string | null;
 		stopName: string | null;
-		recordedAt: string | null;
+		age: number | null;
 	};
+	type LineShape = {
+		routes: MapShape['routes'];
+		stops: MapShape['stops'];
+	};
+	type KindKey = 'tram' | 'strong' | 'bus';
+	type StopSheet = {
+		id: number;
+		name: string;
+		lat: number;
+		lon: number;
+		lines: string[];
+		next: {
+			available: boolean;
+			items: { line: string; destination: string; at: number; live: boolean }[];
+		};
+		history: {
+			days: number;
+			rows: {
+				line: string;
+				direction: string;
+				destination: string | null;
+				n: number;
+				median: number;
+				late: number;
+			}[];
+		};
+	};
+
+	const KINDS: { key: KindKey; label: string; width: number }[] = [
+		{ key: 'tram', label: 'Trams', width: 4 },
+		{ key: 'strong', label: 'Lignes C et TB', width: 3 },
+		{ key: 'bus', label: 'Autres bus', width: 2.5 },
+	];
 
 	const DELAY_BINS = [
 		{ max: -60, color: '#2563eb', label: 'en avance' },
-		{ max: 60, color: '#9ca3af', label: 'à l’heure (moins d’1 min)' },
+		{ max: 60, color: '#9ca3af', label: 'à l’heure' },
 		{ max: 180, color: '#fdba74', label: '1 à 3 min' },
 		{ max: 300, color: '#fb923c', label: '3 à 5 min' },
 		{ max: 600, color: '#ea580c', label: '5 à 10 min' },
 		{ max: Infinity, color: '#9a3412', label: '10 min et plus' },
 	];
 	const UNKNOWN = '#d1d5db';
+	const AGING_S = 90;
+	const GONE_S = 150;
+	const FEED_LATE_S = 60;
+	const LIVE_GLIDE_MS = 5_000;
+	const PLAY_STEP_MS = 400;
+	const FALLBACK_POLL_MS = 15_000;
+	const STOP_REFRESH_MS = 30_000;
+	const MAX_SHAPE_LINES = 4;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
 		minute: '2-digit',
-		hourCycle: 'h23',
-		timeZone: 'Europe/Paris',
-	});
-	const parisSeconds = new Intl.DateTimeFormat('fr-FR', {
-		hour: '2-digit',
-		minute: '2-digit',
-		second: '2-digit',
 		hourCycle: 'h23',
 		timeZone: 'Europe/Paris',
 	});
@@ -62,15 +106,29 @@
 		return `${Math.floor(minute / 60)} h ${String(minute % 60).padStart(2, '0')}`;
 	}
 
+	function ageLabel(seconds: number): string {
+		const total = Math.max(0, Math.round(seconds));
+		return total < 60
+			? `${total} s`
+			: `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')}`;
+	}
+
 	function delayLabel(delay: number | null): string {
 		if (delay === null) {
-			return 'retard inconnu';
+			return 'Retard inconnu';
 		}
 		const minutes = Math.round(Math.abs(delay) / 60);
 		if (Math.abs(delay) < 60) {
-			return 'à l’heure';
+			return 'À l’heure';
 		}
 		return delay > 0 ? `${minutes} min de retard` : `${minutes} min d’avance`;
+	}
+
+	function delayTone(delay: number | null): string {
+		if (delay === null || Math.abs(delay) < 60) {
+			return 'bg-gray-100 text-gray-700';
+		}
+		return delay > 0 ? 'bg-orange-100 text-orange-800' : 'bg-blue-100 text-blue-800';
 	}
 
 	function delayColor(delay: number | null): string {
@@ -78,6 +136,13 @@
 			return UNKNOWN;
 		}
 		return DELAY_BINS.find((bin) => delay < bin.max)?.color ?? UNKNOWN;
+	}
+
+	function kindOf(line: string): KindKey {
+		if (/^(T\d+|RX)$/.test(line)) {
+			return 'tram';
+		}
+		return /^(C|TB)\d+/.test(line) ? 'strong' : 'bus';
 	}
 
 	function firstMinute(day: string | null): number {
@@ -95,11 +160,23 @@
 	let mode = $state<'live' | 'replay'>('live');
 	let colorMode = $state<'line' | 'delay'>('line');
 	let live = $derived(data.live);
-	let selectedId = $state<string | null>(null);
+	let selection = $state<{ id: string; line: string } | null>(null);
+	let hiddenKinds = $state<KindKey[]>([]);
 	let day = $derived<string | null>(data.replay.at(-1)?.day ?? null);
 	let minute = $derived(firstMinute(data.replay.at(-1)?.day ?? null));
 	let playing = $state(false);
+	let now = $state(Date.now());
+	let unreachable = $state(false);
+	let panelOpen = $state(true);
+	let showUnderground = $state(true);
+	let allStops = $state.raw<MapStop[]>([]);
+	let stopsRequested = false;
+	let stopId = $state<number | null>(null);
+	let sheet = $state.raw<StopSheet | 'loading' | 'error'>('loading');
+	let underground = $state.raw<(LineShape & { line: string })[]>([]);
+	let peekContent = $state(0);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
+	const lineShapes = new SvelteMap<string, LineShape | 'loading' | 'missing'>();
 
 	const dayHours = $derived(data.replay.find((item) => item.day === day)?.hours ?? []);
 	const minMinute = $derived(dayHours.length > 0 ? dayHours[0] * 60 : 0);
@@ -108,21 +185,63 @@
 	const hourKey = $derived(day ? `${day}|${hour}` : null);
 	const hourEntry = $derived(hourKey ? frames.get(hourKey) : undefined);
 	const lineFilter = $derived(data.lines ? new Set(data.lines) : null);
+	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
+
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), 1_000);
+		return () => clearInterval(timer);
+	});
 
 	$effect(() => {
 		if (mode !== 'live') {
 			return;
 		}
-		let timer: ReturnType<typeof setTimeout>;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let stopped = false;
+		let paused = false;
+		let errors = 0;
+		const plan = (delay: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(refresh, delay);
+		};
 		const refresh = async () => {
-			const response = await fetch('/api/tcl/vehicules').catch(() => null);
-			if (response?.ok) {
+			if (document.visibilityState !== 'visible') {
+				paused = true;
+				return;
+			}
+			const since = live.receivedAt ? `?apres=${encodeURIComponent(live.receivedAt)}` : '';
+			const response = await fetch(`/api/tcl/vehicules${since}`).catch(() => null);
+			if (stopped) {
+				return;
+			}
+			if (!response?.ok) {
+				errors += 1;
+				unreachable = errors >= 3;
+				plan(Math.min(60_000, FALLBACK_POLL_MS * 1.5 ** (errors - 1)));
+				return;
+			}
+			errors = 0;
+			unreachable = false;
+			if (response.status === 200) {
 				live = await response.json();
 			}
-			timer = setTimeout(refresh, 30_000);
+			const hint = Number(response.headers.get('X-Refresh-In'));
+			const wait = hint > 0 ? Math.min(30, Math.max(3, hint)) * 1_000 : FALLBACK_POLL_MS;
+			plan(wait + Math.random() * 1_000);
 		};
-		timer = setTimeout(refresh, 30_000);
-		return () => clearTimeout(timer);
+		const onVisible = () => {
+			if (paused && document.visibilityState === 'visible') {
+				paused = false;
+				plan(0);
+			}
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		plan(0);
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 
 	$effect(() => {
@@ -157,47 +276,68 @@
 				return;
 			}
 			minute += 1;
-		}, 400);
+		}, PLAY_STEP_MS);
 		return () => clearInterval(timer);
 	});
 
-	const shown = $derived.by((): Shown[] => {
+	const everyone = $derived.by((): Shown[] => {
 		if (mode === 'live') {
 			return live.vehicles
-				.filter((vehicle) => !lineFilter || lineFilter.has(vehicle.line))
 				.map((vehicle) => ({
-					id: vehicle.id,
+					id: `${vehicle.id}|${vehicle.line}`,
+					number: vehicle.id,
 					line: vehicle.line,
 					direction: vehicle.direction,
 					lat: vehicle.lat,
 					lon: vehicle.lon,
+					bearing: vehicle.bearing,
 					delay: vehicle.delay,
 					destinationName: vehicle.destinationName,
 					stopName: vehicle.stopName,
-					recordedAt: vehicle.recordedAt,
-				}));
+					age: (coarseNow - Date.parse(vehicle.recordedAt)) / 1000,
+				}))
+				.filter((vehicle) => vehicle.age < GONE_S);
 		}
 		if (!(hourEntry instanceof Map)) {
 			return [];
 		}
-		const frame = hourEntry.get(minute);
-		if (!frame) {
-			return [];
-		}
-		return frame.v
-			.filter(([, line]) => !lineFilter || lineFilter.has(line))
-			.map(([id, line, direction, lat, lon, , delay]) => ({
-				id,
+		return (hourEntry.get(minute)?.v ?? []).map(
+			([id, line, direction, lat, lon, bearing, delay]) => ({
+				id: `${id}|${line}`,
+				number: id,
 				line,
 				direction: direction === 1 ? 'inbound' : 'outbound',
 				lat,
 				lon,
+				bearing,
 				delay,
 				destinationName: null,
 				stopName: null,
-				recordedAt: null,
-			}));
+				age: null,
+			}),
+		);
 	});
+
+	const candidates = $derived(
+		everyone.filter((vehicle) => !lineFilter || lineFilter.has(vehicle.line)),
+	);
+
+	const kinds = $derived(
+		KINDS.map((kind) => ({
+			...kind,
+			count: candidates.filter((vehicle) => kindOf(vehicle.line) === kind.key).length,
+		})).filter((kind) => kind.count > 0),
+	);
+
+	const shown = $derived(
+		candidates.filter((vehicle) =>
+			selection ? vehicle.line === selection.line : !hiddenKinds.includes(kindOf(vehicle.line)),
+		),
+	);
+
+	const selected = $derived(
+		selection ? (shown.find((vehicle) => vehicle.id === selection?.id) ?? null) : null,
+	);
 
 	const mapVehicles = $derived(
 		shown.map(
@@ -206,24 +346,144 @@
 				line: vehicle.line,
 				lat: vehicle.lat,
 				lon: vehicle.lon,
+				bearing: vehicle.bearing,
 				color:
 					colorMode === 'delay'
 						? delayColor(vehicle.delay)
 						: (data.colors[vehicle.line]?.color ?? '#6b7280'),
 				textColor:
 					colorMode === 'delay' ? '#111827' : (data.colors[vehicle.line]?.text ?? '#ffffff'),
+				aging: vehicle.age !== null && vehicle.age >= AGING_S,
 			}),
 		),
 	);
 
-	const selected = $derived(shown.find((vehicle) => vehicle.id === selectedId) ?? null);
+	const shapeLines = $derived(
+		selection
+			? [selection.line]
+			: data.lines && data.lines.length <= MAX_SHAPE_LINES
+				? data.lines
+				: [],
+	);
 
-	const status = $derived.by(() => {
-		if (mode === 'live') {
-			return live.receivedAt
-				? `${shown.length} véhicules, positions relevées à ${parisSeconds.format(new Date(live.receivedAt))}.`
-				: 'Aucune position reçue depuis le démarrage du serveur.';
+	$effect(() => {
+		for (const line of shapeLines) {
+			if (lineShapes.has(line)) {
+				continue;
+			}
+			lineShapes.set(line, 'loading');
+			fetch(`/api/tcl/lignes/${encodeURIComponent(line)}`)
+				.then(async (response) => {
+					lineShapes.set(line, response.ok ? ((await response.json()) as LineShape) : 'missing');
+				})
+				.catch(() => lineShapes.set(line, 'missing'));
 		}
+	});
+
+	$effect(() => {
+		fetch('/api/tcl/metro')
+			.then(async (response) => {
+				if (response.ok) {
+					underground = ((await response.json()) as { lines: typeof underground }).lines;
+				}
+			})
+			.catch(() => {});
+	});
+
+	function loadStops() {
+		if (stopsRequested) {
+			return;
+		}
+		stopsRequested = true;
+		fetch('/api/tcl/arrets')
+			.then(async (response) => {
+				if (response.ok) {
+					allStops = ((await response.json()) as { stops: MapStop[] }).stops;
+				}
+			})
+			.catch(() => (stopsRequested = false));
+	}
+
+	$effect(() => {
+		if (stopId === null) {
+			return;
+		}
+		const id = stopId;
+		let stopped = false;
+		let loaded = false;
+		const load = async () => {
+			if (document.visibilityState !== 'visible') {
+				return;
+			}
+			const response = await fetch(`/api/tcl/arrets/${id}`).catch(() => null);
+			if (stopped) {
+				return;
+			}
+			if (response?.ok) {
+				sheet = (await response.json()) as StopSheet;
+				loaded = true;
+			} else if (!loaded) {
+				sheet = 'error';
+			}
+		};
+		sheet = 'loading';
+		load();
+		const timer = setInterval(load, STOP_REFRESH_MS);
+		return () => {
+			stopped = true;
+			clearInterval(timer);
+		};
+	});
+
+	const baseShapes = $derived(
+		showUnderground && !selection
+			? underground.map(
+					(shape): MapShape => ({
+						line: shape.line,
+						color: data.colors[shape.line]?.color ?? '#6b7280',
+						width: shape.line.startsWith('F') ? 3 : 4,
+						routes: shape.routes,
+						stops: shape.stops,
+					}),
+				)
+			: [],
+	);
+
+	const shapes = $derived(
+		shapeLines.flatMap((line): MapShape[] => {
+			const shape = lineShapes.get(line);
+			if (!shape || typeof shape === 'string') {
+				return [];
+			}
+			return [
+				{
+					line,
+					color: data.colors[line]?.color ?? '#6b7280',
+					width: KINDS.find((kind) => kind.key === kindOf(line))?.width ?? 2.5,
+					routes: shape.routes,
+					stops: shape.stops,
+				},
+			];
+		}),
+	);
+
+	const delayCounts = $derived(
+		DELAY_BINS.map((bin, index) => ({
+			...bin,
+			count: shown.filter(
+				(vehicle) =>
+					vehicle.delay !== null &&
+					vehicle.delay < bin.max &&
+					(index === 0 || vehicle.delay >= DELAY_BINS[index - 1].max),
+			).length,
+		})),
+	);
+
+	const feedAge = $derived(
+		mode === 'live' && live.receivedAt ? (now - Date.parse(live.receivedAt)) / 1000 : null,
+	);
+
+	const replayStatus = $derived.by(() => {
 		if (!day) {
 			return 'Aucune journée enregistrée pour l’instant.';
 		}
@@ -234,113 +494,104 @@
 			return 'Pas de relevé pour cette heure.';
 		}
 		if ((hourEntry.get(minute)?.v.length ?? 0) === 0) {
-			return `Pas de relevé à ${minuteLabel(minute)} ce jour-là : la collecte était interrompue.`;
+			return `Pas de relevé à ${minuteLabel(minute)} : la collecte était interrompue.`;
 		}
-		return `${shown.length} véhicules le ${longDayFormat.format(new Date(`${day}T12:00:00`))} à ${minuteLabel(minute)}.`;
+		return null;
 	});
+
+	const feedWarning = $derived(
+		mode === 'live' && (unreachable || feedAge === null || feedAge >= FEED_LATE_S),
+	);
+
+	const peekHeight = $derived(peekContent > 0 ? peekContent + 40 : 88);
+
+	const filtersHideAll = $derived(
+		!selection && everyone.length > 0 && shown.length === 0 && replayStatus === null,
+	);
 
 	function chooseDay(value: string) {
 		day = value;
 		playing = false;
 		minute = Math.min(Math.max(firstMinute(value), minMinute), maxMinute);
 	}
+
+	function select(id: string | null) {
+		const vehicle = id === null ? null : shown.find((item) => item.id === id);
+		selection = vehicle ? { id: vehicle.id, line: vehicle.line } : null;
+	}
+
+	function waitLabel(at: number): string {
+		const minutes = Math.round((at - now) / 60_000);
+		if (minutes < 1) {
+			return 'proche';
+		}
+		return minutes < 60 ? `${minutes} min` : parisClock.format(at).replace(':', ' h ');
+	}
+
+	function shiftLabel(seconds: number): string {
+		if (Math.abs(seconds) < 30) {
+			return 'à l’heure';
+		}
+		const minutes = Math.abs(seconds) / 60;
+		const text =
+			minutes < 10
+				? minutes.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
+				: String(Math.round(minutes));
+		return seconds > 0 ? `+${text} min` : `−${text} min`;
+	}
+
+	function toggleKind(key: KindKey) {
+		hiddenKinds = hiddenKinds.includes(key)
+			? hiddenKinds.filter((item) => item !== key)
+			: [...hiddenKinds, key];
+	}
+
+	function showEverything() {
+		hiddenKinds = [];
+		if (data.lines) {
+			goto(resolve('/suivi-retard-tcl/direct'), { noScroll: true });
+		}
+	}
 </script>
 
-{#snippet toggle(
-	options: { key: string; label: string }[],
-	current: string,
-	onSelect: (key: string) => void,
-)}
-	<div class="inline-flex flex-wrap rounded-lg border border-gray-200 bg-white p-1" role="group">
-		{#each options as option (option.key)}
-			<button
-				type="button"
-				class={[
-					'rounded-md px-3 py-1.5 text-sm transition-colors',
-					current === option.key ? 'bg-brand-navy text-white' : 'text-gray-700 hover:bg-gray-100',
-				]}
-				aria-pressed={current === option.key}
-				onclick={() => onSelect(option.key)}
-			>
-				{option.label}
-			</button>
-		{/each}
-	</div>
-{/snippet}
-
-<div class="py-8">
-	<header class="mb-6 rounded-2xl bg-brand-navy p-6 text-white shadow-lg md:p-8">
-		<a
-			href={resolve('/suivi-retard-tcl')}
-			class="text-sm font-medium tracking-wide text-white/70 uppercase hover:text-white"
-			>Suivi des retards TCL</a
-		>
-		<h1 class="mt-1 text-2xl font-bold md:text-4xl">Les bus et les trams sur la carte</h1>
-		<p class="mt-4 max-w-3xl leading-relaxed text-white/90">
-			Position de chaque bus, trolleybus et tram TCL, mise à jour toutes les 30 secondes, et rejeu
-			des journées passées minute par minute. Les métros et le funiculaire roulent sous terre et ne
-			transmettent pas de position : ils n'apparaissent pas.
-		</p>
-	</header>
-
-	<div
-		class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-3 py-3 shadow-sm"
-	>
-		<form method="get" data-sveltekit-noscroll data-sveltekit-keepfocus>
-			<TclLineSelect
-				groups={data.groups}
-				grenette={data.grenette}
-				selected={data.lines === null ? null : [...data.lines]}
-			/>
-		</form>
-		{@render toggle(
-			[
+{#snippet primary()}
+	<div class="flex flex-wrap items-center gap-2">
+		<TclToggle
+			label="Mode"
+			options={[
 				{ key: 'live', label: 'En direct' },
-				{ key: 'replay', label: 'Journée passée' },
-			],
-			mode,
-			(key) => {
+				{ key: 'replay', label: 'Journées passées' },
+			]}
+			value={mode}
+			onChange={(key) => {
 				mode = key as 'live' | 'replay';
 				playing = false;
-				selectedId = null;
-			},
-		)}
-		{@render toggle(
-			[
-				{ key: 'line', label: 'Couleur de la ligne' },
-				{ key: 'delay', label: 'Retard' },
-			],
-			colorMode,
-			(key) => (colorMode = key as 'line' | 'delay'),
-		)}
+				selection = null;
+			}}
+		/>
+		{#if mode === 'replay' && data.replay.length > 0}
+			<select
+				class="h-9 min-w-0 flex-1 rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
+				aria-label="Jour"
+				value={day}
+				onchange={(event) => chooseDay(event.currentTarget.value)}
+			>
+				{#each [...data.replay].reverse() as item (item.day)}
+					<option value={item.day}>{longDayFormat.format(new Date(`${item.day}T12:00:00`))}</option>
+				{/each}
+			</select>
+		{/if}
 	</div>
-
 	{#if mode === 'replay'}
-		<div
-			class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-3 py-3 shadow-sm"
-		>
-			{#if data.replay.length === 0}
-				<p class="text-sm text-gray-600">
-					Aucune journée enregistrée pour l'instant : le rejeu se remplit au fil des relevés.
-				</p>
-			{:else}
-				<label class="flex items-center gap-2 text-sm text-gray-700">
-					Jour
-					<select
-						class="rounded-md border-gray-300 py-1.5 text-sm"
-						value={day}
-						onchange={(event) => chooseDay(event.currentTarget.value)}
-					>
-						{#each [...data.replay].reverse() as item (item.day)}
-							<option value={item.day}
-								>{longDayFormat.format(new Date(`${item.day}T12:00:00`))}</option
-							>
-						{/each}
-					</select>
-				</label>
+		{#if data.replay.length === 0}
+			<p class="mt-2 text-sm text-gray-600">
+				Aucune journée enregistrée pour l'instant : elles s'ajoutent au fil des relevés.
+			</p>
+		{:else}
+			<div class="mt-2 flex items-center gap-2">
 				<button
 					type="button"
-					class="rounded-md bg-brand-navy px-3 py-1.5 text-sm text-white"
+					class="h-9 w-20 shrink-0 rounded-md bg-brand-navy px-3 text-sm font-medium text-white"
 					onclick={() => {
 						if (minute >= maxMinute) {
 							minute = minMinute;
@@ -352,118 +603,452 @@
 				</button>
 				<input
 					type="range"
-					class="min-w-48 flex-1 accent-brand-navy"
+					class="min-w-0 flex-1 accent-brand-navy"
 					min={minMinute}
 					max={maxMinute}
 					step="1"
 					bind:value={minute}
 					aria-label="Heure"
 				/>
-				<span class="w-16 text-right font-mono text-sm text-gray-900 tabular-nums"
+				<span class="w-14 shrink-0 text-right font-mono text-sm text-gray-900 tabular-nums"
 					>{minuteLabel(minute)}</span
 				>
+			</div>
+		{/if}
+	{/if}
+{/snippet}
+
+{#snippet filters()}
+	<div class="space-y-5">
+		<div>
+			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">Lignes</h2>
+			<form method="get" data-sveltekit-noscroll data-sveltekit-keepfocus>
+				<TclLineSelect
+					groups={data.groups}
+					grenette={data.grenette}
+					selected={data.lines === null ? null : [...data.lines]}
+				/>
+			</form>
+			{#if kinds.length > 1}
+				<div
+					class="mt-2 flex flex-wrap items-center gap-1.5"
+					role="group"
+					aria-label="Types de lignes"
+				>
+					{#each kinds as kind (kind.key)}
+						{@const active = !hiddenKinds.includes(kind.key)}
+						<button
+							type="button"
+							class={[
+								'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none',
+								active
+									? 'border-brand-navy bg-brand-navy/5 text-brand-navy'
+									: 'border-gray-200 bg-white text-gray-400 line-through',
+							]}
+							aria-pressed={active}
+							onclick={() => toggleKind(kind.key)}
+						>
+							{kind.label}
+							<span class="text-xs tabular-nums opacity-70">{kind.count}</span>
+						</button>
+					{/each}
+				</div>
 			{/if}
 		</div>
-	{/if}
 
-	<div class="relative overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-		<TclLiveMap vehicles={mapVehicles} {selectedId} onSelect={(id) => (selectedId = id)} />
-		{#if selected}
-			<div
-				class="absolute top-3 right-3 z-10 w-72 rounded-xl border border-gray-200 bg-white p-4 text-sm shadow-lg"
-			>
-				<div class="flex items-start justify-between gap-2">
-					<div class="flex items-center gap-2">
-						<span
-							class="rounded px-2 py-0.5 text-sm font-bold"
-							style:background={data.colors[selected.line]?.color ?? '#6b7280'}
-							style:color={data.colors[selected.line]?.text ?? '#ffffff'}>{selected.line}</span
-						>
-						<span class="text-gray-900">
-							{selected.destinationName
-								? `vers ${selected.destinationName}`
-								: selected.direction === 'inbound'
-									? 'sens retour'
-									: 'sens aller'}
-						</span>
-					</div>
-					<button
-						type="button"
-						class="text-gray-500 hover:text-gray-900"
-						aria-label="Fermer"
-						onclick={() => (selectedId = null)}>×</button
-					>
+		<div>
+			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+				Couleur des véhicules
+			</h2>
+			<TclToggle
+				label="Couleur des véhicules"
+				options={[
+					{ key: 'line', label: 'Ligne' },
+					{ key: 'delay', label: 'Retard' },
+				]}
+				value={colorMode}
+				onChange={(key) => (colorMode = key as 'line' | 'delay')}
+			/>
+			{#if colorMode === 'delay'}
+				<ul class="mt-2 space-y-1 text-sm text-gray-700">
+					{#each delayCounts as bin (bin.label)}
+						<li class="flex items-center gap-2">
+							<span class="size-3 shrink-0 rounded-full" style:background={bin.color}></span>
+							<span class="flex-1">{bin.label}</span>
+							<span class="text-gray-500 tabular-nums">{bin.count}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+
+		<label class="flex items-center gap-2 text-sm text-gray-800">
+			<input
+				type="checkbox"
+				class="size-4 rounded border-gray-300 text-brand-navy focus:ring-brand-navy"
+				bind:checked={showUnderground}
+			/>
+			Tracés du métro et du funiculaire
+		</label>
+
+		<div class="space-y-2 border-t border-gray-100 pt-4 text-xs leading-relaxed text-gray-600">
+			<p>Cliquez sur un véhicule pour n'afficher que sa ligne, avec son tracé et ses arrêts.</p>
+			<p>
+				Métro et funiculaire : seuls le tracé et les stations sont affichés, TCL ne publie pas la
+				position des rames.
+			</p>
+			<details class="group">
+				<summary class="cursor-pointer list-none font-medium text-gray-800 marker:hidden">
+					<span class="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+					D'où viennent ces positions
+				</summary>
+				<div class="mt-2 space-y-2">
+					<p>
+						Le serveur relève toutes les 30 secondes les positions publiées par TCL ; la carte
+						reprend ce relevé sans interroger TCL à nouveau.
+					</p>
+					<p>
+						Chaque véhicule glisse vers sa nouvelle position à chaque relevé, puis attend le suivant
+						: il n'est jamais placé là où il n'a pas été vu. Une position de plus d'une minute et
+						demie est estompée ; au-delà de 2 minutes 30, le véhicule n'est plus affiché. La flèche
+						indique le cap transmis par le véhicule.
+					</p>
+					<p>
+						Le «&nbsp;dernier arrêt atteint&nbsp;» est celui que TCL annonce : le flux ne donne pas
+						le prochain arrêt. Le retard est celui que TCL calcule, la couleur celle des horaires
+						théoriques de SYTRAL Mobilités.
+					</p>
+					<p>
+						Pour les journées passées, le serveur garde une image par minute. La destination et le
+						dernier arrêt n'y figurent pas : seuls la ligne, le sens, la position et le retard sont
+						conservés.
+					</p>
 				</div>
-				<dl class="mt-3 space-y-1 text-gray-700">
-					<div class="flex justify-between gap-3">
-						<dt>Retard annoncé</dt>
-						<dd class="font-medium text-gray-900">{delayLabel(selected.delay)}</dd>
+			</details>
+			<p>
+				<a
+					class="font-medium text-brand-navy underline-offset-2 hover:underline"
+					href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
+				>
+			</p>
+		</div>
+	</div>
+{/snippet}
+
+<h1 class="sr-only">Bus et trams TCL en direct</h1>
+
+<div
+	class="relative flex h-[calc(100dvh-2.75rem)] w-full flex-row overflow-hidden md:h-[calc(100dvh-4rem)]"
+	style:--tcl-peek={`${peekHeight}px`}
+>
+	<div class="relative isolate h-full min-w-0 flex-1">
+		<div class="absolute inset-x-0 top-0 bottom-(--tcl-peek) md:bottom-0">
+			<TclLiveMap
+				vehicles={mapVehicles}
+				{shapes}
+				{baseShapes}
+				stops={allStops}
+				selectedStop={stopId !== null && typeof sheet !== 'string' ? sheet : null}
+				selectedId={selection?.id ?? null}
+				glideMs={mode === 'live' ? LIVE_GLIDE_MS : playing ? PLAY_STEP_MS : 0}
+				glideEasing={mode === 'live' ? 'out' : 'linear'}
+				maxGlideMeters={mode === 'live' ? 500 : 2_500}
+				class="h-full w-full"
+				onSelect={select}
+				onStopSelect={(id) => (stopId = id)}
+				onDetailZoom={loadStops}
+			/>
+		</div>
+
+		<div
+			class="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-1.5"
+		>
+			<div
+				class="inline-flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-gray-800 shadow"
+			>
+				{#if mode === 'live'}
+					<span
+						class={[
+							'size-2 rounded-full',
+							feedAge !== null && feedAge < FEED_LATE_S && !unreachable
+								? 'bg-emerald-500'
+								: 'bg-amber-500',
+						]}
+					></span>
+					{shown.length} véhicule{shown.length > 1 ? 's' : ''} en direct
+				{:else}
+					{replayStatus ??
+						`${shown.length} véhicule${shown.length > 1 ? 's' : ''} à ${minuteLabel(minute)}`}
+				{/if}
+			</div>
+			{#if mode === 'live'}
+				{#if unreachable}
+					<div class="rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-900 shadow">
+						Serveur injoignable, nouvel essai en cours
 					</div>
-					{#if selected.stopName}
-						<div class="flex justify-between gap-3">
-							<dt>Arrêt courant</dt>
-							<dd class="text-right text-gray-900">{selected.stopName}</dd>
-						</div>
-					{/if}
-					{#if selected.recordedAt}
-						<div class="flex justify-between gap-3">
-							<dt>Position relevée à</dt>
-							<dd class="text-gray-900 tabular-nums">
-								{parisSeconds.format(new Date(selected.recordedAt))}
-							</dd>
-						</div>
-					{/if}
-					<div class="flex justify-between gap-3">
-						<dt>Véhicule</dt>
-						<dd class="text-gray-900">{selected.id}</dd>
+				{:else if feedAge === null}
+					<div class="rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-900 shadow">
+						Aucune position reçue pour l'instant
 					</div>
-				</dl>
+				{:else if feedAge >= FEED_LATE_S}
+					<div class="rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-900 shadow">
+						Dernières positions reçues il y a {ageLabel(feedAge)}
+					</div>
+				{/if}
+			{/if}
+		</div>
+
+		<button
+			type="button"
+			class="absolute top-3 right-3 z-10 hidden size-9 items-center justify-center rounded-lg bg-white text-gray-700 shadow-md hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none md:inline-flex"
+			aria-label={panelOpen ? 'Masquer le panneau' : 'Afficher le panneau'}
+			title={panelOpen ? 'Masquer le panneau' : 'Afficher le panneau'}
+			aria-expanded={panelOpen}
+			onclick={() => (panelOpen = !panelOpen)}
+		>
+			{#if panelOpen}
+				<PanelRightClose size={20} />
+			{:else}
+				<PanelRightOpen size={20} />
+			{/if}
+		</button>
+
+		<div
+			class={[
+				'pointer-events-none absolute right-3 left-3 z-10 flex max-h-[calc(100%-6.5rem-var(--tcl-peek))] flex-col gap-2 overflow-y-auto sm:right-auto sm:w-80 md:max-h-[calc(100%-6.5rem)]',
+				feedWarning ? 'top-24' : 'top-14',
+			]}
+		>
+			{#if selection}
+				<div
+					class="pointer-events-auto rounded-xl border border-gray-200 bg-white p-3 text-sm shadow-lg"
+				>
+					<div class="flex items-start justify-between gap-2">
+						<div class="flex min-w-0 items-center gap-2">
+							<span
+								class="shrink-0 rounded px-2 py-0.5 text-sm font-bold"
+								style:background={data.colors[selection.line]?.color ?? '#6b7280'}
+								style:color={data.colors[selection.line]?.text ?? '#ffffff'}>{selection.line}</span
+							>
+							{#if selected}
+								<span class="truncate font-medium text-gray-900">
+									{selected.destinationName
+										? `→ ${selected.destinationName}`
+										: selected.direction === 'inbound'
+											? 'Sens retour'
+											: 'Sens aller'}
+								</span>
+							{/if}
+						</div>
+						<button
+							type="button"
+							class="-mt-1 -mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+							aria-label="Fermer et réafficher toutes les lignes"
+							onclick={() => (selection = null)}>×</button
+						>
+					</div>
+					{#if selected}
+						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+							<span
+								class={['rounded-full px-2 py-0.5 text-xs font-medium', delayTone(selected.delay)]}
+							>
+								{delayLabel(selected.delay)}
+							</span>
+							{#if selected.age !== null}
+								{@const age = selected.age + (now - coarseNow) / 1000}
+								<span class="inline-flex items-center gap-1.5 text-xs text-gray-600">
+									<span
+										class={[
+											'size-2 rounded-full',
+											age < AGING_S ? 'bg-emerald-500' : 'bg-amber-500',
+										]}
+									></span>
+									Position transmise il y a {ageLabel(age)}
+								</span>
+							{/if}
+						</div>
+						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
+							{#if selected.stopName}
+								<div class="flex justify-between gap-3">
+									<dt>Dernier arrêt atteint</dt>
+									<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
+								</div>
+							{/if}
+							<div class="flex justify-between gap-3">
+								<dt>Véhicule</dt>
+								<dd class="font-medium text-gray-900 tabular-nums">n° {selected.number}</dd>
+							</div>
+						</dl>
+					{:else}
+						<p class="mt-2 text-xs text-gray-600">Ce véhicule n'est plus suivi pour l'instant.</p>
+					{/if}
+					<div
+						class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs"
+					>
+						<span class="text-gray-500">Seule la ligne {selection.line} est affichée.</span>
+						<a
+							class="font-medium text-brand-navy underline-offset-2 hover:underline"
+							href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
+							>Ses retards →</a
+						>
+					</div>
+				</div>
+			{/if}
+
+			{#if stopId !== null}
+				<div
+					class="pointer-events-auto rounded-xl border border-gray-200 bg-white p-3 text-sm shadow-lg"
+				>
+					<div class="flex items-start justify-between gap-2">
+						<div class="min-w-0">
+							<p class="text-xs font-medium tracking-wide text-gray-500 uppercase">Arrêt</p>
+							<p class="truncate font-semibold text-gray-900">
+								{typeof sheet === 'string' ? '…' : sheet.name}
+							</p>
+						</div>
+						<button
+							type="button"
+							class="-mt-1 -mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+							aria-label="Fermer la fiche de l'arrêt"
+							onclick={() => (stopId = null)}>×</button
+						>
+					</div>
+					{#if sheet === 'loading'}
+						<p class="mt-2 text-xs text-gray-500">Chargement…</p>
+					{:else if sheet === 'error'}
+						<p class="mt-2 text-xs text-gray-600">Fiche indisponible pour cet arrêt.</p>
+					{:else}
+						<div class="mt-2 flex flex-wrap gap-1">
+							{#each sheet.lines as line (line)}
+								<span
+									class="rounded px-1.5 py-0.5 text-xs font-bold"
+									style:background={data.colors[line]?.color ?? '#6b7280'}
+									style:color={data.colors[line]?.text ?? '#ffffff'}>{line}</span
+								>
+							{/each}
+						</div>
+
+						<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+							Prochains passages
+						</h3>
+						{#if !sheet.next.available}
+							<p class="text-xs text-gray-600">Prochains passages indisponibles pour l'instant.</p>
+						{:else if sheet.next.items.length === 0}
+							<p class="text-xs text-gray-600">Aucun passage annoncé.</p>
+						{:else}
+							<ul class="space-y-1">
+								{#each sheet.next.items as item, index (index)}
+									<li class="flex items-center gap-2 text-xs">
+										<span
+											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
+											style:background={data.colors[item.line]?.color ?? '#6b7280'}
+											style:color={data.colors[item.line]?.text ?? '#ffffff'}>{item.line}</span
+										>
+										<span class="min-w-0 flex-1 truncate text-gray-700">{item.destination}</span>
+										<span
+											class={[
+												'inline-flex shrink-0 items-center gap-1 font-medium tabular-nums',
+												item.live ? 'text-gray-900' : 'text-gray-500',
+											]}
+											title={item.live ? 'Estimé en temps réel' : 'Horaire théorique'}
+										>
+											{#if item.live}
+												<span class="size-1.5 rounded-full bg-emerald-500"></span>
+											{/if}
+											{waitLabel(item.at)}
+										</span>
+									</li>
+								{/each}
+							</ul>
+							<p class="mt-1 text-[11px] text-gray-500">
+								Point vert : estimé en temps réel par TCL. Sinon : horaire théorique.
+							</p>
+						{/if}
+
+						<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+							Retards observés ici
+						</h3>
+						{#if sheet.history.rows.length === 0}
+							<p class="text-xs text-gray-600">Pas encore de passage mesuré à cet arrêt.</p>
+						{:else}
+							<ul class="space-y-1">
+								{#each sheet.history.rows as row, index (index)}
+									<li class="flex items-center gap-2 text-xs">
+										<span
+											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
+											style:background={data.colors[row.line]?.color ?? '#6b7280'}
+											style:color={data.colors[row.line]?.text ?? '#ffffff'}>{row.line}</span
+										>
+										<span class="min-w-0 flex-1 truncate text-gray-700">
+											{row.destination ??
+												(row.direction === 'inbound' ? 'sens retour' : 'sens aller')}
+										</span>
+										<span class="shrink-0 text-right text-gray-900 tabular-nums">
+											{shiftLabel(row.median)}
+											<span class="text-gray-500">
+												· {Math.round(row.late * 100)}&nbsp;% &gt; 3 min
+											</span>
+										</span>
+									</li>
+								{/each}
+							</ul>
+							<p class="mt-1 text-[11px] text-gray-500">
+								Écart habituel à l'horaire sur {sheet.history.days} jour{sheet.history.days > 1
+									? 's'
+									: ''} de relevés, et part des passages en retard de plus de 3 min.
+							</p>
+						{/if}
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		{#if filtersHideAll}
+			<div
+				class="absolute top-1/2 left-1/2 z-10 w-72 max-w-[calc(100%-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-4 text-center text-sm shadow-lg"
+			>
+				<p class="text-gray-800">Vos filtres masquent tous les véhicules.</p>
+				<button
+					type="button"
+					class="mt-3 h-9 rounded-md bg-brand-navy px-3 text-sm font-medium text-white"
+					onclick={showEverything}>Tout afficher</button
+				>
 			</div>
 		{/if}
 	</div>
-	<p class="mt-2 text-sm text-gray-600">{status}</p>
-	{#if colorMode === 'delay'}
-		<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-700">
-			{#each DELAY_BINS as bin (bin.label)}
-				<span class="flex items-center gap-1.5">
-					<span class="size-3 rounded-full" style:background={bin.color}></span>
-					{bin.label}
-				</span>
-			{/each}
-			<span class="flex items-center gap-1.5">
-				<span class="size-3 rounded-full" style:background={UNKNOWN}></span>
-				retard inconnu
-			</span>
-		</div>
+
+	{#if panelOpen}
+		<aside
+			class="hidden h-full w-80 shrink-0 flex-col border-l border-gray-200 bg-white shadow-xl md:flex"
+			aria-label="Réglages de la carte"
+		>
+			<div class="border-b border-gray-200 p-3">
+				<p class="mb-2 text-base font-bold text-gray-900">Bus et trams TCL</p>
+				{@render primary()}
+			</div>
+			<div class="min-h-0 flex-1 overflow-y-auto p-3">
+				{@render filters()}
+			</div>
+		</aside>
 	{/if}
 
-	<div class="mt-10">
-		<TclSection id="explications" title="D'où viennent ces positions">
-			{#snippet intro()}
-				<p>
-					Le serveur relève toutes les 30 secondes le flux des positions TCL (SIRI Lite,
-					data.grandlyon.com). La carte en direct reprend le dernier relevé sans interroger TCL à
-					nouveau : le nombre de visiteurs ne change rien à la charge de l'API.
-				</p>
+	<div class="md:hidden">
+		<MobileDrawer
+			open={true}
+			peek
+			dismissible={false}
+			backdrop={false}
+			snapPoints={[0.55, 0.9]}
+			initialSnapPoint={-1}
+		>
+			{#snippet header()}
+				<div bind:clientHeight={peekContent}>
+					{@render primary()}
+				</div>
 			{/snippet}
-			{#snippet explain()}
-				<p>
-					Pour le rejeu, le serveur prépare une image par minute : chaque véhicule y est placé à sa
-					dernière position connue, si elle date de moins de 2 minutes 30. Ces images sont rangées
-					par heure, et le curseur ne charge que l'heure affichée.
-				</p>
-				<p>
-					Le retard est celui que TCL annonce pour chaque véhicule. La couleur de ligne est la
-					couleur officielle publiée dans les horaires théoriques de SYTRAL Mobilités. Au rejeu, la
-					destination et l'arrêt courant ne sont pas gardés : seuls la ligne, le sens, la position
-					et le retard le sont.
-				</p>
-			{/snippet}
-			<p class="text-sm text-gray-600">
-				<a class="underline hover:text-gray-900" href={resolve('/suivi-retard-tcl')}
-					>Retour au suivi des retards</a
-				>
-			</p>
-		</TclSection>
+			<div class="px-2 pt-1">
+				{@render filters()}
+			</div>
+		</MobileDrawer>
 	</div>
 </div>

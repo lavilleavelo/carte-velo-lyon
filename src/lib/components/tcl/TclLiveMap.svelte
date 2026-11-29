@@ -4,113 +4,731 @@
 		line: string;
 		lat: number;
 		lon: number;
+		bearing: number | null;
 		color: string;
 		textColor: string;
+		aging: boolean;
 	};
+
+	export type MapShape = {
+		line: string;
+		color: string;
+		width: number;
+		routes: {
+			type: 'Feature';
+			properties: Record<string, unknown>;
+			geometry:
+				| { type: 'MultiLineString'; coordinates: [number, number][][] }
+				| { type: 'LineString'; coordinates: [number, number][] };
+		}[];
+		stops: { id: number; name: string; lat: number; lon: number }[];
+	};
+
+	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
 </script>
 
 <script lang="ts">
 	import 'svelte-maplibre-gl/vite';
-	import { MapLibre, GeoJSONSource, CircleLayer, SymbolLayer } from 'svelte-maplibre-gl';
+	import {
+		MapLibre,
+		GeoJSONSource,
+		CircleLayer,
+		LineLayer,
+		SymbolLayer,
+		Image,
+		NavigationControl,
+		GeolocateControl,
+	} from 'svelte-maplibre-gl';
 	import * as maplibregl from 'maplibre-gl';
+	import { onDestroy, untrack } from 'svelte';
 
 	interface Props {
 		vehicles: MapVehicle[];
+		shapes?: MapShape[];
+		baseShapes?: MapShape[];
+		stops?: MapStop[];
+		selectedStop?: { lat: number; lon: number } | null;
 		selectedId: string | null;
+		glideMs?: number;
+		glideEasing?: 'out' | 'linear';
+		maxGlideMeters?: number;
+		class?: string;
 		onSelect: (id: string | null) => void;
+		onStopSelect?: (id: number | null) => void;
+		onDetailZoom?: () => void;
 	}
 
-	let { vehicles, selectedId, onSelect }: Props = $props();
+	let {
+		vehicles,
+		shapes = [],
+		baseShapes = [],
+		stops = [],
+		selectedStop = null,
+		selectedId,
+		glideMs = 0,
+		glideEasing = 'out',
+		maxGlideMeters = 500,
+		class: className = 'h-[70vh] min-h-[420px] w-full',
+		onSelect,
+		onStopSelect,
+		onDetailZoom,
+	}: Props = $props();
 
-	const HIT_RADIUS = 10;
+	type Track = {
+		fromLon: number;
+		fromLat: number;
+		toLon: number;
+		toLat: number;
+		fromBearing: number | null;
+		toBearing: number | null;
+		start: number;
+		duration: number;
+		linear: boolean;
+	};
+	type PointFeature = {
+		type: 'Feature';
+		properties: Record<string, string | number>;
+		geometry: { type: 'Point'; coordinates: [number, number] };
+	};
 
-	const geojson = $derived({
-		type: 'FeatureCollection' as const,
-		features: vehicles.map((vehicle) => ({
-			type: 'Feature' as const,
-			properties: {
+	const HIT_RADIUS = 16;
+	const MIN_GLIDE_M = 1;
+	const FRAME_MS = 40;
+	const DETAIL_ZOOM = 13.5;
+	const STOPS_ZOOM = 14.5;
+	const STOP_LAYERS = [
+		'tcl-live-all-stops-circle',
+		'tcl-live-base-stops-circle',
+		'tcl-live-stops-circle',
+	];
+	const DOT_RADIUS = 7;
+	const DISC_RADIUS = 12;
+
+	const radius = [
+		'interpolate',
+		['linear'],
+		['zoom'],
+		10,
+		4,
+		DETAIL_ZOOM - 0.01,
+		DOT_RADIUS,
+		DETAIL_ZOOM,
+		11,
+		16,
+		13,
+		18,
+		15,
+	] as maplibregl.ExpressionSpecification;
+	const haloRadius = [
+		'interpolate',
+		['linear'],
+		['zoom'],
+		10,
+		10,
+		DETAIL_ZOOM - 0.01,
+		13,
+		DETAIL_ZOOM,
+		20,
+		18,
+		25,
+	] as maplibregl.ExpressionSpecification;
+	const chevronSize = [
+		'interpolate',
+		['linear'],
+		['zoom'],
+		10,
+		4 / DOT_RADIUS,
+		DETAIL_ZOOM,
+		1,
+	] as maplibregl.ExpressionSpecification;
+	const orbitSize = [
+		'interpolate',
+		['linear'],
+		['zoom'],
+		DETAIL_ZOOM,
+		11 / DISC_RADIUS,
+		16,
+		13 / DISC_RADIUS,
+		18,
+		15 / DISC_RADIUS,
+	] as maplibregl.ExpressionSpecification;
+	const opacity = ['match', ['get', 'aging'], 1, 0.5, 1] as maplibregl.ExpressionSpecification;
+
+	const tracks = new Map<string, Track>();
+	let map = $state.raw<maplibregl.Map | undefined>();
+	let geojson = $state.raw<{ type: 'FeatureCollection'; features: PointFeature[] }>({
+		type: 'FeatureCollection',
+		features: [],
+	});
+	let frame = 0;
+	let lastFrameAt = 0;
+
+	const browser = typeof document !== 'undefined';
+	const reducedMotion = browser && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	function canvasImage(size: number, paint: (context: CanvasRenderingContext2D) => void) {
+		const canvas = document.createElement('canvas');
+		canvas.width = size;
+		canvas.height = size;
+		const context = canvas.getContext('2d');
+		if (!context) {
+			return null;
+		}
+		context.lineJoin = 'round';
+		paint(context);
+		return context.getImageData(0, 0, size, size);
+	}
+
+	function chevronImage(color: string) {
+		return canvasImage(32, (context) => {
+			context.beginPath();
+			context.moveTo(16, 7);
+			context.lineTo(23, 24);
+			context.lineTo(16, 19.5);
+			context.lineTo(9, 24);
+			context.closePath();
+			context.fillStyle = color;
+			context.fill();
+		});
+	}
+
+	function orbitImage(color: string) {
+		return canvasImage(96, (context) => {
+			context.beginPath();
+			context.moveTo(48, 5);
+			context.lineTo(60, 20);
+			context.lineTo(36, 20);
+			context.closePath();
+			context.lineWidth = 4;
+			context.strokeStyle = '#ffffff';
+			context.stroke();
+			context.fillStyle = color;
+			context.fill();
+		});
+	}
+
+	function colorKey(color: string): string {
+		return color.replace(/[^0-9a-zA-Z]/g, '').toLowerCase();
+	}
+
+	function isDark(color: string): boolean {
+		const hex = color.replace('#', '');
+		if (hex.length !== 6) {
+			return false;
+		}
+		const [red, green, blue] = [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16));
+		return red * 0.299 + green * 0.587 + blue * 0.114 < 140;
+	}
+
+	const chevrons = browser
+		? { light: chevronImage('#ffffff'), dark: chevronImage('#111827') }
+		: { light: null, dark: null };
+
+	const orbitImages = $derived(
+		browser
+			? [...new Set(vehicles.map((vehicle) => vehicle.color))].flatMap((color) => {
+					const image = orbitImage(color);
+					return image ? [{ id: `tcl-live-orbit-${colorKey(color)}`, image }] : [];
+				})
+			: [],
+	);
+
+	function ease(track: Track, now: number): number {
+		if (track.duration <= 0) {
+			return 1;
+		}
+		const progress = Math.min(1, Math.max(0, (now - track.start) / track.duration));
+		return track.linear ? progress : 1 - (1 - progress) * (1 - progress);
+	}
+
+	function positionOf(track: Track, now: number): [number, number] {
+		const progress = ease(track, now);
+		return [
+			track.fromLon + (track.toLon - track.fromLon) * progress,
+			track.fromLat + (track.toLat - track.fromLat) * progress,
+		];
+	}
+
+	function bearingOf(track: Track, now: number): number | null {
+		if (track.toBearing === null) {
+			return null;
+		}
+		if (track.fromBearing === null) {
+			return track.toBearing;
+		}
+		const turn = ((track.toBearing - track.fromBearing + 540) % 360) - 180;
+		return (track.fromBearing + turn * ease(track, now) + 360) % 360;
+	}
+
+	function metersBetween(a: [number, number], b: [number, number]): number {
+		const dLat = (b[1] - a[1]) * 111_320;
+		const dLon = (b[0] - a[0]) * 111_320 * Math.cos((a[1] * Math.PI) / 180);
+		return Math.hypot(dLat, dLon);
+	}
+
+	function retarget(list: MapVehicle[]) {
+		const now = performance.now();
+		const animate = glideMs > 0 && !reducedMotion && document.visibilityState === 'visible';
+		const seen = new Set<string>();
+		for (const vehicle of list) {
+			seen.add(vehicle.id);
+			const target: [number, number] = [vehicle.lon, vehicle.lat];
+			const track = tracks.get(vehicle.id);
+			if (!track) {
+				tracks.set(vehicle.id, {
+					fromLon: target[0],
+					fromLat: target[1],
+					toLon: target[0],
+					toLat: target[1],
+					fromBearing: vehicle.bearing,
+					toBearing: vehicle.bearing,
+					start: now,
+					duration: 0,
+					linear: false,
+				});
+				continue;
+			}
+			if (track.toLon === target[0] && track.toLat === target[1]) {
+				track.toBearing = vehicle.bearing ?? track.toBearing;
+				continue;
+			}
+			const current = positionOf(track, now);
+			const distance = metersBetween(current, target);
+			if (distance < MIN_GLIDE_M) {
+				continue;
+			}
+			const glide = animate && distance <= maxGlideMeters;
+			tracks.set(vehicle.id, {
+				fromLon: glide ? current[0] : target[0],
+				fromLat: glide ? current[1] : target[1],
+				toLon: target[0],
+				toLat: target[1],
+				fromBearing: glide ? bearingOf(track, now) : vehicle.bearing,
+				toBearing: vehicle.bearing ?? track.toBearing,
+				start: now,
+				duration: glide ? glideMs : 0,
+				linear: glideEasing === 'linear',
+			});
+		}
+		for (const id of tracks.keys()) {
+			if (!seen.has(id)) {
+				tracks.delete(id);
+			}
+		}
+	}
+
+	function draw() {
+		frame = 0;
+		const now = performance.now();
+		lastFrameAt = now;
+		let moving = false;
+		const features: PointFeature[] = [];
+		for (const vehicle of vehicles) {
+			const track = tracks.get(vehicle.id);
+			const coordinates = track
+				? positionOf(track, now)
+				: ([vehicle.lon, vehicle.lat] as [number, number]);
+			const bearing = track ? bearingOf(track, now) : vehicle.bearing;
+			if (track && now < track.start + track.duration) {
+				moving = true;
+			}
+			const properties: Record<string, string | number> = {
 				id: vehicle.id,
 				line: vehicle.line,
 				color: vehicle.color,
 				textColor: vehicle.textColor,
+				chevron: isDark(vehicle.color) ? 'tcl-live-chevron-light' : 'tcl-live-chevron-dark',
+				orbit: `tcl-live-orbit-${colorKey(vehicle.color)}`,
 				selected: vehicle.id === selectedId ? 1 : 0,
-			},
-			geometry: { type: 'Point' as const, coordinates: [vehicle.lon, vehicle.lat] },
-		})),
-	});
+				aging: vehicle.aging ? 1 : 0,
+			};
+			if (bearing !== null && bearing !== 0) {
+				properties.bearing = Math.round(bearing);
+			}
+			features.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } });
+		}
+		geojson = { type: 'FeatureCollection', features };
+		if (moving) {
+			schedule();
+		}
+	}
 
-	let map = $state.raw<maplibregl.Map | undefined>();
-
-	function onclick(event: maplibregl.MapMouseEvent) {
-		if (!map) {
+	function schedule() {
+		if (frame !== 0 || !browser) {
 			return;
 		}
-		const { x, y } = event.point;
+		frame = requestAnimationFrame(() => {
+			frame = 0;
+			if (performance.now() - lastFrameAt < FRAME_MS) {
+				schedule();
+				return;
+			}
+			draw();
+		});
+	}
+
+	$effect(() => {
+		const list = vehicles;
+		untrack(() => {
+			retarget(list);
+			schedule();
+		});
+	});
+
+	$effect(() => {
+		void selectedId;
+		untrack(schedule);
+	});
+
+	onDestroy(() => {
+		if (frame !== 0) {
+			cancelAnimationFrame(frame);
+		}
+	});
+
+	function routeFeatures(list: MapShape[]) {
+		return {
+			type: 'FeatureCollection' as const,
+			features: list.flatMap((shape) =>
+				shape.routes.map((route) => ({
+					type: 'Feature' as const,
+					properties: { color: shape.color, width: shape.width },
+					geometry: route.geometry,
+				})),
+			),
+		};
+	}
+
+	function stopFeatures(list: MapShape[]) {
+		return {
+			type: 'FeatureCollection' as const,
+			features: list.flatMap((shape) =>
+				shape.stops.map((stop) => ({
+					type: 'Feature' as const,
+					properties: { id: stop.id, name: stop.name, color: shape.color, line: shape.line },
+					geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
+				})),
+			),
+		};
+	}
+
+	const routeData = $derived(routeFeatures(shapes));
+	const stopData = $derived(stopFeatures(shapes));
+	const baseRouteData = $derived(routeFeatures(baseShapes));
+	const baseStopData = $derived(stopFeatures(baseShapes));
+	const allStopData = $derived({
+		type: 'FeatureCollection' as const,
+		features: stops.map(([id, name, lat, lon]) => ({
+			type: 'Feature' as const,
+			properties: { id, name },
+			geometry: { type: 'Point' as const, coordinates: [lon, lat] },
+		})),
+	});
+	const selectedStopData = $derived({
+		type: 'FeatureCollection' as const,
+		features: selectedStop
+			? [
+					{
+						type: 'Feature' as const,
+						properties: {},
+						geometry: {
+							type: 'Point' as const,
+							coordinates: [selectedStop.lon, selectedStop.lat],
+						},
+					},
+				]
+			: [],
+	});
+	let detailNotified = false;
+
+	function onzoomend() {
+		if (!detailNotified && map && map.getZoom() >= STOPS_ZOOM - 0.5) {
+			detailNotified = true;
+			onDetailZoom?.();
+		}
+	}
+
+	function nearest<T>(
+		point: { x: number; y: number },
+		layers: string[],
+		read: (properties: Record<string, unknown>) => T | null,
+	): T | null {
+		if (!map) {
+			return null;
+		}
 		const features = map.queryRenderedFeatures(
 			[
-				[x - HIT_RADIUS, y - HIT_RADIUS],
-				[x + HIT_RADIUS, y + HIT_RADIUS],
+				[point.x - HIT_RADIUS, point.y - HIT_RADIUS],
+				[point.x + HIT_RADIUS, point.y + HIT_RADIUS],
 			],
-			{ layers: ['tcl-live-vehicles-circle'] },
+			{ layers: layers.filter((layer) => map?.getLayer(layer)) },
 		);
-		let best: { id: string; distance: number } | null = null;
+		let best: { value: T; distance: number } | null = null;
 		for (const feature of features) {
 			if (feature.geometry.type !== 'Point') {
 				continue;
 			}
-			const point = map.project(feature.geometry.coordinates as [number, number]);
-			const distance = Math.hypot(point.x - x, point.y - y);
-			const id = feature.properties.id;
-			if (typeof id === 'string' && (!best || distance < best.distance)) {
-				best = { id, distance };
+			const projected = map.project(feature.geometry.coordinates as [number, number]);
+			const distance = Math.hypot(projected.x - point.x, projected.y - point.y);
+			const value = read(feature.properties);
+			if (value !== null && (!best || distance < best.distance)) {
+				best = { value, distance };
 			}
 		}
-		onSelect(best?.id ?? null);
+		return best?.value ?? null;
+	}
+
+	function onclick(event: maplibregl.MapMouseEvent) {
+		const vehicle = nearest(event.point, ['tcl-live-vehicles-circle'], (properties) =>
+			typeof properties.id === 'string' ? properties.id : null,
+		);
+		if (vehicle !== null) {
+			onSelect(vehicle);
+			return;
+		}
+		const stop = nearest(event.point, STOP_LAYERS, (properties) =>
+			typeof properties.id === 'number' ? properties.id : null,
+		);
+		if (stop !== null) {
+			onStopSelect?.(stop);
+			return;
+		}
+		onSelect(null);
+		onStopSelect?.(null);
+	}
+
+	function setCursor(cursor: string) {
+		if (map) {
+			map.getCanvas().style.cursor = cursor;
+		}
 	}
 </script>
 
 <MapLibre
 	bind:map
 	{onclick}
+	{onzoomend}
 	style="https://tiles.openfreemap.org/styles/positron"
 	center={[4.85, 45.755]}
 	zoom={12}
 	minZoom={9}
 	maxZoom={18}
-	class="h-[70vh] min-h-[420px] w-full"
+	class={className}
 >
+	<NavigationControl position="bottom-right" showCompass={false} />
+	<GeolocateControl
+		position="bottom-right"
+		positionOptions={{ enableHighAccuracy: true }}
+		trackUserLocation
+	/>
+	{#if chevrons.light && chevrons.dark}
+		<Image id="tcl-live-chevron-light" image={chevrons.light} options={{ pixelRatio: 2 }} />
+		<Image id="tcl-live-chevron-dark" image={chevrons.dark} options={{ pixelRatio: 2 }} />
+	{/if}
+	{#each orbitImages as item (item.id)}
+		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
+	{/each}
+	<GeoJSONSource id="tcl-live-base-routes" data={baseRouteData}>
+		<LineLayer
+			id="tcl-live-base-routes-casing"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': '#ffffff',
+				'line-width': ['+', ['get', 'width'], 2],
+				'line-opacity': 0.8,
+			}}
+		/>
+		<LineLayer
+			id="tcl-live-base-routes-line"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': ['get', 'color'],
+				'line-width': ['get', 'width'],
+				'line-opacity': 0.6,
+			}}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-all-stops" data={allStopData}>
+		<CircleLayer
+			id="tcl-live-all-stops-circle"
+			minzoom={STOPS_ZOOM}
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], STOPS_ZOOM, 3, 17, 5],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': '#6b7280',
+				'circle-stroke-width': 1.5,
+			}}
+			onmouseenter={() => setCursor('pointer')}
+			onmouseleave={() => setCursor('')}
+		/>
+		<SymbolLayer
+			id="tcl-live-all-stops-label"
+			minzoom={16}
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 10.5,
+				'text-anchor': 'left',
+				'text-offset': [0.8, 0],
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#4b5563', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-base-stops" data={baseStopData}>
+		<CircleLayer
+			id="tcl-live-base-stops-circle"
+			minzoom={11}
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2, 14, 4, 17, 6],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 14, 2.5],
+			}}
+			onmouseenter={() => setCursor('pointer')}
+			onmouseleave={() => setCursor('')}
+		/>
+		<SymbolLayer
+			id="tcl-live-base-stops-label"
+			minzoom={13.5}
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 11,
+				'text-anchor': 'left',
+				'text-offset': [0.9, 0],
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#374151', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-routes" data={routeData}>
+		<LineLayer
+			id="tcl-live-routes-casing"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': '#ffffff',
+				'line-width': ['+', ['get', 'width'], 2.5],
+				'line-opacity': 0.9,
+			}}
+		/>
+		<LineLayer
+			id="tcl-live-routes-line"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': ['get', 'color'],
+				'line-width': ['get', 'width'],
+				'line-opacity': 0.9,
+			}}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-stops" data={stopData}>
+		<CircleLayer
+			id="tcl-live-stops-circle"
+			minzoom={12.5}
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 12.5, 2, 15, 4, 18, 6],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': 1.5,
+			}}
+			onmouseenter={() => setCursor('pointer')}
+			onmouseleave={() => setCursor('')}
+		/>
+		<SymbolLayer
+			id="tcl-live-stops-label"
+			minzoom={14.5}
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 11,
+				'text-anchor': 'left',
+				'text-offset': [0.8, 0],
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#374151', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-selected-stop" data={selectedStopData}>
+		<CircleLayer
+			id="tcl-live-selected-stop-ring"
+			paint={{
+				'circle-radius': 10,
+				'circle-color': '#23356b',
+				'circle-opacity': 0.15,
+				'circle-stroke-color': '#23356b',
+				'circle-stroke-width': 2.5,
+			}}
+		/>
+	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-vehicles" data={geojson}>
 		<CircleLayer
-			id="tcl-live-vehicles-circle"
+			id="tcl-live-vehicles-halo"
+			filter={['==', ['get', 'selected'], 1]}
 			paint={{
-				'circle-radius': [
-					'interpolate',
-					['linear'],
-					['zoom'],
-					10,
-					['match', ['get', 'selected'], 1, 7, 3],
-					13,
-					['match', ['get', 'selected'], 1, 9, 5],
-					15,
-					['match', ['get', 'selected'], 1, 12, 8],
-					17,
-					['match', ['get', 'selected'], 1, 14, 10],
-				],
+				'circle-radius': haloRadius,
 				'circle-color': ['get', 'color'],
-				'circle-stroke-color': ['match', ['get', 'selected'], 1, '#111827', '#ffffff'],
-				'circle-stroke-width': ['match', ['get', 'selected'], 1, 3, 1.5],
+				'circle-opacity': 0.22,
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': 2,
 			}}
 		/>
 		<SymbolLayer
+			id="tcl-live-vehicles-orbit"
+			minzoom={DETAIL_ZOOM}
+			filter={['has', 'bearing']}
+			layout={{
+				'icon-image': ['get', 'orbit'],
+				'icon-size': orbitSize,
+				'icon-rotate': ['get', 'bearing'],
+				'icon-rotation-alignment': 'map',
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+				'symbol-sort-key': ['get', 'selected'],
+			}}
+			paint={{ 'icon-opacity': opacity }}
+		/>
+		<CircleLayer
+			id="tcl-live-vehicles-circle"
+			layout={{ 'circle-sort-key': ['get', 'selected'] }}
+			paint={{
+				'circle-radius': radius,
+				'circle-color': ['get', 'color'],
+				'circle-opacity': opacity,
+				'circle-stroke-color': 'rgba(17, 24, 39, 0.35)',
+				'circle-stroke-width': 1,
+				'circle-stroke-opacity': opacity,
+			}}
+			onmouseenter={() => setCursor('pointer')}
+			onmouseleave={() => setCursor('')}
+		/>
+		<SymbolLayer
+			id="tcl-live-vehicles-chevron"
+			maxzoom={DETAIL_ZOOM}
+			filter={['has', 'bearing']}
+			layout={{
+				'icon-image': ['get', 'chevron'],
+				'icon-size': chevronSize,
+				'icon-rotate': ['get', 'bearing'],
+				'icon-rotation-alignment': 'map',
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+				'symbol-sort-key': ['get', 'selected'],
+			}}
+			paint={{ 'icon-opacity': opacity }}
+		/>
+		<SymbolLayer
 			id="tcl-live-vehicles-label"
-			minzoom={14}
+			minzoom={DETAIL_ZOOM}
 			layout={{
 				'text-field': ['get', 'line'],
 				'text-font': ['Noto Sans Bold'],
-				'text-size': 9,
+				'text-size': ['interpolate', ['linear'], ['zoom'], DETAIL_ZOOM, 9, 16, 11, 18, 13],
 				'text-allow-overlap': true,
+				'text-ignore-placement': true,
+				'symbol-sort-key': ['get', 'selected'],
 			}}
-			paint={{ 'text-color': ['get', 'textColor'] }}
+			paint={{ 'text-color': ['get', 'textColor'], 'text-opacity': opacity }}
 		/>
 	</GeoJSONSource>
 </MapLibre>

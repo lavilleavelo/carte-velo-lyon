@@ -17,7 +17,9 @@
 	const ogImage = $derived(page.data.seo?.image ?? `${SITE.url}${SITE.ogImagePath}`);
 	const ogImageAlt = $derived(page.data.seo?.imageAlt ?? SITE.ogImageAlt);
 
-	const showFooter = $derived(page.url.pathname !== '/');
+	const showFooter = $derived(
+		page.url.pathname !== '/' && page.url.pathname !== '/suivi-retard-tcl/direct',
+	);
 
 	const queryClient = new QueryClient();
 
@@ -119,6 +121,7 @@
 		<main
 			class="mx-auto w-full flex-1 px-4 sm:px-6 lg:px-8 {page.url.pathname === '/accidents' ||
 			page.url.pathname === '/velov' ||
+			page.url.pathname === '/suivi-retard-tcl/direct' ||
 			page.url.pathname === '/'
 				? 'max-w-none px-0! sm:px-0! lg:px-0!'
 				: 'max-w-7xl'}"
