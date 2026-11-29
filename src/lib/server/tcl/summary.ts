@@ -38,7 +38,7 @@ export type Direction = 'east' | 'west';
 
 type Crossing = { line: string; direction: Direction; enteredAt: number; seconds: number };
 
-type Point = { t: number; lat: number; lon: number; line: string };
+type Point = { t: number; lat: number; lon: number };
 
 type Track = {
 	last: Point | null;
@@ -222,12 +222,13 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 		for (const item of Array.isArray(record.items) ? record.items : []) {
 			const activity = item as Record<string, unknown>;
 			const journey = (activity.MonitoredVehicleJourney ?? {}) as Record<string, unknown>;
-			const key = vehicleKey(activity);
+			const vehicle = vehicleKey(activity);
 			const line = lineCode(activity);
 			const time = recordedAt(activity);
-			if (!key || !line || !time) {
+			if (!vehicle || !line || !time) {
 				continue;
 			}
+			const key = `${vehicle}|${line}`;
 			const t = Date.parse(time) / 1000;
 			let track = tracks.get(key);
 			if (!track) {
@@ -265,7 +266,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 				track.route = null;
 				continue;
 			}
-			const point: Point = { t, lat, lon, line };
+			const point: Point = { t, lat, lon };
 			const journeyId = journeyKey(journey) ?? key;
 			detector.add(journey, line, t, lat, lon);
 
@@ -273,7 +274,6 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			let cell: string | null = before?.journey === journeyId ? before.cell : null;
 			if (
 				before &&
-				before.line === line &&
 				before.journey === journeyId &&
 				before.delay !== null &&
 				delay !== null &&
@@ -299,7 +299,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			}
 			const previous = track.last;
 			track.last = point;
-			if (!previous || previous.line !== line || t - previous.t > MAX_SAMPLE_GAP_S) {
+			if (!previous || t - previous.t > MAX_SAMPLE_GAP_S) {
 				track.west = null;
 				track.east = null;
 				continue;
