@@ -197,6 +197,7 @@
 	const STOP_NAMES_ZOOM = 16;
 	const STOP_LINES_ZOOM = 17;
 	const TRAFFIC_ZOOM = 15.5;
+	const SIGNS_ZOOM = 16.5;
 	const STATION_RADIUS_M = 90;
 	const MAX_STOP_LINES = 5;
 	const STOP_LAYERS = [
@@ -417,20 +418,20 @@
 	function signalImage() {
 		return canvasImage(48, (context) => {
 			context.beginPath();
-			context.roundRect(13, 1, 22, 46, 7);
+			context.roundRect(10, 0, 28, 48, 10);
 			context.fillStyle = '#ffffff';
 			context.fill();
 			context.beginPath();
-			context.roundRect(16, 4, 16, 40, 5);
+			context.roundRect(14, 4, 20, 40, 6);
 			context.fillStyle = '#1f2937';
 			context.fill();
 			for (const [y, color] of [
-				[12, '#ef4444'],
+				[11.5, '#ef4444'],
 				[24, '#f59e0b'],
-				[36, '#22c55e'],
+				[36.5, '#22c55e'],
 			] as const) {
 				context.beginPath();
-				context.arc(24, y, 4.5, 0, 2 * Math.PI);
+				context.arc(24, y, 5, 0, 2 * Math.PI);
 				context.fillStyle = color;
 				context.fill();
 			}
@@ -439,22 +440,30 @@
 
 	function stopSignImage() {
 		return canvasImage(48, (context) => {
-			octagon(context, 20);
+			octagon(context, 23);
 			context.fillStyle = '#ffffff';
 			context.fill();
-			octagon(context, 16.5);
+			octagon(context, 20);
 			context.fillStyle = '#dc2626';
 			context.fill();
+			context.font = '800 14px system-ui, sans-serif';
+			context.textAlign = 'center';
+			context.textBaseline = 'middle';
+			context.fillStyle = '#ffffff';
+			context.fillText('STOP', 24, 25, 32);
 		});
 	}
 
 	function giveWayImage() {
 		return canvasImage(48, (context) => {
 			context.beginPath();
-			context.moveTo(6, 10);
-			context.lineTo(42, 10);
+			context.moveTo(5, 8);
+			context.lineTo(43, 8);
 			context.lineTo(24, 41);
 			context.closePath();
+			context.lineWidth = 10;
+			context.strokeStyle = '#ffffff';
+			context.stroke();
 			context.fillStyle = '#ffffff';
 			context.fill();
 			context.lineWidth = 5;
@@ -1414,19 +1423,26 @@
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-traffic" data={trafficData}>
 		<SymbolLayer
-			id="tcl-live-traffic-icon"
-			minzoom={TRAFFIC_ZOOM}
+			id="tcl-live-traffic-sign"
+			minzoom={SIGNS_ZOOM}
+			filter={['!=', ['get', 'kind'], 'signal']}
 			layout={{
-				'icon-image': [
-					'match',
-					['get', 'kind'],
-					'signal',
-					'tcl-live-signal',
-					'stop',
-					'tcl-live-stop-sign',
-					'tcl-live-give-way',
-				],
-				'icon-size': ['interpolate', ['linear'], ['zoom'], TRAFFIC_ZOOM, 0.5, 17, 0.65, 18, 0.8],
+				'icon-image': ['match', ['get', 'kind'], 'stop', 'tcl-live-stop-sign', 'tcl-live-give-way'],
+				'icon-size': ['interpolate', ['linear'], ['zoom'], SIGNS_ZOOM, 0.6, 18, 0.9],
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+			}}
+			paint={{
+				'icon-opacity': ['interpolate', ['linear'], ['zoom'], SIGNS_ZOOM, 0, SIGNS_ZOOM + 0.3, 1],
+			}}
+		/>
+		<SymbolLayer
+			id="tcl-live-traffic-signal"
+			minzoom={TRAFFIC_ZOOM}
+			filter={['==', ['get', 'kind'], 'signal']}
+			layout={{
+				'icon-image': 'tcl-live-signal',
+				'icon-size': ['interpolate', ['linear'], ['zoom'], TRAFFIC_ZOOM, 0.6, 17, 0.8, 18, 1],
 				'icon-allow-overlap': true,
 				'icon-ignore-placement': true,
 			}}
