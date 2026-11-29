@@ -90,6 +90,7 @@
 	const direction = $derived(
 		sheet.directions.find((item) => item.key === directionKey) ?? sheet.directions[0] ?? null,
 	);
+	const timedStops = $derived(direction?.stops.some((stop) => stop.dwell !== null) ?? false);
 	const subtitle = $derived(
 		[
 			sheet.kindLabel,
@@ -291,6 +292,16 @@
 					? `${minutes}\u00a0min`
 					: `${minutes}\u00a0min\u00a0${String(rest).padStart(2, '0')}`;
 		return `${seconds > 0 ? '+' : '−'}${text}`;
+	}
+
+	function dwellTime(seconds: number): string {
+		const minutes = Math.floor(seconds / 60);
+		const rest = seconds % 60;
+		return minutes === 0
+			? `${rest}\u00a0s`
+			: rest === 0
+				? `${minutes}\u00a0min`
+				: `${minutes}\u00a0min\u00a0${String(rest).padStart(2, '0')}`;
 	}
 
 	function shiftTone(seconds: number | null): string {
@@ -726,12 +737,30 @@
 		/>
 	</div>
 
+	{#snippet stopNotes()}
+		<p>
+			À chaque arrêt, l’écart affiché est la médiane de la différence entre l’heure de passage
+			mesurée par GPS et l’heure prévue.
+		</p>
+		{#if timedStops}
+			<p>
+				Le temps à l’arrêt est le temps moyen passé à moins de 40 m de l’arrêt : approche, arrêt et
+				redémarrage. Un feu ou un bouchon dans ce rayon y compte aussi. Il apparaît à partir de 10
+				passages mesurés, hors terminus.
+			</p>
+		{/if}
+	{/snippet}
+
 	{#if direction}
-		<TclSection title="Parcours et arrêts">
+		<TclSection title="Parcours et arrêts" explain={measured ? stopNotes : undefined}>
 			{#snippet intro()}
 				<p>
 					Le trajet le plus fréquent de la ligne, avec le temps prévu depuis le départ, les
-					correspondances{measured ? ' et l’écart habituel à l’horaire mesuré à chaque arrêt' : ''}.
+					correspondances{measured
+						? timedStops
+							? ', l’écart habituel à l’horaire et le temps moyen passé à chaque arrêt'
+							: ' et l’écart habituel à l’horaire mesuré à chaque arrêt'
+						: ''}.
 				</p>
 			{/snippet}
 			{#snippet actions()}
@@ -800,6 +829,13 @@
 												]}
 												title={`Écart habituel à l’horaire, sur ${numberFormat.format(stop.delay[0])} passages mesurés`}
 												>{shift(stop.delay[1])}</span
+											>
+										{/if}
+										{#if stop.dwell}
+											<span
+												class="text-[11px] text-gray-500 tabular-nums"
+												title={`Temps moyen passé à moins de 40 m de l’arrêt, sur ${numberFormat.format(stop.dwell[0])} passages`}
+												>{dwellTime(stop.dwell[1])} à l’arrêt</span
 											>
 										{/if}
 									</div>
@@ -1155,10 +1191,6 @@
 				est la médiane : la moitié des véhicules ont moins de retard. Les gros retards sont le 90<sup
 					>e</sup
 				> centile : 1 véhicule sur 10 fait pire.
-			</p>
-			<p>
-				À chaque arrêt du parcours, l’écart affiché est la médiane de la différence entre l’heure de
-				passage mesurée par GPS et l’heure prévue.
 			</p>
 		{/snippet}
 		{#if measured}

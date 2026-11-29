@@ -393,6 +393,7 @@ export async function lineSheet(code: string) {
 				lon: Math.round(stop.lon * 1e5) / 1e5,
 				planned: pattern.offsets[index],
 				delay: profile?.delays.day.before[index] ?? null,
+				dwell: profile?.dwells.day.before[index] ?? null,
 				connections: connections(id),
 			};
 		});
