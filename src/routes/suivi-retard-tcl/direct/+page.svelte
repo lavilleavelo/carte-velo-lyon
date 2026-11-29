@@ -3,6 +3,7 @@
 		type MapLine,
 		type MapShape,
 		type MapStop,
+		type MapTrafficControls,
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
@@ -131,6 +132,7 @@
 	const MAX_SHAPE_LINES = 4;
 	const TRACE_CHUNK = 200;
 	const URL_SYNC_MS = 250;
+	const TRAFFIC_LOAD_ZOOM = 15;
 	const HOVER_SHAPE_DELAY_MS = 120;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
@@ -259,6 +261,9 @@
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
 	let metroTraces = $state(requested.metroTraces);
+	let signage = $state(requested.signage);
+	let trafficControls = $state.raw<MapTrafficControls | null>(null);
+	let trafficRequested = false;
 	let chosenDay = $state<string | null>(dayOf(requested));
 	const day = $derived<string | null>(
 		data.replay.some((item) => item.day === chosenDay)
@@ -307,6 +312,7 @@
 				hidden: hiddenKinds,
 				traces: tracedKinds,
 				metroTraces,
+				signage,
 				colorMode,
 				motion,
 				day: mode === 'replay' ? day : null,
@@ -758,6 +764,21 @@
 			.catch(() => {});
 	});
 
+	$effect(() => {
+		if (!signage || trafficRequested || (camera?.zoom ?? 0) < TRAFFIC_LOAD_ZOOM) {
+			return;
+		}
+		trafficRequested = true;
+		fetch('/api/overpass-traffic-controls')
+			.then(async (response) => {
+				if (!response.ok) {
+					throw new Error(String(response.status));
+				}
+				trafficControls = (await response.json()) as MapTrafficControls;
+			})
+			.catch(() => (trafficRequested = false));
+	});
+
 	function loadStops() {
 		if (stopsRequested) {
 			return;
@@ -930,6 +951,7 @@
 		hiddenKinds = kindsOf(state);
 		tracedKinds = tracesOf(state);
 		metroTraces = state.metroTraces;
+		signage = state.signage;
 		selection = state.vehicle;
 		chooseStop(state.stop);
 		openDelay = state.delay;
@@ -1183,6 +1205,62 @@
 
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+				Signalisation
+			</h2>
+			<button
+				type="button"
+				class={[
+					'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none',
+					signage
+						? 'border-brand-navy bg-brand-navy/5 text-brand-navy'
+						: 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50',
+				]}
+				aria-pressed={signage}
+				onclick={() => (signage = !signage)}
+			>
+				Feux et stops
+			</button>
+			{#if signage}
+				<ul class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-700">
+					<li class="inline-flex items-center gap-1.5">
+						<svg viewBox="0 0 12 24" class="h-4 w-2" aria-hidden="true">
+							<rect x="0.5" y="0.5" width="11" height="23" rx="3" fill="#1f2937" />
+							<circle cx="6" cy="5" r="2.4" fill="#ef4444" />
+							<circle cx="6" cy="12" r="2.4" fill="#f59e0b" />
+							<circle cx="6" cy="19" r="2.4" fill="#22c55e" />
+						</svg>
+						feu
+					</li>
+					<li class="inline-flex items-center gap-1.5">
+						<svg viewBox="0 0 20 20" class="size-3.5" aria-hidden="true">
+							<polygon
+								points="6.2,1 13.8,1 19,6.2 19,13.8 13.8,19 6.2,19 1,13.8 1,6.2"
+								fill="#dc2626"
+							/>
+						</svg>
+						stop
+					</li>
+					<li class="inline-flex items-center gap-1.5">
+						<svg viewBox="0 0 20 20" class="size-3.5" aria-hidden="true">
+							<polygon
+								points="2,3 18,3 10,17"
+								fill="#ffffff"
+								stroke="#dc2626"
+								stroke-width="2.5"
+								stroke-linejoin="round"
+							/>
+						</svg>
+						cédez-le-passage
+					</li>
+				</ul>
+				<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
+					Visibles en zoomant à l'échelle de la rue. Source : OpenStreetMap.
+				</p>
+			{/if}
+		</div>
+
+		<div>
+			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 				Position des véhicules
 			</h2>
 			<TclToggle
@@ -1302,6 +1380,7 @@
 				{baseShapes}
 				{network}
 				stops={allStops}
+				trafficControls={signage ? trafficControls : null}
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}
 				nextStop={nextStopMark}

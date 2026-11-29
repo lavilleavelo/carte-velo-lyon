@@ -34,6 +34,8 @@
 	export type MapLine = { line: string; color: string; width: number };
 
 	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
+
+	export type MapTrafficControls = { signals: number[]; stops: number[]; giveWays: number[] };
 </script>
 
 <script lang="ts">
@@ -68,6 +70,7 @@
 		baseShapes?: MapShape[];
 		network?: MapLine[];
 		stops?: MapStop[];
+		trafficControls?: MapTrafficControls | null;
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		hoverShape?: MapShape | null;
 		nextStop?: { lat: number; lon: number; name: string; color: string } | null;
@@ -98,6 +101,7 @@
 		baseShapes = [],
 		network = [],
 		stops = [],
+		trafficControls = null,
 		selectedStop = null,
 		hoverShape = null,
 		nextStop = null,
@@ -192,6 +196,7 @@
 	const STOPS_ZOOM = 14.5;
 	const STOP_NAMES_ZOOM = 16;
 	const STOP_LINES_ZOOM = 17;
+	const TRAFFIC_ZOOM = 15.5;
 	const STATION_RADIUS_M = 90;
 	const MAX_STOP_LINES = 5;
 	const STOP_LAYERS = [
@@ -399,6 +404,72 @@
 			context.fillRect(29, 10, 7, 12);
 		});
 	}
+
+	function octagon(context: CanvasRenderingContext2D, radius: number) {
+		context.beginPath();
+		for (let index = 0; index < 8; index++) {
+			const angle = Math.PI / 8 + (index * Math.PI) / 4;
+			context.lineTo(24 + radius * Math.cos(angle), 24 + radius * Math.sin(angle));
+		}
+		context.closePath();
+	}
+
+	function signalImage() {
+		return canvasImage(48, (context) => {
+			context.beginPath();
+			context.roundRect(13, 1, 22, 46, 7);
+			context.fillStyle = '#ffffff';
+			context.fill();
+			context.beginPath();
+			context.roundRect(16, 4, 16, 40, 5);
+			context.fillStyle = '#1f2937';
+			context.fill();
+			for (const [y, color] of [
+				[12, '#ef4444'],
+				[24, '#f59e0b'],
+				[36, '#22c55e'],
+			] as const) {
+				context.beginPath();
+				context.arc(24, y, 4.5, 0, 2 * Math.PI);
+				context.fillStyle = color;
+				context.fill();
+			}
+		});
+	}
+
+	function stopSignImage() {
+		return canvasImage(48, (context) => {
+			octagon(context, 20);
+			context.fillStyle = '#ffffff';
+			context.fill();
+			octagon(context, 16.5);
+			context.fillStyle = '#dc2626';
+			context.fill();
+		});
+	}
+
+	function giveWayImage() {
+		return canvasImage(48, (context) => {
+			context.beginPath();
+			context.moveTo(6, 10);
+			context.lineTo(42, 10);
+			context.lineTo(24, 41);
+			context.closePath();
+			context.fillStyle = '#ffffff';
+			context.fill();
+			context.lineWidth = 5;
+			context.strokeStyle = '#dc2626';
+			context.stroke();
+		});
+	}
+
+	const trafficImages = browser
+		? [
+				{ id: 'tcl-live-signal', image: signalImage() },
+				{ id: 'tcl-live-stop-sign', image: stopSignImage() },
+				{ id: 'tcl-live-give-way', image: giveWayImage() },
+			].filter((item): item is { id: string; image: ImageData } => item.image !== null)
+		: [];
 
 	const boats = browser
 		? { light: boatImage('#ffffff'), dark: boatImage('#111827') }
@@ -982,6 +1053,26 @@
 		});
 	});
 
+	const trafficData = $derived.by(() => {
+		const features: PointFeature[] = [];
+		if (trafficControls) {
+			for (const [kind, list] of [
+				['signal', trafficControls.signals],
+				['stop', trafficControls.stops],
+				['give-way', trafficControls.giveWays],
+			] as const) {
+				for (let index = 0; index + 1 < list.length; index += 2) {
+					features.push({
+						type: 'Feature',
+						properties: { kind },
+						geometry: { type: 'Point', coordinates: [list[index] / 1e5, list[index + 1] / 1e5] },
+					});
+				}
+			}
+		}
+		return { type: 'FeatureCollection' as const, features };
+	});
+
 	const selectedStopData = $derived({
 		type: 'FeatureCollection' as const,
 		features: selectedStop
@@ -1155,6 +1246,9 @@
 		<Image id="tcl-live-boat-light" image={boats.light} options={{ pixelRatio: 2 }} />
 		<Image id="tcl-live-boat-dark" image={boats.dark} options={{ pixelRatio: 2 }} />
 	{/if}
+	{#each trafficImages as item (item.id)}
+		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
+	{/each}
 	{#each orbitImages as item (item.id)}
 		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
 	{/each}
@@ -1315,6 +1409,37 @@
 				'line-color': ['get', 'color'],
 				'line-width': HOVER_ROUTE_WIDTH,
 				'line-opacity': 0.9,
+			}}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-traffic" data={trafficData}>
+		<SymbolLayer
+			id="tcl-live-traffic-icon"
+			minzoom={TRAFFIC_ZOOM}
+			layout={{
+				'icon-image': [
+					'match',
+					['get', 'kind'],
+					'signal',
+					'tcl-live-signal',
+					'stop',
+					'tcl-live-stop-sign',
+					'tcl-live-give-way',
+				],
+				'icon-size': ['interpolate', ['linear'], ['zoom'], TRAFFIC_ZOOM, 0.5, 17, 0.65, 18, 0.8],
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+			}}
+			paint={{
+				'icon-opacity': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					TRAFFIC_ZOOM,
+					0,
+					TRAFFIC_ZOOM + 0.3,
+					1,
+				],
 			}}
 		/>
 	</GeoJSONSource>

@@ -7,6 +7,7 @@ export type LiveUrlState = {
 	hidden: string[];
 	traces: string[];
 	metroTraces: boolean;
+	signage: boolean;
 	colorMode: 'line' | 'delay';
 	motion: 'estimate' | 'last';
 	day: string | null;
@@ -26,6 +27,7 @@ const MANAGED = [
 ];
 const TRAIN = 'rame';
 const METRO_TRACES = 'trace-metro';
+const SIGNAGE = 'feux';
 
 function readStop(value: string | null): number | null {
 	return value !== null && /^\d{1,9}$/.test(value) && Number(value) > 0 ? Number(value) : null;
@@ -95,6 +97,7 @@ export function readLiveSearch(params: URLSearchParams): LiveUrlState {
 		vehicle: readVehicle(params.get('vehicule')),
 		hidden: [...new Set(params.getAll('masquer'))],
 		metroTraces: !params.getAll('masquer').includes(METRO_TRACES),
+		signage: !params.getAll('masquer').includes(SIGNAGE),
 		traces: [...new Set(params.getAll('traces'))],
 		colorMode: params.get('couleur') === 'retard' ? 'delay' : 'line',
 		motion: params.get('position') === 'derniere' ? 'last' : 'estimate',
@@ -124,6 +127,9 @@ export function liveSearch(current: URLSearchParams, state: LiveUrlState): strin
 	}
 	if (!state.metroTraces) {
 		params.append('masquer', METRO_TRACES);
+	}
+	if (!state.signage) {
+		params.append('masquer', SIGNAGE);
 	}
 	for (const kind of state.traces) {
 		params.append('traces', kind);
