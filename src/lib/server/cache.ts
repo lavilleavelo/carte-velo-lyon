@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { compactTrafficControls, type TrafficControls } from './trafficControls';
 import type { VelovForecastBundle, VelovForecastIndex } from './velovForecastModel';
 
 const store = new Map<string, unknown>();
@@ -388,6 +389,32 @@ registerEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY));
 
 export async function getCachedOverpassOnewaysData(): Promise<unknown> {
 	return getCached('overpassOneways');
+}
+
+const TRAFFIC_CONTROLS_TTL_MS = 24 * 60 * 60 * 1000;
+const OVERPASS_TRAFFIC_CONTROLS_QUERY = [
+	`[out:json][timeout:180];`,
+	`(`,
+	`  node["highway"="traffic_signals"](${OVERPASS_BBOX});`,
+	`  node["highway"="stop"](${OVERPASS_BBOX});`,
+	`  node["highway"="give_way"](${OVERPASS_BBOX});`,
+	`  node["highway"="crossing"]["crossing"="traffic_signals"](${OVERPASS_BBOX});`,
+	`);`,
+	`out qt;`,
+].join('\n');
+const fetchOverpassTrafficControls = overpassFetcher(OVERPASS_TRAFFIC_CONTROLS_QUERY);
+
+registerEntry(
+	'overpassTrafficControls',
+	async () =>
+		compactTrafficControls(
+			(await fetchOverpassTrafficControls()) as Parameters<typeof compactTrafficControls>[0],
+		),
+	TRAFFIC_CONTROLS_TTL_MS,
+);
+
+export async function getCachedTrafficControls(): Promise<TrafficControls> {
+	return getCached<TrafficControls>('overpassTrafficControls');
 }
 
 // Counters
