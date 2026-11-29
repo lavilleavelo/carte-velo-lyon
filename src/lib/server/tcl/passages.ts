@@ -39,6 +39,7 @@ type Track = {
 	next: number;
 	last: Point | null;
 	seen: Set<number>;
+	passages: Passage[];
 };
 
 let stopsSignature = '';
@@ -65,7 +66,6 @@ function serviceDay(journey: Record<string, unknown>): string | null {
 export function createPassageDetector() {
 	const matchers = new Map<string, ReturnType<typeof createTripMatcher>>();
 	const tracks = new Map<string, Track>();
-	const passages: Passage[] = [];
 	const enabled = getGtfsStatus().trips > 0;
 
 	function matcherFor(day: string) {
@@ -98,7 +98,7 @@ export function createPassageDetector() {
 			return;
 		}
 		track.seen.add(stop.seq);
-		passages.push({
+		track.passages.push({
 			line: track.line,
 			direction: track.direction,
 			journey: track.journey,
@@ -141,21 +141,38 @@ export function createPassageDetector() {
 	}
 
 	return {
-		passages,
-		add(journey: Record<string, unknown>, line: string, t: number, lat: number, lon: number) {
+		passages(): Passage[] {
+			const best = new Map<string, Track>();
+			for (const track of tracks.values()) {
+				const known = best.get(track.journey);
+				if (!known || track.passages.length > known.passages.length) {
+					best.set(track.journey, track);
+				}
+			}
+			return [...best.values()].flatMap((track) => track.passages);
+		},
+		add(
+			vehicle: string,
+			journey: Record<string, unknown>,
+			line: string,
+			t: number,
+			lat: number,
+			lon: number,
+		) {
 			if (!enabled) {
 				return;
 			}
-			const key = journeyKey(journey);
-			if (!key) {
+			const ref = journeyKey(journey);
+			if (!ref) {
 				return;
 			}
+			const key = `${vehicle}|${line}|${ref}`;
 			let track = tracks.get(key);
 			if (!track) {
 				track = {
 					line,
 					direction: directionOf(journey),
-					journey: key,
+					journey: ref,
 					trip: null,
 					retryAt: 0,
 					base: 0,
@@ -163,6 +180,7 @@ export function createPassageDetector() {
 					next: 0,
 					last: null,
 					seen: new Set(),
+					passages: [],
 				};
 				tracks.set(key, track);
 			}

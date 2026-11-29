@@ -268,7 +268,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			}
 			const point: Point = { t, lat, lon };
 			const journeyId = journeyKey(journey) ?? key;
-			detector.add(journey, line, t, lat, lon);
+			detector.add(vehicle, journey, line, t, lat, lon);
 
 			const before = track.route;
 			let cell: string | null = before?.journey === journeyId ? before.cell : null;
@@ -329,7 +329,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 		}
 	}
 	await replay.finish();
-	summary.passages = detector.passages;
+	summary.passages = detector.passages();
 	return summary;
 }
 
