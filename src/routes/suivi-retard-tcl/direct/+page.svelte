@@ -768,6 +768,8 @@
 		})),
 	);
 
+	const unknownDelays = $derived(shown.filter((vehicle) => vehicle.delay === null).length);
+
 	const feedAge = $derived(
 		mode === 'live' && live.receivedAt ? (now - Date.parse(live.receivedAt)) / 1000 : null,
 	);
@@ -976,6 +978,12 @@
 
 {#snippet filters()}
 	<div class="space-y-5">
+		<p class="text-sm">
+			<a
+				class="font-medium text-brand-navy underline-offset-2 hover:underline"
+				href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
+			>
+		</p>
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">Lignes</h2>
 			<form method="get" data-sveltekit-noscroll data-sveltekit-keepfocus>
@@ -1054,6 +1062,13 @@
 							<span class="text-gray-500 tabular-nums">{bin.count}</span>
 						</li>
 					{/each}
+					{#if unknownDelays > 0}
+						<li class="flex items-center gap-2">
+							<span class="size-3 shrink-0 rounded-full" style:background={UNKNOWN}></span>
+							<span class="flex-1">retard inconnu</span>
+							<span class="text-gray-500 tabular-nums">{unknownDelays}</span>
+						</li>
+					{/if}
 				</ul>
 			{/if}
 		</div>
@@ -1083,8 +1098,8 @@
 						marque sa dernière position reçue.
 					</p>
 					<p>
-						Les rames de métro et de funiculaire sont placées d'après les horaires théoriques :
-						elles ne tiennent compte ni des retards ni des interruptions.
+						La position théorique des rames de métro et de funiculaire ne tient compte ni des
+						retards ni des interruptions.
 					</p>
 					<p>
 						Une position de plus d'une minute et demie est estompée ; au-delà de 2 minutes 30, le
@@ -1097,17 +1112,11 @@
 					</p>
 					<p>
 						Pour les journées passées, le serveur garde une image par minute. La destination et le
-						dernier arrêt n'y figurent pas : seuls la ligne, le sens, la position et le retard sont
-						conservés.
+						dernier arrêt n'y figurent pas : seuls le numéro du véhicule, la ligne, le sens, la
+						position, le cap et le retard sont conservés.
 					</p>
 				</div>
 			</details>
-			<p>
-				<a
-					class="font-medium text-brand-navy underline-offset-2 hover:underline"
-					href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
-				>
-			</p>
 		</div>
 	</div>
 {/snippet}
@@ -1155,7 +1164,10 @@
 			class="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-1.5"
 		>
 			<div
-				class="inline-flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-gray-800 shadow"
+				class={[
+					'items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-gray-800 shadow',
+					mode === 'live' && (unreachable || feedAge === null) ? 'hidden' : 'inline-flex',
+				]}
 			>
 				{#if mode === 'live'}
 					<span
