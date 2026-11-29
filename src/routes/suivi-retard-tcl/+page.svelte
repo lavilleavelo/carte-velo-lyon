@@ -210,11 +210,11 @@
 	}
 
 	function formatHour(value: unknown): string {
-		return Number.isInteger(value) ? `${value} h` : '';
+		return Number.isInteger(value) ? `${Number(value) % 24} h` : '';
 	}
 
 	function formatHourRange(value: unknown): string {
-		return `de ${value} h à ${Number(value) + 1} h`;
+		return `de ${Number(value) % 24} h à ${(Number(value) + 1) % 24} h`;
 	}
 
 	function fillHours<T extends { hour: number }>(rows: T[], empty: Omit<T, 'hour'>): T[] {
@@ -222,7 +222,9 @@
 		const hours = [...Array.from({ length: 19 }, (_, index) => index + 5), 0, 1, 2, 3, 4].filter(
 			(hour) => hour >= 5 || byHour.has(hour),
 		);
-		return hours.map((hour) => byHour.get(hour) ?? ({ ...empty, hour } as T));
+		return hours.map(
+			(hour) => ({ ...(byHour.get(hour) ?? empty), hour: hour < 5 ? hour + 24 : hour }) as T,
+		);
 	}
 
 	function formatClock(seconds: number): string {
