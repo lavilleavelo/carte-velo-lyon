@@ -9,6 +9,7 @@ import { refreshGtfs } from './gtfs';
 import { createPassageDetector, refreshStops, type Passage } from './passages';
 import { createReplayWriter } from './replay';
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
+import { createStaleJourneyTracker, distanceMeters } from './vehicles';
 
 export const SUMMARY_VERSION = 7;
 
@@ -96,12 +97,6 @@ function gateCrossing(a: Point, b: Point, lon: number): number | null {
 		return null;
 	}
 	return a.t + ratio * (b.t - a.t);
-}
-
-function distanceMeters(a: Point, b: Point): number {
-	const dLat = (b.lat - a.lat) * 111_320;
-	const dLon = (b.lon - a.lon) * 111_320 * Math.cos((a.lat * Math.PI) / 180);
-	return Math.hypot(dLat, dLon);
 }
 
 function inBox(lat: number, lon: number): boolean {
@@ -197,6 +192,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 		passages: [],
 	};
 	const detector = createPassageDetector();
+	const staleJourneys = createStaleJourneyTracker();
 	const replay = createReplayWriter(day);
 	if (summary.bytes.vm === 0) {
 		return summary;
@@ -240,12 +236,18 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			}
 			track.counted = t;
 
+			const location = (journey.VehicleLocation ?? {}) as Record<string, unknown>;
+			const lat = Number(location.Latitude);
+			const lon = Number(location.Longitude);
 			const parsedDelay = parseDuration(journey.Delay);
+			const stale = staleJourneys.flag(key, parsedDelay, lat, lon);
 			const delay =
 				parsedDelay !== null &&
+				!stale &&
 				Math.abs(parsedDelay) <= MAX_DELAY_S &&
 				journey.VehicleStatus !== 'CANCELLED' &&
-				journey.VehicleStatus !== 'AT_ORIGIN'
+				journey.VehicleStatus !== 'AT_ORIGIN' &&
+				journey.VehicleStatus !== 'OFF_ROUTE'
 					? parsedDelay
 					: null;
 			const lineKey = `${line}|${directionOf(journey)}`;
@@ -258,9 +260,6 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 				addDelay(hours[hour ?? parisHour(t * 1000)], delay);
 			}
 
-			const location = (journey.VehicleLocation ?? {}) as Record<string, unknown>;
-			const lat = Number(location.Latitude);
-			const lon = Number(location.Longitude);
 			if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
 				track.last = null;
 				track.route = null;

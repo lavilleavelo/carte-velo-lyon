@@ -9,6 +9,9 @@ import {
 } from './siri';
 
 const LATEST_KEY = '__carteVeloLyonTclLatestVehicles';
+const STALE_JOURNEY_M = 500;
+
+type Position = { lat: number; lon: number };
 
 export type LiveVehicle = {
 	id: string;
@@ -61,6 +64,31 @@ export function compactVehicle(activity: Record<string, unknown>): LiveVehicle |
 		recordedAt: time,
 		destination: destination ? Number(destination) : null,
 		stop: stopIdOf((journey.MonitoredCall ?? {}) as Record<string, unknown>),
+	};
+}
+
+export function distanceMeters(a: Position, b: Position): number {
+	const dLat = (b.lat - a.lat) * 111_320;
+	const dLon = (b.lon - a.lon) * 111_320 * Math.cos((a.lat * Math.PI) / 180);
+	return Math.hypot(dLat, dLon);
+}
+
+export function createStaleJourneyTracker() {
+	const tracks = new Map<string, { delay: number | null; at: Position | null; metres: number }>();
+	return {
+		flag(key: string, delay: number | null, lat: number, lon: number): boolean {
+			const at = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+			const track = tracks.get(key);
+			if (!track || track.delay !== delay) {
+				tracks.set(key, { delay, at, metres: 0 });
+				return false;
+			}
+			if (at) {
+				track.metres += track.at ? distanceMeters(track.at, at) : 0;
+				track.at = at;
+			}
+			return delay !== null && track.metres >= STALE_JOURNEY_M;
+		},
 	};
 }
 
