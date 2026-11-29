@@ -11,7 +11,9 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import Ban from '@lucide/svelte/icons/ban';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
@@ -92,10 +94,53 @@
 	});
 	const numberFormat = new Intl.NumberFormat('fr-FR');
 
-	let directionKey = $state<string | null>(null);
+	function readParams(params: URLSearchParams) {
+		const sens = params.get('sens');
+		const carte = params.get('carte');
+		return {
+			direction: sens === 'retour' ? 'inbound' : sens === 'aller' ? 'outbound' : null,
+			view: carte === 'relief' ? 'relief' : carte === 'carres' ? 'cells' : 'live',
+			metric: params.get('mesure') === 'temps' ? 'spent' : 'lost',
+		} as const;
+	}
+
+	const initialParams = readParams(page.url.searchParams);
+	let directionKey = $state<string | null>(initialParams.direction);
 	let markedStop = $state<number | null>(null);
-	let mapView = $state<'live' | 'cells' | 'relief'>('live');
-	let delayMetric = $state<MapMetric>('lost');
+	let mapView = $state<'live' | 'cells' | 'relief'>(initialParams.view);
+	let delayMetric = $state<MapMetric>(initialParams.metric);
+
+	afterNavigate(({ to }) => {
+		if (to) {
+			const params = readParams(to.url.searchParams);
+			directionKey = params.direction;
+			mapView = params.view;
+			delayMetric = params.metric;
+		}
+	});
+
+	function setOption(apply: () => void) {
+		apply();
+		const url = new URL(page.url);
+		const values = {
+			sens:
+				direction && direction.key !== sheet.directions[0]?.key
+					? direction.key === 'inbound'
+						? 'retour'
+						: 'aller'
+					: null,
+			carte: mapView === 'relief' ? 'relief' : mapView === 'cells' ? 'carres' : null,
+			mesure: delayMetric === 'spent' ? 'temps' : null,
+		};
+		for (const [name, value] of Object.entries(values)) {
+			if (value === null) {
+				url.searchParams.delete(name);
+			} else {
+				url.searchParams.set(name, value);
+			}
+		}
+		replaceState(url, page.state);
+	}
 	let selectedId = $state<string | null>(null);
 	let live = $derived(sheet.now);
 	let trips = $derived(sheet.trips);
@@ -953,10 +998,11 @@
 							label: `→ ${item.headsign}`,
 						}))}
 						value={direction.key}
-						onChange={(key) => {
-							directionKey = key;
-							markedStop = null;
-						}}
+						onChange={(key) =>
+							setOption(() => {
+								directionKey = key;
+								markedStop = null;
+							})}
 					/>
 				{/if}
 			{/snippet}
@@ -1076,14 +1122,14 @@
 									label="Carte"
 									options={mapViews}
 									value={shownView}
-									onChange={(key) => (mapView = key as typeof mapView)}
+									onChange={(key) => setOption(() => (mapView = key as typeof mapView))}
 								/>
 								{#if shownView !== 'live'}
 									<TclToggle
 										label="Mesure"
 										options={METRIC_OPTIONS}
 										value={delayMetric}
-										onChange={(key) => (delayMetric = key as MapMetric)}
+										onChange={(key) => setOption(() => (delayMetric = key as MapMetric))}
 									/>
 								{/if}
 							</div>
@@ -1247,7 +1293,7 @@
 					label="Mesure"
 					options={METRIC_OPTIONS}
 					value={delayMetric}
-					onChange={(key) => (delayMetric = key as MapMetric)}
+					onChange={(key) => setOption(() => (delayMetric = key as MapMetric))}
 				/>
 			{/snippet}
 			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
