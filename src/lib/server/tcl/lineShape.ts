@@ -1,4 +1,5 @@
 import { getTclDb } from './db';
+import { lineName } from './lineNames';
 import { getTclRoutes, type RouteFeature } from './routes';
 
 export type LineStop = {
@@ -16,15 +17,16 @@ export async function lineShape(line: string): Promise<LineShape | null> {
 	if (!/^[A-Z0-9]+$/.test(line)) {
 		return null;
 	}
+	const name = lineName(line);
 	const rows = getTclDb()
 		.prepare('SELECT id, name, lat, lon, lines FROM stops WHERE lines LIKE ?')
-		.all(`%${line}:%`) as { id: number; name: string; lat: number; lon: number; lines: string }[];
+		.all(`%${name}:%`) as { id: number; name: string; lat: number; lon: number; lines: string }[];
 	const stops: LineStop[] = [];
 	for (const row of rows) {
 		const sides = row.lines
 			.split(',')
 			.map((entry) => entry.split(':'))
-			.filter(([code]) => code === line)
+			.filter(([code]) => code === name)
 			.map(([, side]) => side);
 		if (sides.length > 0) {
 			stops.push({
@@ -40,7 +42,7 @@ export async function lineShape(line: string): Promise<LineShape | null> {
 	if (stops.length === 0) {
 		return null;
 	}
-	const routes = await getTclRoutes([line]);
+	const routes = await getTclRoutes([name]);
 	return { line, routes: routes.features, stops };
 }
 

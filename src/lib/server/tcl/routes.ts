@@ -5,6 +5,8 @@ const LAYERS = [
 	'sytral:tcl_sytral.tcllignebus_2_0_0',
 	'sytral:tcl_sytral.tcllignetram_2_0_0',
 	'sytral:tcl_sytral.tcllignemf_2_0_0',
+	'sytral:tcl_sytral.tcllignefluv',
+	'sytral:rx_rhonexpress.rxligne_2_0_0',
 ];
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 10 * 60 * 1000;

@@ -1,12 +1,16 @@
 import { getTclDb } from './db';
+import { lineName } from './lineNames';
 
 const WFS_URL = 'https://data.grandlyon.com/geoserver/sytral/ows';
 const LAYERS = [
 	'sytral:tcl_sytral.tcllignebus_2_0_0',
 	'sytral:tcl_sytral.tcllignetram_2_0_0',
 	'sytral:tcl_sytral.tcllignemf_2_0_0',
+	'sytral:tcl_sytral.tcllignefluv',
+	'sytral:rx_rhonexpress.rxligne_2_0_0',
 ];
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const EMPTY_AGE_MS = 60 * 60 * 1000;
 const RETRY_MS = 10 * 60 * 1000;
 const CHUNK = 25;
 const MAX_LINES = 300;
@@ -119,6 +123,7 @@ function encode(points: Position[]): number[] {
 }
 
 async function download(layer: string, lines: string[]): Promise<Map<string, TracePath[]>> {
+	const list = lines.map((line) => `'${line}'`).join(',');
 	const params = new URLSearchParams({
 		SERVICE: 'WFS',
 		VERSION: '2.0.0',
@@ -126,8 +131,7 @@ async function download(layer: string, lines: string[]): Promise<Map<string, Tra
 		typename: layer,
 		outputFormat: 'application/json',
 		SRSNAME: 'EPSG:4326',
-		propertyName: 'ligne,sens,the_geom',
-		CQL_FILTER: `ligne IN (${lines.map((line) => `'${line}'`).join(',')})`,
+		CQL_FILTER: `ligne IN (${list}) OR code_ligne IN (${list})`,
 	});
 	const response = await fetch(`${WFS_URL}?${params}`, {
 		headers: { 'User-Agent': 'carte-velo-lyon' },
@@ -141,9 +145,13 @@ async function download(layer: string, lines: string[]): Promise<Map<string, Tra
 	};
 	const byLine = new Map<string, TracePath[]>();
 	for (const feature of data.features ?? []) {
-		const line = String(feature.properties?.ligne ?? '').toUpperCase();
+		const names = new Set(
+			[feature.properties?.ligne, feature.properties?.code_ligne]
+				.map((value) => String(value ?? '').toUpperCase())
+				.filter((value) => value !== ''),
+		);
 		const geometry = feature.geometry ?? {};
-		if (!line || !Array.isArray(geometry.coordinates)) {
+		if (names.size === 0 || !Array.isArray(geometry.coordinates)) {
 			continue;
 		}
 		const parts = (
@@ -151,11 +159,12 @@ async function download(layer: string, lines: string[]): Promise<Map<string, Tra
 		) as Position[][];
 		const sens = String(feature.properties?.sens ?? '').toLowerCase();
 		const direction = sens === 'aller' ? 'outbound' : sens === 'retour' ? 'inbound' : 'any';
-		const paths = byLine.get(line) ?? [];
-		for (const chain of stitch(parts)) {
-			paths.push({ d: direction, p: encode(simplify(chain)) });
+		const encoded = stitch(parts).map(
+			(chain): TracePath => ({ d: direction, p: encode(simplify(chain)) }),
+		);
+		for (const name of names) {
+			byLine.set(name, [...(byLine.get(name) ?? []), ...encoded]);
 		}
-		byLine.set(line, paths);
 	}
 	return byLine;
 }
@@ -166,9 +175,11 @@ async function refresh(lines: string[]): Promise<void> {
 		(
 			db
 				.prepare(
-					`SELECT line FROM traces WHERE fetched_at > ? AND line IN (${lines.map(() => '?').join(',')})`,
+					`SELECT line FROM traces
+					 WHERE fetched_at > ? AND (paths != '[]' OR fetched_at > ?)
+					   AND line IN (${lines.map(() => '?').join(',')})`,
 				)
-				.all(Date.now() - MAX_AGE_MS, ...lines) as { line: string }[]
+				.all(Date.now() - MAX_AGE_MS, Date.now() - EMPTY_AGE_MS, ...lines) as { line: string }[]
 		).map((row) => row.line),
 	);
 	const missing = lines.filter((line) => !known.has(line));
@@ -178,7 +189,13 @@ async function refresh(lines: string[]): Promise<void> {
 	);
 	for (let start = 0; start < missing.length; start += CHUNK) {
 		const chunk = missing.slice(start, start + CHUNK);
-		const results = await Promise.all(LAYERS.map((layer) => download(layer, chunk)));
+		const settled = await Promise.allSettled(LAYERS.map((layer) => download(layer, chunk)));
+		const results = settled.flatMap((result) =>
+			result.status === 'fulfilled' ? [result.value] : [],
+		);
+		if (results.length === 0) {
+			throw new Error('no line layer answered');
+		}
 		for (const line of chunk) {
 			const paths = results.flatMap((byLine) => byLine.get(line) ?? []);
 			upsert.run(line, Date.now(), JSON.stringify(paths));
@@ -202,7 +219,7 @@ function knownLines(): Set<string> {
 export async function lineTraces(lines: string[]): Promise<Record<string, TracePath[]>> {
 	const served = knownLines();
 	const safe = [...new Set(lines.map((line) => line.toUpperCase()))]
-		.filter((line) => /^[A-Z0-9]+$/.test(line) && served.has(line))
+		.filter((line) => /^[A-Z0-9]+$/.test(line) && (served.has(line) || served.has(lineName(line))))
 		.slice(0, MAX_LINES);
 	if (safe.length === 0) {
 		return {};
@@ -215,7 +232,11 @@ export async function lineTraces(lines: string[]): Promise<Record<string, TraceP
 			.all(...safe) as { line: string; fetched_at: number; paths: string }[];
 	let rows = read();
 	const fresh = new Set(
-		rows.filter((row) => Date.now() - row.fetched_at < MAX_AGE_MS).map((row) => row.line),
+		rows
+			.filter(
+				(row) => Date.now() - row.fetched_at < (row.paths === '[]' ? EMPTY_AGE_MS : MAX_AGE_MS),
+			)
+			.map((row) => row.line),
 	);
 	if (safe.some((line) => !fresh.has(line)) && Date.now() - lastFailureAt >= RETRY_MS) {
 		queue = queue.then(() =>
