@@ -1,6 +1,7 @@
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
+import { routeProfiles } from './profiles';
 import { getTclRoutes, type RouteCollection } from './routes';
 import {
 	CELL,
@@ -800,6 +801,9 @@ export async function buildTclReport(params: URLSearchParams) {
 	const minJourneys = Math.max(3, Math.min(20, days.length * 2));
 	const collector = getTclStatus();
 	const showRoutes = selection.lines !== null && selection.lines.length <= MAX_ROUTE_LINES;
+	const routes: RouteCollection = showRoutes
+		? filterRoutes(await getTclRoutes(selection.lines ?? []), selection.direction)
+		: { type: 'FeatureCollection', features: [] };
 
 	return {
 		reopeningDay: REOPENING_DAY,
@@ -835,10 +839,28 @@ export async function buildTclReport(params: URLSearchParams) {
 			after: cells(selection, ranges.after, minJourneys, stamp),
 		},
 		directionLabels,
-		routes: showRoutes
-			? filterRoutes(await getTclRoutes(selection.lines ?? []), selection.direction)
-			: { type: 'FeatureCollection' as const, features: [] },
+		routes,
 		showRoutes,
+		profiles: showRoutes
+			? routeProfiles({
+					cacheKey: [
+						selection.key,
+						selection.direction,
+						ranges.before.from,
+						ranges.before.to,
+						ranges.after.from,
+						ranges.after.to,
+						stamp,
+					].join('|'),
+					lines: selection.lines ?? [],
+					direction: selection.direction,
+					ranges,
+					windows: Object.fromEntries(
+						WINDOW_KEYS.map((key) => [key, WINDOWS[key].hours]),
+					) as Record<WindowKey, readonly number[] | null>,
+					routes,
+				})
+			: [],
 		stops: mapStops(selection),
 		selectedStops: {
 			from: Number(params.get('de')) || null,
