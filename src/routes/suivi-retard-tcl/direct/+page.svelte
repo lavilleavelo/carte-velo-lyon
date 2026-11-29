@@ -11,6 +11,8 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Funnel from '@lucide/svelte/icons/funnel';
+	import FunnelX from '@lucide/svelte/icons/funnel-x';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import Pause from '@lucide/svelte/icons/pause';
@@ -1005,6 +1007,29 @@
 			: [...tracedKinds, key];
 	}
 
+	function filteredTo(lines: string[]): boolean {
+		return (
+			data.lines !== null &&
+			data.lines.length === new Set(lines).size &&
+			lines.every((line) => data.lines?.includes(line))
+		);
+	}
+
+	function filterLines(lines: string[] | null) {
+		if (selection && lines && !lines.includes(selection.line)) {
+			selection = null;
+		}
+		const url = new URL(address, location.origin);
+		url.searchParams.delete('ligne');
+		for (const line of lines ?? []) {
+			url.searchParams.append('ligne', line);
+		}
+		goto(`${resolve('/suivi-retard-tcl/direct')}${url.search}${url.hash}`, {
+			noScroll: true,
+			keepFocus: true,
+		});
+	}
+
 	function showEverything() {
 		hiddenKinds = [];
 		if (data.lines) {
@@ -1513,7 +1538,7 @@
 							>
 						</div>
 					{:else}
-						<div class="mt-2 flex flex-wrap gap-1">
+						<div class="mt-2 flex flex-wrap items-center gap-1">
 							{#each sheet.lines as line (line)}
 								<TclLineBadge
 									{line}
@@ -1523,6 +1548,26 @@
 									link
 								/>
 							{/each}
+							{#if sheet.lines.length > 0}
+								{@const lines = sheet.lines}
+								{@const filtered = filteredTo(lines)}
+								<button
+									type="button"
+									class="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-gray-300 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-gray-700 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
+									title={filtered
+										? 'Revenir à toutes les lignes du réseau'
+										: 'N’afficher que les lignes qui passent par cet arrêt'}
+									onclick={() => filterLines(filtered ? null : lines)}
+								>
+									{#if filtered}
+										<FunnelX class="size-3.5" />
+										Tout le réseau
+									{:else}
+										<Funnel class="size-3.5" />
+										Ces lignes seulement
+									{/if}
+								</button>
+							{/if}
 						</div>
 
 						<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
