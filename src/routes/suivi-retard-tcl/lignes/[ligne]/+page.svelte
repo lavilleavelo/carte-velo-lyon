@@ -5,6 +5,7 @@
 		type MapShape,
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
+	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
 	import TclStat from '$lib/components/tcl/TclStat.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
@@ -845,6 +846,21 @@
 				passages mesurés, hors terminus.
 			</p>
 		{/if}
+		<p>
+			L’écart est mesuré à l’arrivée à l’arrêt, et l’horaire ne donne qu’une heure par arrêt. Le
+			temps passé à un arrêt se retrouve donc dans l’écart de l’arrêt suivant : un écart qui remonte
+			juste après un arrêt long vient souvent de cet arrêt.
+		</p>
+		<p>
+			Un écart qui baisse d’un arrêt au suivant ne veut pas dire que le véhicule roule plus vite
+			qu’ailleurs : l’horaire lui laisse plus de temps qu’il n’en faut sur ce tronçon, et il
+			rattrape son retard. Un écart qui monte signale à l’inverse un tronçon où l’horaire est trop
+			juste.
+		</p>
+		<p>
+			Les heures prévues sont publiées à la minute près : un écart de moins de 30 secondes entre
+			deux arrêts voisins n’est pas significatif.
+		</p>
 	{/snippet}
 
 	{#if direction}
@@ -879,7 +895,12 @@
 				<div
 					class="mb-4 max-w-3xl rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-700"
 				>
-					<p class="text-xs font-medium text-gray-500">Où se forme le retard</p>
+					<div class="flex items-center justify-between gap-2">
+						<p class="text-xs font-medium text-gray-500">Où se forme le retard</p>
+						<span class="-my-2 -mr-2">
+							<TclInfo title="Comment lire ces chiffres">{@render stopNotes()}</TclInfo>
+						</span>
+					</div>
 					<p class="mt-1 font-semibold text-gray-900">{formation.verdict}</p>
 					<p class="mt-0.5">{formation.detail}</p>
 				</div>
