@@ -824,7 +824,7 @@
 	class="relative flex h-[calc(100dvh-2.75rem)] w-full flex-row overflow-hidden md:h-[calc(100dvh-4rem)]"
 	style:--tcl-peek={`${peekHeight}px`}
 >
-	<div class="relative isolate h-full min-w-0 flex-1">
+	<div class="relative h-full min-w-0 flex-1">
 		<div class="absolute inset-x-0 top-0 bottom-(--tcl-peek) md:bottom-0">
 			<TclLiveMap
 				vehicles={mapVehicles}
@@ -901,7 +901,7 @@
 
 		<div
 			class={[
-				'pointer-events-none absolute right-3 left-3 z-10 flex max-h-[calc(100%-6.5rem-var(--tcl-peek))] flex-col gap-2 overflow-y-auto sm:right-auto sm:w-80 md:max-h-[calc(100%-6.5rem)]',
+				'pointer-events-none absolute right-3 left-3 z-10 flex max-h-[calc(100%-6.5rem-var(--tcl-peek))] flex-col gap-2 overflow-y-auto sm:right-auto sm:w-80 md:max-h-[calc(100%-6.5rem)] lg:max-h-[calc(100%-13rem)]',
 				feedWarning ? 'top-24' : 'top-14',
 			]}
 		>
@@ -1126,6 +1126,7 @@
 			backdrop={false}
 			snapPoints={[0.55, 0.9]}
 			initialSnapPoint={-1}
+			class="z-30"
 		>
 			{#snippet header()}
 				<div bind:clientHeight={peekContent}>

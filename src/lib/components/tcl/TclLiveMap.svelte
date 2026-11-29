@@ -44,6 +44,10 @@
 	} from 'svelte-maplibre-gl';
 	import * as maplibregl from 'maplibre-gl';
 	import { onDestroy, untrack } from 'svelte';
+	import MapStyleToggle from '$lib/components/map/MapStyleToggle.svelte';
+	import MapLabels from '$lib/components/map/labels/MapLabels.svelte';
+	import { STYLE_LABEL_SUPPORT } from '$lib/components/map/labels/labelLayers';
+	import { createMapStyleState } from '$lib/utils/mapStyleToggle.svelte';
 	import { locateOnPath, projectOnPath, type RoutePath } from './routePath';
 
 	interface Props {
@@ -194,6 +198,18 @@
 		15 / DISC_RADIUS,
 	] as maplibregl.ExpressionSpecification;
 	const opacity = ['match', ['get', 'aging'], 1, 0.5, 1] as maplibregl.ExpressionSpecification;
+
+	const mapStyleState = createMapStyleState('positron');
+	const baseLabels = $derived.by(() => {
+		const supported = STYLE_LABEL_SUPPORT[mapStyleState.mapStyle];
+		return {
+			places: supported.includes('places'),
+			roads: supported.includes('roads'),
+			transit: false,
+			pois: false,
+			water: false,
+		};
+	});
 
 	const tracks = new Map<string, Track>();
 	let map = $state.raw<maplibregl.Map | undefined>();
@@ -705,7 +721,7 @@
 	bind:map
 	{onclick}
 	{onzoomend}
-	style="https://tiles.openfreemap.org/styles/positron"
+	style={mapStyleState.getMapStyleUrl()}
 	center={[4.85, 45.755]}
 	zoom={12}
 	minZoom={9}
@@ -717,6 +733,12 @@
 		position="bottom-right"
 		positionOptions={{ enableHighAccuracy: true }}
 		trackUserLocation
+	/>
+	<MapStyleToggle
+		currentStyle={mapStyleState.mapStyle}
+		onSelect={mapStyleState.setMapStyle}
+		position="bottom-right"
+		variant="thumbnail"
 	/>
 	{#if chevrons.light && chevrons.dark}
 		<Image id="tcl-live-chevron-light" image={chevrons.light} options={{ pixelRatio: 2 }} />
@@ -745,6 +767,7 @@
 			}}
 		/>
 	</GeoJSONSource>
+	<MapLabels show={baseLabels} beforeId="tcl-live-base-routes-casing" />
 	<GeoJSONSource id="tcl-live-all-stops" data={allStopData}>
 		<CircleLayer
 			id="tcl-live-all-stops-circle"
