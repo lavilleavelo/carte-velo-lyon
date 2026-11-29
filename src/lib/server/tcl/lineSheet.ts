@@ -20,6 +20,7 @@ import { undergroundTrips } from './underground';
 
 const HISTORY_DAYS = 30;
 const MAX_CACHED_LINES = 40;
+const MAX_RESUME_DAYS = 400;
 const NO_RANGE = '9999-12-31';
 const DAY_S = 24 * 3600;
 const NIGHT_END_S = 4 * 3600;
@@ -62,6 +63,7 @@ type Timetable = {
 };
 
 const timetableCache = new Map<string, { version: string | null; timetable: Timetable }>();
+const resumeCache = new Map<string, string | null>();
 
 function kindOf(line: string, info: LineInfo | undefined): LineKind {
 	if (info?.school) {
@@ -274,6 +276,50 @@ function punctuality(line: string, since: string) {
 	};
 }
 
+function isoDay(compact: string | null): string | null {
+	return compact && /^\d{8}$/.test(compact)
+		? `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6)}`
+		: null;
+}
+
+function nextServiceDay(line: string, table: Timetable, today: string): string | null {
+	const gtfs = getGtfsStatus();
+	const key = [line, today, gtfs.importedAt].join('|');
+	const cached = resumeCache.get(key);
+	if (cached !== undefined) {
+		return cached;
+	}
+	const services = new Set(table.trips.map((trip) => trip.service));
+	const limit = isoDay(gtfs.validTo);
+	let found: string | null = null;
+	for (let offset = 1; offset <= MAX_RESUME_DAYS && found === null; offset++) {
+		const day = addDays(today, offset);
+		if (limit !== null && day > limit) {
+			break;
+		}
+		const active = activeServices(day);
+		for (const service of services) {
+			if (active.has(service)) {
+				found = day;
+				break;
+			}
+		}
+	}
+	if (resumeCache.size >= MAX_CACHED_LINES * 5) {
+		resumeCache.clear();
+	}
+	resumeCache.set(key, found);
+	return found;
+}
+
+function runsOn(line: string, day: string): boolean {
+	const active = activeServices(day);
+	const rows = getTclDb()
+		.prepare('SELECT DISTINCT service_id AS service FROM gtfs_trips WHERE line = ?')
+		.all(line) as { service: string }[];
+	return rows.some((row) => active.has(row.service));
+}
+
 function isServed(line: string): boolean {
 	return (
 		getTclDb().prepare('SELECT 1 FROM stops WHERE lines LIKE ? LIMIT 1').get(`%${line}:%`) !==
@@ -361,9 +407,22 @@ export async function lineSheet(code: string) {
 		];
 	});
 
+	const activeToday = activeServices(today);
+	const pause =
+		table.trips.length === 0 || table.trips.some((trip) => activeToday.has(trip.service))
+			? null
+			: {
+					resume: nextServiceDay(line, table, today),
+					until: isoDay(getGtfsStatus().validTo),
+					relays: [`BRM${line}`, `BR${line}`]
+						.filter((code) => catalog[code] && runsOn(code, today))
+						.map((code) => (badges[code] ??= identity(code, catalog[code])).line),
+				};
+
 	return {
 		...about,
 		today,
+		pause,
 		directions,
 		badges,
 		routes,

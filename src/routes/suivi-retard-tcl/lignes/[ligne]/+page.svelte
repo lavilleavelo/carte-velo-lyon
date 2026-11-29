@@ -8,6 +8,7 @@
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
 	import TclStat from '$lib/components/tcl/TclStat.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
+	import Ban from '@lucide/svelte/icons/ban';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { resolve } from '$app/paths';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
@@ -42,6 +43,7 @@
 	const LIVE_GLIDE_MS = 5_000;
 	const FALLBACK_POLL_MS = 15_000;
 	const TRIPS_REFRESH_MS = 120_000;
+	const LONG_PAUSE_DAYS = 7;
 	const NAVY = 'var(--color-brand-navy)';
 	const NETWORK = '#9ca3af';
 
@@ -54,6 +56,13 @@
 		weekday: 'long',
 		day: 'numeric',
 		month: 'long',
+		timeZone: 'Europe/Paris',
+	});
+	const fullDayFormat = new Intl.DateTimeFormat('fr-FR', {
+		weekday: 'long',
+		day: 'numeric',
+		month: 'long',
+		year: 'numeric',
 		timeZone: 'Europe/Paris',
 	});
 	const momentFormat = new Intl.DateTimeFormat('fr-FR', {
@@ -94,7 +103,6 @@
 		underground ? 'rame' : sheet.kind === 'boat' ? 'bateau' : 'véhicule',
 	);
 	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
-
 	$effect(() => {
 		const timer = setInterval(() => (now = Date.now()), 1_000);
 		return () => clearInterval(timer);
@@ -383,6 +391,18 @@
 
 	const selected = $derived(shown.find((vehicle) => vehicle.id === selectedId) ?? null);
 
+	const pause = $derived.by(() => {
+		if (!sheet.pause || shown.length > 0) {
+			return null;
+		}
+		const days = sheet.pause.resume
+			? Math.round(
+					(noonOf(sheet.pause.resume).getTime() - noonOf(sheet.today).getTime()) / 86_400_000,
+				)
+			: null;
+		return { ...sheet.pause, days, long: days === null || days >= LONG_PAUSE_DAYS };
+	});
+
 	const mapVehicles = $derived(
 		shown.map(
 			(vehicle): MapVehicle => ({
@@ -568,6 +588,51 @@
 		</div>
 	</header>
 
+	{#if pause}
+		<section
+			aria-label="État du service"
+			class={[
+				'mb-6 flex gap-3 rounded-xl border px-4 py-3 text-sm',
+				pause.long ? 'border-red-200 bg-red-50' : 'border-gray-200 bg-gray-50',
+			]}
+		>
+			<Ban class={['mt-0.5 size-4 shrink-0', pause.long ? 'text-red-700' : 'text-gray-500']} />
+			<div class="min-w-0">
+				<p class="font-semibold text-gray-900">
+					{pause.long ? 'La ligne ne circule pas actuellement' : 'Pas de service aujourd’hui'}
+				</p>
+				<p class="mt-0.5 leading-relaxed text-gray-700">
+					Aucune course n’est prévue aujourd’hui dans les horaires publiés.
+					{#if pause.resume}
+						{pause.long ? 'Reprise prévue le' : 'Prochain jour de circulation :'}
+						<strong class="font-semibold text-gray-900"
+							>{fullDayFormat.format(noonOf(pause.resume))}</strong
+						>{pause.days !== null && pause.days > 1 ? ` (dans ${pause.days} jours)` : ''}.
+					{:else}
+						Aucune reprise n’y figure{pause.until
+							? ` d’ici le ${fullDayFormat.format(noonOf(pause.until))}`
+							: ''}.
+					{/if}
+				</p>
+				{#if pause.relays.length > 0}
+					<p class="mt-2 flex flex-wrap items-center gap-2 text-gray-700">
+						Bus relais en service aujourd’hui :
+						{#each pause.relays as other (other)}
+							{@const badge = sheet.badges[other]}
+							<TclLineBadge
+								line={other}
+								label={badge.label}
+								color={badge.color}
+								text={badge.text}
+								link
+							/>
+						{/each}
+					</p>
+				{/if}
+			</div>
+		</section>
+	{/if}
+
 	{#if sheet.situations.length > 0}
 		<section aria-label="Perturbations sur la ligne" class="mb-6 space-y-2">
 			{#each sheet.situations as situation (situation.id)}
@@ -604,7 +669,9 @@
 			<TclStat
 				label="En circulation"
 				value={plural(shown.length, vehicleNoun)}
-				note="D’après les horaires : TCL ne publie pas la position des rames."
+				note={pause
+					? 'Aucune course prévue aujourd’hui.'
+					: 'D’après les horaires : TCL ne publie pas la position des rames.'}
 			/>
 		{:else if live.receivedAt === null}
 			<TclStat
@@ -776,7 +843,11 @@
 								<span
 									class="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-sm"
 								>
-									{#if underground}
+									{#if pause}
+										<span class={['size-2 rounded-full', pause.long ? 'bg-red-500' : 'bg-gray-400']}
+										></span>
+										Pas de circulation aujourd’hui
+									{:else if underground}
 										<span class="size-2 rounded-full bg-gray-400"></span>
 										{plural(shown.length, vehicleNoun)} · positions théoriques
 									{:else if live.receivedAt === null}
