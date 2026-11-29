@@ -77,11 +77,12 @@ export function createReplayWriter(day: string) {
 					continue;
 				}
 				const t = Date.parse(vehicle.recordedAt) / 1000;
-				const known = latest.get(vehicle.id);
+				const key = `${vehicle.id}|${vehicle.line}`;
+				const known = latest.get(key);
 				if (known && known.t >= t) {
 					continue;
 				}
-				latest.set(vehicle.id, {
+				latest.set(key, {
 					t,
 					vehicle: [
 						vehicle.id,
