@@ -11,7 +11,7 @@ import { createReplayWriter } from './replay';
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters } from './vehicles';
 
-export const SUMMARY_VERSION = 7;
+export const SUMMARY_VERSION = 8;
 
 export const GRENETTE = {
 	westLon: 4.8327,
