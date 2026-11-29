@@ -16,7 +16,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
-	import { decodePath, type RoutePath } from '$lib/components/tcl/routePath';
+	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import {
 		UNDERGROUND_LINES,
 		trainsAt,
@@ -496,12 +496,24 @@
 				}
 				const body = (await response.json()) as {
 					lines: Record<string, { d: string; p: number[] }[]>;
+					stops?: Record<string, { outbound: number[]; inbound: number[] }>;
 				};
 				const next = new Map(paths);
 				for (const [line, traces] of Object.entries(body.lines)) {
 					for (const trace of traces) {
 						const path = decodePath(trace.p);
 						if (path) {
+							const stops = body.stops?.[line];
+							if (stops) {
+								attachStops(
+									path,
+									trace.d === 'outbound'
+										? stops.outbound
+										: trace.d === 'inbound'
+											? stops.inbound
+											: [...stops.outbound, ...stops.inbound],
+								);
+							}
 							const key = `${line}|${trace.d}`;
 							next.set(key, [...(next.get(key) ?? []), path]);
 						}
@@ -905,9 +917,10 @@
 					<p>
 						En position estimée, la carte prolonge le trajet de chaque véhicule le long du tracé de
 						sa ligne, à la vitesse mesurée entre ses derniers relevés, puis le rapproche sans à-coup
-						de chaque nouveau relevé. Le tracé est choisi d'après le cap transmis ; un véhicule à
-						plus de 80 m du tracé reste à sa position transmise. À la sélection d'un véhicule, un
-						cercle blanc marque sa dernière position reçue.
+						de chaque nouveau relevé. Il attend à l'arrêt suivant tant qu'aucun relevé ne confirme
+						qu'il l'a quitté. Le tracé est choisi d'après le cap transmis ; un véhicule à plus de 80
+						m du tracé reste à sa position transmise. À la sélection d'un véhicule, un cercle blanc
+						marque sa dernière position reçue.
 					</p>
 					<p>
 						Les rames de métro et de funiculaire sont placées d'après les horaires théoriques :

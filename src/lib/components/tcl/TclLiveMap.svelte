@@ -51,7 +51,13 @@
 	import MapLabels from '$lib/components/map/labels/MapLabels.svelte';
 	import { STYLE_LABEL_SUPPORT } from '$lib/components/map/labels/labelLayers';
 	import { createMapStyleState } from '$lib/utils/mapStyleToggle.svelte';
-	import { locateOnPath, pathCoordinates, projectOnPath, type RoutePath } from './routePath';
+	import {
+		locateOnPath,
+		pathCoordinates,
+		projectOnPath,
+		stopAhead,
+		type RoutePath,
+	} from './routePath';
 
 	interface Props {
 		vehicles: MapVehicle[];
@@ -111,6 +117,7 @@
 		linear: boolean;
 		fixS: number;
 		fixAt: number;
+		cap: number;
 		speed: number;
 		oriented: boolean;
 		smooth: boolean;
@@ -145,6 +152,7 @@
 	const MAX_FOLLOW_MS = 45;
 	const BACK_MS = 8;
 	const TELEPORT_M = 1_500;
+	const STOP_MARGIN_M = 15;
 	const LINE_GLIDE_MS_PER_M = 100;
 	const MAX_LINE_GLIDE_MS = 20_000;
 	const RESUME_MS = 5_000;
@@ -513,6 +521,7 @@
 				linear: glideEasing === 'linear',
 				fixS: matched?.s ?? 0,
 				fixAt,
+				cap: Infinity,
 				speed: 0,
 				oriented: matched?.oriented ?? false,
 				smooth: false,
@@ -537,7 +546,8 @@
 				}
 				next.mode = 'predict';
 				next.speed = !matched.oriented || speed < MIN_SPEED_MS ? 0 : speed;
-				const target = matched.s + advance(next.speed, (clock - fixAt) / 1000);
+				next.cap = stopAhead(matched.path, matched.s, STOP_MARGIN_M);
+				const target = Math.min(next.cap, matched.s + advance(next.speed, (clock - fixAt) / 1000));
 				let current: number | null = samePath ? track.s : null;
 				if (current === null && track && animate) {
 					const projected = projectOnPath(matched.path, track.lon, track.lat);
@@ -603,7 +613,9 @@
 			let bearing = vehicle.bearing;
 			if (track && track.mode === 'predict' && track.path) {
 				const elapsed = (clock - track.fixAt) / 1000;
-				const target = Math.min(track.path.length, track.fixS + advance(track.speed, elapsed));
+				const reach = track.fixS + advance(track.speed, elapsed);
+				const held = reach >= track.cap;
+				const target = Math.min(track.path.length, track.cap, reach);
 				const pause = now - track.stepAt;
 				const from = track.s ?? target;
 				let along = target;
@@ -611,9 +623,15 @@
 					const fastest = Math.min(MAX_FOLLOW_MS, Math.max(MIN_FOLLOW_MS, 1.5 * track.speed + 4));
 					const rate = Math.max(
 						track.speed > 0 ? 0 : -BACK_MS,
-						Math.min(fastest, cruise(track.speed, elapsed) + (target - from) / FOLLOW_S),
+						Math.min(
+							fastest,
+							(held ? 0 : cruise(track.speed, elapsed)) + (target - from) / FOLLOW_S,
+						),
 					);
 					along = from + (rate * pause) / 1000;
+					if (from <= track.cap) {
+						along = Math.min(along, track.cap);
+					}
 				}
 				track.stepAt = now;
 				track.s = along;

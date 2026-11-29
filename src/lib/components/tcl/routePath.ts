@@ -3,12 +3,15 @@ const LON0 = 4.85;
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((LAT0 * Math.PI) / 180);
 const MAX_HEADING_GAP = 75;
+const MAX_STOP_GAP_M = 35;
+const SAME_STOP_M = 20;
 
 export type RoutePath = {
 	x: Float64Array;
 	y: Float64Array;
 	cum: Float64Array;
 	tangent: Float32Array;
+	stops: Float64Array;
 	length: number;
 };
 
@@ -45,7 +48,7 @@ export function decodePath(encoded: number[]): RoutePath | null {
 			tangent[index] = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
 		}
 	}
-	return { x, y, cum, tangent, length: cum[count - 1] };
+	return { x, y, cum, tangent, stops: new Float64Array(0), length: cum[count - 1] };
 }
 
 export function pathCoordinates(path: RoutePath): [number, number][] {
@@ -114,4 +117,27 @@ export function locateOnPath(path: RoutePath, s: number): Located {
 		lat: LAT0 + (ay + dy * ratio) / METERS_PER_DEGREE,
 		bearing: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360,
 	};
+}
+
+export function attachStops(path: RoutePath, encoded: number[]): void {
+	const along: number[] = [];
+	for (let index = 0; index + 1 < encoded.length; index += 2) {
+		const projected = projectOnPath(path, encoded[index] / 1e5, encoded[index + 1] / 1e5);
+		if (projected.distance <= MAX_STOP_GAP_M) {
+			along.push(projected.s);
+		}
+	}
+	along.sort((a, b) => a - b);
+	path.stops = Float64Array.from(
+		along.filter((value, index) => index === 0 || value - along[index - 1] > SAME_STOP_M),
+	);
+}
+
+export function stopAhead(path: RoutePath, s: number, margin: number): number {
+	for (const stop of path.stops) {
+		if (stop > s + margin) {
+			return stop;
+		}
+	}
+	return Infinity;
 }
