@@ -1,7 +1,11 @@
 import { getTclDb } from './db';
 
 const WFS_URL = 'https://data.grandlyon.com/geoserver/sytral/ows';
-const LAYERS = ['sytral:tcl_sytral.tcllignebus_2_0_0', 'sytral:tcl_sytral.tcllignetram_2_0_0'];
+const LAYERS = [
+	'sytral:tcl_sytral.tcllignebus_2_0_0',
+	'sytral:tcl_sytral.tcllignetram_2_0_0',
+	'sytral:tcl_sytral.tcllignemf_2_0_0',
+];
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 10 * 60 * 1000;
 
