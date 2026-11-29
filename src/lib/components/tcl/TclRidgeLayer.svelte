@@ -30,7 +30,10 @@
 	const EARTH_M = 40_075_016.686;
 	const TILE_PX = 512;
 	const PEAK_PX = 110;
-	const MIN_PEAK_PX = 55;
+	const PEAK_ZOOM = 13;
+	const SHRINK = 0.75;
+	const GROW = 0.5;
+	const MIN_PEAK_PX = 24;
 	const MAX_PEAK_PX = 200;
 	const OFFSET_PX = 3;
 	const HIT_PX = 9;
@@ -375,7 +378,11 @@
 				const zoom = map.getZoom();
 				const meterPerPixel =
 					(EARTH_M * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (TILE_PX * 2 ** zoom);
-				const peakPixels = clamp(PEAK_PX * 2 ** ((zoom - 13) / 2), MIN_PEAK_PX, MAX_PEAK_PX);
+				const peakPixels = clamp(
+					PEAK_PX * 2 ** ((zoom - PEAK_ZOOM) * (zoom < PEAK_ZOOM ? SHRINK : GROW)),
+					MIN_PEAK_PX,
+					MAX_PEAK_PX,
+				);
 				const scale = (peakPixels * meterPerPixel) / Math.max(peak - floor, 0.001);
 				const offset = OFFSET_PX * meterPerPixel;
 				mesh.material.uniforms.uScale.value = scale;
