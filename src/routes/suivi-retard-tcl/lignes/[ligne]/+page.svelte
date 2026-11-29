@@ -239,7 +239,7 @@
 			return '—';
 		}
 		const minutes = Math.floor(seconds / 60);
-		return `${Math.floor(minutes / 60) % 24} h ${String(minutes % 60).padStart(2, '0')}`;
+		return `${Math.floor(minutes / 60) % 24}\u00a0h\u00a0${String(minutes % 60).padStart(2, '0')}`;
 	}
 
 	function formatDuration(seconds: number | null): string {
@@ -248,14 +248,14 @@
 		}
 		const minutes = Math.round(seconds / 60);
 		return minutes >= 60
-			? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`
-			: `${minutes} min`;
+			? `${Math.floor(minutes / 60)}\u00a0h\u00a0${String(minutes % 60).padStart(2, '0')}`
+			: `${minutes}\u00a0min`;
 	}
 
 	function formatMinutes(value: number | null | undefined): string {
 		return value === null || value === undefined
 			? '—'
-			: `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} min`;
+			: `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}\u00a0min`;
 	}
 
 	function formatDay(value: unknown): string {
@@ -283,10 +283,10 @@
 		const rest = total % 60;
 		const text =
 			minutes === 0
-				? `${rest} s`
+				? `${rest}\u00a0s`
 				: rest === 0
-					? `${minutes} min`
-					: `${minutes} min ${String(rest).padStart(2, '0')}`;
+					? `${minutes}\u00a0min`
+					: `${minutes}\u00a0min\u00a0${String(rest).padStart(2, '0')}`;
 		return `${seconds > 0 ? '+' : '−'}${text}`;
 	}
 
@@ -954,7 +954,7 @@
 					{:else}
 						Dernière position connue de chaque {vehicleNoun}, avec son écart à l’horaire.
 					{/if}
-					Cliquez sur une ligne pour la repérer sur la carte.
+					Cliquez dans la liste pour la repérer sur la carte.
 				</p>
 			{/snippet}
 			{#snippet actions()}
@@ -1009,8 +1009,8 @@
 		<TclSection title="Horaires prévus aujourd’hui">
 			{#snippet intro()}
 				<p>
-					Départs prévus par heure le {longDayFormat.format(noonOf(sheet.today))}, d’après les
-					horaires théoriques.
+					Départs par heure le {longDayFormat.format(noonOf(sheet.today))}, d’après les horaires
+					théoriques.
 				</p>
 			{/snippet}
 			{#snippet explain()}
@@ -1117,7 +1117,7 @@
 		{#snippet actions()}
 			{#if measured}
 				<a href={`${resolve('/suivi-retard-tcl')}${lineQuery}`} class={TEXT_LINK}
-					>Analyse détaillée →</a
+					>Retards détaillés →</a
 				>
 			{/if}
 		{/snippet}

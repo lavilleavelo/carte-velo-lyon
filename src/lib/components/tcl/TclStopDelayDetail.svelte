@@ -242,11 +242,11 @@
 			· {shown.n} passage{shown.n > 1 ? 's' : ''} mesuré{shown.n > 1 ? 's' : ''}
 		</span>
 	{:else}
-		Survolez ou touchez une barre pour voir le détail d'une heure.
+		Survolez ou touchez une barre pour voir le détail d’une heure.
 	{/if}
 </p>
 <p class="text-[11px] text-gray-500">
-	D'après {n.toLocaleString('fr-FR')} passage{n > 1 ? 's' : ''} mesuré{n > 1 ? 's' : ''}{n < FEW
+	D’après {n.toLocaleString('fr-FR')} passage{n > 1 ? 's' : ''} mesuré{n > 1 ? 's' : ''}{n < FEW
 		? ' : encore peu de relevés, à prendre avec prudence'
 		: ''}.
 	{#if sparse}Barres pâles : moins de {SPARSE} passages.{/if}

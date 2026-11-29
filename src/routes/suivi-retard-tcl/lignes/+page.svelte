@@ -23,7 +23,7 @@
 </script>
 
 {#snippet lineList(lines: (typeof data.groups)[number]['lines'])}
-	<ul class="grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+	<ul class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
 		{#each lines as line (line.line)}
 			<li>
 				<a
@@ -37,7 +37,7 @@
 						text={line.text}
 						class="min-w-11 px-1.5 py-0.5 text-xs"
 					/>
-					<span class="min-w-0 truncate">{line.name}</span>
+					<span class="min-w-0 sm:truncate">{line.name}</span>
 				</a>
 			</li>
 		{/each}
@@ -75,14 +75,14 @@
 		</p>
 	{:else}
 		<label class="relative mb-6 block max-w-md">
-			<span class="sr-only">Rechercher une ligne</span>
+			<span class="sr-only">Rechercher une ligne ou un terminus</span>
 			<Search
 				class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-500"
 			/>
 			<input
 				type="search"
 				bind:value={search}
-				placeholder="Rechercher une ligne ou un terminus (C13, T1, Perrache…)"
+				placeholder="Ligne ou terminus (C13, T1, Perrache…)"
 				class="h-10 w-full rounded-lg border border-gray-300 bg-white pr-3 pl-9 text-sm text-gray-900 placeholder:text-gray-500 focus:border-brand-navy focus:ring-brand-navy"
 			/>
 		</label>
