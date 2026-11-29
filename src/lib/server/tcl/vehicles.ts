@@ -4,6 +4,7 @@ import {
 	lineCode,
 	parseDuration,
 	recordedAt,
+	serviceDay,
 	stopIdOf,
 	vehicleKey,
 } from './siri';
@@ -22,6 +23,7 @@ export type LiveVehicle = {
 	line: string;
 	direction: string;
 	journey: string | null;
+	day: string | null;
 	lat: number;
 	lon: number;
 	bearing: number | null;
@@ -30,6 +32,8 @@ export type LiveVehicle = {
 	recordedAt: string;
 	destination: number | null;
 	stop: number | null;
+	order: number | null;
+	aimed: number | null;
 };
 
 export type TrackedVehicle = LiveVehicle & { speed: number | null };
@@ -44,6 +48,11 @@ function text(value: unknown): string | null {
 	return typeof inner === 'string' ? inner : null;
 }
 
+function epochSeconds(value: unknown): number | null {
+	const time = typeof value === 'string' ? Date.parse(value) : NaN;
+	return time > 0 ? Math.round(time / 1000) : null;
+}
+
 export function compactVehicle(activity: Record<string, unknown>): LiveVehicle | null {
 	const journey = (activity.MonitoredVehicleJourney ?? {}) as Record<string, unknown>;
 	const location = (journey.VehicleLocation ?? {}) as Record<string, unknown>;
@@ -56,12 +65,15 @@ export function compactVehicle(activity: Record<string, unknown>): LiveVehicle |
 		return null;
 	}
 	const bearing = Number(journey.Bearing);
+	const call = (journey.MonitoredCall ?? {}) as Record<string, unknown>;
+	const order = Number(call.Order);
 	const destination = text(journey.DestinationRef)?.match(/SP:(\d+):/)?.[1];
 	return {
 		id: id.replace(/^.*Vehicle:[^:]*:/, '').replace(/:[^:]*$/, ''),
 		line,
 		direction: directionOf(journey),
 		journey: journeyKey(journey),
+		day: serviceDay(journey),
 		lat: Math.round(lat * 1e5) / 1e5,
 		lon: Math.round(lon * 1e5) / 1e5,
 		bearing: Number.isFinite(bearing) ? bearing : null,
@@ -69,7 +81,9 @@ export function compactVehicle(activity: Record<string, unknown>): LiveVehicle |
 		status: typeof journey.VehicleStatus === 'string' ? journey.VehicleStatus : null,
 		recordedAt: time,
 		destination: destination ? Number(destination) : null,
-		stop: stopIdOf((journey.MonitoredCall ?? {}) as Record<string, unknown>),
+		stop: stopIdOf(call),
+		order: Number.isInteger(order) ? order : null,
+		aimed: epochSeconds(call.AimedDepartureTime) ?? epochSeconds(call.AimedArrivalTime),
 	};
 }
 

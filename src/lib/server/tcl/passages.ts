@@ -4,7 +4,7 @@ import { transaction } from '$lib/server/counters/db';
 import { getTclDb } from './db';
 import { readRecords, tclDataDir } from './files';
 import { createTripMatcher, getGtfsStatus, type TripStop } from './gtfs';
-import { directionOf, journeyKey, stopIdOf } from './siri';
+import { directionOf, journeyKey, serviceDay, stopIdOf } from './siri';
 
 const MAX_STOP_DISTANCE_M = 40;
 const MAX_GAP_S = 120;
@@ -57,13 +57,6 @@ function epoch(value: unknown): number | null {
 	}
 	const time = Date.parse(value);
 	return Number.isNaN(time) ? null : Math.round(time / 1000);
-}
-
-function serviceDay(journey: Record<string, unknown>): string | null {
-	const frame = (journey.FramedVehicleJourneyRef ?? {}) as Record<string, unknown>;
-	const value = (frame.DataFrameRef as { value?: unknown } | undefined)?.value;
-	const match = typeof value === 'string' ? value.match(/(\d{4})\.(\d{2})\.(\d{2})/) : null;
-	return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
 }
 
 export function createPassageDetector() {

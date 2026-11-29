@@ -77,6 +77,13 @@ export function recordedAt(item: Json): string | null {
 	return text(item.RecordedAtTime);
 }
 
+export function serviceDay(journey: Json): string | null {
+	const match = text(object(journey.FramedVehicleJourneyRef).DataFrameRef)?.match(
+		/(\d{4})\.(\d{2})\.(\d{2})/,
+	);
+	return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+}
+
 export function directionOf(item: Json): string {
 	return text(item.DirectionRef) ?? '';
 }
