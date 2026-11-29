@@ -13,6 +13,8 @@ const LOOKAHEAD = 8;
 const RESYNC_DISTANCE_M = 300;
 const RETRY_MATCH_S = 600;
 const MAX_PASSAGE_DELAY_S = 60 * 60;
+const MAX_HOLD_S = 600;
+const MAX_HOLD_M = 500;
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((45.76 * Math.PI) / 180);
 
@@ -24,6 +26,7 @@ export type Passage = {
 	order: number;
 	aimed: number;
 	actual: number;
+	near: number | null;
 };
 
 type Point = { t: number; x: number; y: number };
@@ -38,7 +41,7 @@ type Track = {
 	stops: (TripStop & { x: number; y: number })[];
 	next: number;
 	last: Point | null;
-	seen: Set<number>;
+	seen: Map<number, Passage>;
 	passages: Passage[];
 };
 
@@ -97,8 +100,7 @@ export function createPassageDetector() {
 		if (track.seen.has(stop.seq) || Math.abs(time - aimed) > MAX_PASSAGE_DELAY_S) {
 			return;
 		}
-		track.seen.add(stop.seq);
-		track.passages.push({
+		const passage: Passage = {
 			line: track.line,
 			direction: track.direction,
 			journey: track.journey,
@@ -106,7 +108,25 @@ export function createPassageDetector() {
 			order: stop.seq,
 			aimed,
 			actual: Math.round(time),
-		});
+			near: index === 0 || index === track.stops.length - 1 ? null : 0,
+		};
+		track.seen.set(stop.seq, passage);
+		track.passages.push(passage);
+	}
+
+	function heldAt(track: Track, point: { x: number; y: number }): Passage | null {
+		let best: Passage | null = null;
+		let bestDistance = MAX_STOP_DISTANCE_M;
+		for (let index = Math.max(0, track.next - LOOKAHEAD); index < track.next; index++) {
+			const stop = track.stops[index];
+			const passage = track.seen.get(stop.seq);
+			const distance = Math.hypot(stop.x - point.x, stop.y - point.y);
+			if (passage && distance <= bestDistance) {
+				best = passage;
+				bestDistance = distance;
+			}
+		}
+		return best;
 	}
 
 	function resolve(track: Track, journey: Record<string, unknown>, t: number) {
@@ -179,7 +199,7 @@ export function createPassageDetector() {
 					stops: [],
 					next: 0,
 					last: null,
-					seen: new Set(),
+					seen: new Map(),
 					passages: [],
 				};
 				tracks.set(key, track);
@@ -193,6 +213,12 @@ export function createPassageDetector() {
 			track.last = point;
 			const gap = last ? t - last.t : Infinity;
 			const length = last ? Math.hypot(point.x - last.x, point.y - last.y) : 0;
+			if (last && gap > 0 && gap <= MAX_HOLD_S && length <= MAX_HOLD_M) {
+				const held = heldAt(track, last);
+				if (held && held.near !== null) {
+					held.near += gap;
+				}
+			}
 			if (!last || gap > MAX_GAP_S || gap <= 0 || length > MAX_SEGMENT_M) {
 				const index = nearestIndex(track, point, track.next);
 				if (index >= 0) {

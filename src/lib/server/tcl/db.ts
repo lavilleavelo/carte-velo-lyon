@@ -102,7 +102,8 @@ const SCHEMA = `
 		stop_id INTEGER NOT NULL,
 		stop_order INTEGER NOT NULL,
 		aimed INTEGER NOT NULL,
-		actual INTEGER NOT NULL
+		actual INTEGER NOT NULL,
+		near INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS passages_stop_day ON passages (stop_id, day);
 	CREATE INDEX IF NOT EXISTS passages_day ON passages (day);
@@ -200,6 +201,10 @@ export function getTclDb(): DatabaseSync {
 			}
 		}
 		db.exec(SCHEMA);
+		const passages = db.prepare('PRAGMA table_info(passages)').all() as { name: string }[];
+		if (!passages.some((column) => column.name === 'near')) {
+			db.exec('ALTER TABLE passages ADD COLUMN near INTEGER');
+		}
 	}
 	return db;
 }

@@ -18,7 +18,7 @@ import {
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters } from './vehicles';
 
-export const SUMMARY_VERSION = 11;
+export const SUMMARY_VERSION = 12;
 
 export const GRENETTE = {
 	westLon: 4.8327,
@@ -381,7 +381,7 @@ function store(summary: DaySummary): void {
 		'INSERT INTO cells (line, direction, day, lat_index, lon_index, journeys, lost_s, bus_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 	);
 	const insertPassage = db.prepare(
-		'INSERT INTO passages (day, line, direction, journey, stop_id, stop_order, aimed, actual) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+		'INSERT INTO passages (day, line, direction, journey, stop_id, stop_order, aimed, actual, near) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
 	);
 	transaction(db, () => {
 		for (const table of [
@@ -472,6 +472,7 @@ function store(summary: DaySummary): void {
 				passage.order,
 				passage.aimed,
 				passage.actual,
+				passage.near === null ? null : Math.round(passage.near),
 			);
 		}
 	});

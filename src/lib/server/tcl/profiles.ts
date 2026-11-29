@@ -5,6 +5,8 @@ import type { RouteCollection } from './routes';
 import { parisHour } from './summary';
 
 const MIN_SAMPLES = 3;
+const MIN_DWELL_SAMPLES = 10;
+const MAX_DWELL_S = 600;
 const MAX_SNAP_M = 60;
 const MAX_DETOUR = 3;
 const METERS_PER_DEGREE = 111_320;
@@ -31,6 +33,7 @@ export type RouteProfile<Window extends string = string> = {
 	paths: Position[][];
 	segments: Record<Window, Record<Period, SegmentStat[]>>;
 	delays: Record<Window, Record<Period, StopStat[]>>;
+	dwells: Record<Window, Record<Period, StopStat[]>>;
 };
 
 type Samples = { planned: number[]; actual: number[] };
@@ -42,6 +45,7 @@ type Collector = {
 	index: Map<number, number>;
 	segments: Record<Period, Samples[][]>;
 	delays: Record<Period, number[][][]>;
+	dwells: Record<Period, { n: number; total: number }[][]>;
 };
 
 const patternCache = new Map<string, { version: string | null; patterns: Map<string, number[]> }>();
@@ -294,6 +298,7 @@ export function routeProfiles<Window extends string>(options: {
 				index: new Map(stopIds.map((id, index) => [id, index])),
 				segments: perPeriod(stopIds.length - 1, () => ({ planned: [], actual: [] })),
 				delays: perPeriod(stopIds.length, () => []),
+				dwells: perPeriod(stopIds.length, () => ({ n: 0, total: 0 })),
 			});
 		}
 	}
@@ -335,17 +340,18 @@ export function routeProfiles<Window extends string>(options: {
 		seq: number;
 		aimed: number;
 		actual: number;
+		near: number | null;
 	};
 	const journeys = new Map<string, Row[]>();
 	const rows = db
 		.prepare(
-			`SELECT day, journey, line, direction, stop_id AS stopId, stop_order AS seq, aimed, actual
+			`SELECT day, journey, line, direction, stop_id AS stopId, stop_order AS seq, aimed, actual, near
 			 FROM passages
 			 WHERE line IN (${placeholders(lines)}) AND day BETWEEN ? AND ?`,
 		)
 		.iterate(...lines, from, to) as IterableIterator<Row>;
 	for (const row of rows) {
-		if (row.seq <= 1 || !collectors.has(`${row.line}|${row.direction}`)) {
+		if (!collectors.has(`${row.line}|${row.direction}`)) {
 			continue;
 		}
 		const key = `${row.day}|${row.journey}`;
@@ -364,15 +370,34 @@ export function routeProfiles<Window extends string>(options: {
 			continue;
 		}
 		passages.sort((a, b) => a.seq - b.seq);
+		const timed = passages.some((row) => row.near !== null);
 		let previous: { row: Row; index: number } | null = null;
+		let anchor: { seq: number; index: number } | null = null;
 		for (const row of passages) {
 			const index = collector.index.get(row.stopId);
 			if (index === undefined) {
 				previous = null;
+				anchor = null;
+				continue;
+			}
+			if (timed && anchor && row.seq - anchor.seq === index - anchor.index) {
+				for (let missed = anchor.index + 1; missed < index; missed++) {
+					for (const window of windowsAt(row.aimed)) {
+						collector.dwells[period][missed][window].n++;
+					}
+				}
+			}
+			anchor = { seq: row.seq, index };
+			if (row.seq <= 1) {
 				continue;
 			}
 			for (const window of windowsAt(row.aimed)) {
 				collector.delays[period][index][window].push(row.actual - row.aimed);
+				if (row.near !== null) {
+					const dwell = collector.dwells[period][index][window];
+					dwell.n++;
+					dwell.total += Math.min(row.near, MAX_DWELL_S);
+				}
 			}
 			if (previous && previous.index + 1 === index) {
 				const planned = row.aimed - previous.row.aimed;
@@ -426,6 +451,14 @@ export function routeProfiles<Window extends string>(options: {
 				}),
 			),
 		);
+		const dwells = byWindow((window) =>
+			byPeriod((period) =>
+				collector.dwells[period].map((perWindow): StopStat => {
+					const { n, total } = perWindow[window];
+					return n >= MIN_DWELL_SAMPLES ? [n, Math.round(total / n)] : null;
+				}),
+			),
+		);
 		const measured = windowKeys.some((key) =>
 			PERIODS.some((period) => segments[key][period].some((stat) => stat !== null)),
 		);
@@ -441,6 +474,7 @@ export function routeProfiles<Window extends string>(options: {
 			paths: segmentPaths(routes, collector.line, collector.direction, known),
 			segments,
 			delays,
+			dwells,
 		});
 	}
 
