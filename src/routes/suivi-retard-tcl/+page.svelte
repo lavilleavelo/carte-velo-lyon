@@ -664,11 +664,26 @@
 				)}
 			</p>
 		</div>
-		<a
-			href={resolve('/suivi-retard-tcl/direct')}
-			class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
-			>Carte en direct →</a
-		>
+		<div class="flex flex-wrap gap-2">
+			{#if report.selection.lines?.length === 1}
+				<a
+					href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: report.selection.lines[0] })}
+					class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+					>Fiche de la ligne {report.selection.lines[0]} →</a
+				>
+			{:else}
+				<a
+					href={resolve('/suivi-retard-tcl/lignes')}
+					class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+					>Fiches des lignes →</a
+				>
+			{/if}
+			<a
+				href={resolve('/suivi-retard-tcl/direct')}
+				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+				>Carte en direct →</a
+			>
+		</div>
 	</header>
 
 	<div bind:this={tabsTop} class="scroll-mt-11 md:scroll-mt-16"></div>

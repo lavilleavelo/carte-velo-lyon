@@ -1154,11 +1154,18 @@
 						<span class="text-gray-500">
 							Seule la ligne {lineLabel(selection.line)} est affichée.
 						</span>
-						<a
-							class="font-medium text-brand-navy underline-offset-2 hover:underline"
-							href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
-							>Ses retards →</a
-						>
+						<span class="flex flex-wrap gap-x-3 gap-y-1">
+							<a
+								class="font-medium text-brand-navy underline-offset-2 hover:underline"
+								href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: selection.line })}
+								>Sa fiche →</a
+							>
+							<a
+								class="font-medium text-brand-navy underline-offset-2 hover:underline"
+								href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
+								>Ses retards →</a
+							>
+						</span>
 					</div>
 				</div>
 			{/if}
