@@ -13,7 +13,8 @@
 	import { resolve } from '$app/paths';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
-	import { expectedLabel, passedLabel } from '$lib/components/tcl/stopTimes';
+	import TclStopTime from '$lib/components/tcl/TclStopTime.svelte';
+	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
 	import type { PageProps } from './$types';
 
@@ -640,12 +641,6 @@
 	const TEXT_LINK = 'text-sm font-medium text-brand-navy underline-offset-2 hover:underline';
 </script>
 
-{#snippet stopTime(label: string | null)}
-	{#if label}
-		<dd class="col-span-2 text-right text-gray-500 tabular-nums">{label}</dd>
-	{/if}
-{/snippet}
-
 <div class="py-4 md:py-6">
 	<header class="mb-4 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5">
 		<a
@@ -1034,13 +1029,13 @@
 												<div class="grid grid-cols-[auto_1fr] gap-x-3">
 													<dt>Dernier arrêt</dt>
 													<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
-													{@render stopTime(
-														passedLabel(
+													<TclStopTime
+														time={passedTime(
 															selected.stopAimed,
 															selected.delay,
 															selected.fixAt === null ? null : selected.fixAt / 1000,
-														),
-													)}
+														)}
+													/>
 												</div>
 											{/if}
 											{#if selected.nextStopName}
@@ -1049,13 +1044,13 @@
 													<dd class="text-right font-medium text-gray-900">
 														{selected.nextStopName}
 													</dd>
-													{@render stopTime(
-														expectedLabel(
+													<TclStopTime
+														time={expectedTime(
 															selected.nextStopAimed,
 															selected.delay,
 															(coarseNow + clockOffset) / 1000,
-														),
-													)}
+														)}
+													/>
 												</div>
 											{/if}
 											{#if selected.number}

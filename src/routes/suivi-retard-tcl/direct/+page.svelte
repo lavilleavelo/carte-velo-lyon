@@ -35,7 +35,8 @@
 		trainsAt,
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
-	import { expectedLabel, passedLabel } from '$lib/components/tcl/stopTimes';
+	import TclStopTime from '$lib/components/tcl/TclStopTime.svelte';
+	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -966,12 +967,6 @@
 	}
 </script>
 
-{#snippet stopTime(label: string | null)}
-	{#if label}
-		<dd class="col-span-2 text-right text-gray-500 tabular-nums">{label}</dd>
-	{/if}
-{/snippet}
-
 {#snippet stopLink(name: string | null, id: number | null)}
 	{#if id !== null}
 		<button
@@ -1368,7 +1363,7 @@
 								<dd class="text-right font-medium text-gray-900">
 									{@render stopLink(selected.nextStopName, selected.nextStopId)}
 								</dd>
-								{@render stopTime(expectedLabel(selected.nextStopAimed, null, 0))}
+								<TclStopTime time={expectedTime(selected.nextStopAimed, null, 0)} />
 							</div>
 						</dl>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
@@ -1402,13 +1397,13 @@
 									<dd class="text-right font-medium text-gray-900">
 										{@render stopLink(selected.stopName, selected.stopId)}
 									</dd>
-									{@render stopTime(
-										passedLabel(
+									<TclStopTime
+										time={passedTime(
 											selected.stopAimed,
 											selected.delay,
 											selected.fixAt === null ? null : selected.fixAt / 1000,
-										),
-									)}
+										)}
+									/>
 								</div>
 							{/if}
 							{#if selected.nextStopName}
@@ -1417,13 +1412,13 @@
 									<dd class="text-right font-medium text-gray-900">
 										{@render stopLink(selected.nextStopName, selected.nextStopId)}
 									</dd>
-									{@render stopTime(
-										expectedLabel(
+									<TclStopTime
+										time={expectedTime(
 											selected.nextStopAimed,
 											selected.delay,
 											(coarseNow + clockOffset) / 1000,
-										),
-									)}
+										)}
+									/>
 								</div>
 							{/if}
 							<div class="flex justify-between gap-3">
