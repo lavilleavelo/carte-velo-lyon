@@ -11,6 +11,7 @@
 		color: string;
 		textColor: string;
 		aging: boolean;
+		theoretical?: boolean;
 	};
 
 	export type MapShape = {
@@ -109,10 +110,10 @@
 		fixS: number;
 		fixAt: number;
 		speed: number;
-		reversed: boolean;
-		offset: number;
-		offsetAt: number;
-		shownS: number;
+		oriented: boolean;
+		smooth: boolean;
+		slow: boolean;
+		stepAt: number;
 		s: number | null;
 		lon: number;
 		lat: number;
@@ -127,17 +128,28 @@
 	const HIT_RADIUS = 16;
 	const MIN_GLIDE_M = 1;
 	const GLIDE_FRAME_MS = 40;
+	const STUCK_FRAME_MS = 1_000;
 	const PREDICT_FRAME_MS = 100;
 	const OFF_ROUTE_M = 80;
 	const NEAR_BEHIND_M = 150;
-	const NEAR_AHEAD_M = 3_000;
+	const NEAR_AHEAD_M = 300;
+	const NEAR_AHEAD_MS = 30;
+	const REPLAY_STEP_S = 60;
 	const REVERSE_M = 40;
-	const DECAY_S = 30;
+	const HORIZON_S = 30;
+	const DECAY_S = 15;
+	const FOLLOW_S = 12;
+	const MIN_FOLLOW_MS = 16;
+	const MAX_FOLLOW_MS = 45;
+	const BACK_MS = 8;
+	const TELEPORT_M = 1_500;
+	const LINE_GLIDE_MS_PER_M = 100;
+	const MAX_LINE_GLIDE_MS = 20_000;
+	const RESUME_MS = 5_000;
 	const MIN_SPEED_MS = 0.4;
-	const MAX_SPEED_MS = 14;
-	const CORRECTION_MS = 2_500;
-	const MAX_CORRECTION_M = 250;
-	const MAX_HOLD_M = 60;
+	const MAX_SPEED_MS = 30;
+	const THEORETICAL_GLIDE_MS = 1_000;
+	const THEORETICAL_MAX_M = 2_000;
 	const RAW_MARK_M = 12;
 	const DETAIL_ZOOM = 13.5;
 	const STOPS_ZOOM = 14.5;
@@ -247,6 +259,7 @@
 	});
 	let frame = 0;
 	let lastFrameAt = 0;
+	let frameAt = 0;
 	let frameMs = GLIDE_FRAME_MS;
 	let epoch = 0;
 	let seenPaths: Map<string, RoutePath[]> | null = null;
@@ -327,6 +340,9 @@
 			return 1;
 		}
 		const progress = Math.min(1, Math.max(0, (now - track.start) / track.duration));
+		if (track.smooth) {
+			return progress * progress * (3 - 2 * progress);
+		}
 		return track.linear ? progress : 1 - (1 - progress) * (1 - progress);
 	}
 
@@ -348,7 +364,14 @@
 	}
 
 	function advance(speed: number, seconds: number): number {
-		return speed * DECAY_S * (1 - Math.exp(-Math.max(0, seconds) / DECAY_S));
+		const elapsed = Math.max(0, seconds);
+		const tail =
+			elapsed > HORIZON_S ? DECAY_S * (1 - Math.exp(-(elapsed - HORIZON_S) / DECAY_S)) : 0;
+		return speed * (Math.min(elapsed, HORIZON_S) + tail);
+	}
+
+	function cruise(speed: number, seconds: number): number {
+		return seconds <= HORIZON_S ? speed : speed * Math.exp(-(seconds - HORIZON_S) / DECAY_S);
 	}
 
 	function clampSpeed(speed: number): number {
@@ -356,33 +379,65 @@
 	}
 
 	function matchPath(vehicle: MapVehicle, track: Track | undefined) {
-		const candidates = [
+		const heading = vehicle.bearing !== null && vehicle.bearing !== 0 ? vehicle.bearing : null;
+		if (track?.path && track.s !== null) {
+			const anchor = track.mode === 'predict' ? track.fixS : track.s;
+			const gap =
+				vehicle.fixAt !== null && track.mode === 'predict'
+					? Math.max(0, (vehicle.fixAt - track.fixAt) / 1000)
+					: REPLAY_STEP_S;
+			for (const filter of heading === null ? [null] : [heading, null]) {
+				const near = projectOnPath(
+					track.path,
+					vehicle.lon,
+					vehicle.lat,
+					anchor - NEAR_BEHIND_M,
+					anchor + NEAR_AHEAD_M + NEAR_AHEAD_MS * gap,
+					filter,
+				);
+				if (near.distance <= OFF_ROUTE_M) {
+					return { path: track.path, s: near.s, oriented: filter !== null || track.oriented };
+				}
+			}
+		}
+		const labelled = [
 			...(paths.get(`${vehicle.line}|${vehicle.direction}`) ?? []),
 			...(paths.get(`${vehicle.line}|any`) ?? []),
 		];
-		if (candidates.length === 0) {
-			return null;
-		}
-		if (track?.path && track.s !== null && candidates.includes(track.path)) {
-			const near = projectOnPath(
-				track.path,
-				vehicle.lon,
-				vehicle.lat,
-				track.s - NEAR_BEHIND_M,
-				track.s + NEAR_AHEAD_M,
-			);
-			if (near.distance <= OFF_ROUTE_M) {
-				return { path: track.path, s: near.s };
+		const searches: [RoutePath[], number | null][] =
+			heading === null
+				? [[labelled, null]]
+				: [
+						[
+							[
+								...(paths.get(`${vehicle.line}|outbound`) ?? []),
+								...(paths.get(`${vehicle.line}|inbound`) ?? []),
+								...(paths.get(`${vehicle.line}|any`) ?? []),
+							],
+							heading,
+						],
+						[labelled, null],
+					];
+		for (const [candidates, filter] of searches) {
+			let best: { path: RoutePath; s: number; distance: number } | null = null;
+			for (const path of candidates) {
+				const projected = projectOnPath(
+					path,
+					vehicle.lon,
+					vehicle.lat,
+					-Infinity,
+					Infinity,
+					filter,
+				);
+				if (projected.distance <= OFF_ROUTE_M && (!best || projected.distance < best.distance)) {
+					best = { path, s: projected.s, distance: projected.distance };
+				}
+			}
+			if (best) {
+				return { path: best.path, s: best.s, oriented: filter !== null };
 			}
 		}
-		let best: { path: RoutePath; s: number; distance: number } | null = null;
-		for (const path of candidates) {
-			const projected = projectOnPath(path, vehicle.lon, vehicle.lat);
-			if (projected.distance <= OFF_ROUTE_M && (!best || projected.distance < best.distance)) {
-				best = { path, s: projected.s, distance: projected.distance };
-			}
-		}
-		return best;
+		return null;
 	}
 
 	function retarget(list: MapVehicle[]) {
@@ -405,7 +460,7 @@
 				track.rawBearing = vehicle.bearing ?? track.rawBearing;
 				continue;
 			}
-			const matched = estimate ? matchPath(vehicle, track) : null;
+			const matched = estimate && !vehicle.theoretical ? matchPath(vehicle, track) : null;
 			const shown: [number, number] = track ? [track.lon, track.lat] : [vehicle.lon, vehicle.lat];
 			const next: Track = {
 				epoch,
@@ -428,10 +483,10 @@
 				fixS: matched?.s ?? 0,
 				fixAt,
 				speed: 0,
-				reversed: false,
-				offset: 0,
-				offsetAt: now,
-				shownS: -Infinity,
+				oriented: matched?.oriented ?? false,
+				smooth: false,
+				slow: false,
+				stepAt: now,
 				s: matched?.s ?? null,
 				lon: shown[0],
 				lat: shown[1],
@@ -441,29 +496,26 @@
 			if (matched && vehicle.fixAt !== null) {
 				let speed = clampSpeed(vehicle.speed ?? 0);
 				if (samePath && track.mode === 'predict') {
-					next.reversed = track.reversed;
 					const gap = (fixAt - track.fixAt) / 1000;
 					const delta = matched.s - track.fixS;
-					if (gap >= 5) {
-						next.reversed = delta < -REVERSE_M;
-						const own = clampSpeed(delta / gap);
-						speed = vehicle.speed === null ? own : (own + speed) / 2;
+					if (gap < 5) {
+						speed = track.speed;
+					} else {
+						speed = delta < -REVERSE_M ? 0 : (clampSpeed(delta / gap) + track.speed) / 2;
 					}
 				}
 				next.mode = 'predict';
-				next.speed = next.reversed || speed < MIN_SPEED_MS ? 0 : speed;
-				const predicted = matched.s + advance(next.speed, (clock - fixAt) / 1000);
+				next.speed = !matched.oriented || speed < MIN_SPEED_MS ? 0 : speed;
+				const target = matched.s + advance(next.speed, (clock - fixAt) / 1000);
 				let current: number | null = samePath ? track.s : null;
 				if (current === null && track && animate) {
 					const projected = projectOnPath(matched.path, track.lon, track.lat);
 					current = projected.distance <= OFF_ROUTE_M ? projected.s : null;
 				}
-				const offset = current === null || !animate ? 0 : current - predicted;
-				if (Math.abs(offset) <= MAX_CORRECTION_M) {
-					next.offset = offset;
-					next.shownS =
-						offset > MAX_HOLD_M || current === null || next.speed === 0 ? -Infinity : current;
-				}
+				next.s =
+					current === null || !animate || Math.abs(current - target) > TELEPORT_M
+						? target
+						: current;
 			} else if (
 				matched &&
 				samePath &&
@@ -479,11 +531,21 @@
 			} else if (track) {
 				const target: [number, number] = [vehicle.lon, vehicle.lat];
 				const distance = metersBetween(shown, target);
-				if (animate && glideMs > 0 && distance >= MIN_GLIDE_M && distance <= maxGlideMeters) {
+				const smooth = !vehicle.theoretical && glideEasing === 'out';
+				const duration = vehicle.theoretical
+					? THEORETICAL_GLIDE_MS
+					: smooth && glideMs > 0
+						? Math.min(MAX_LINE_GLIDE_MS, Math.max(glideMs, distance * LINE_GLIDE_MS_PER_M))
+						: glideMs;
+				const reach = vehicle.theoretical ? THEORETICAL_MAX_M : maxGlideMeters;
+				if (animate && duration > 0 && distance >= MIN_GLIDE_M && distance <= reach) {
 					next.fromLon = shown[0];
 					next.fromLat = shown[1];
 					next.fromBearing = track.bearing;
-					next.duration = glideMs;
+					next.duration = duration;
+					next.linear = vehicle.theoretical ? true : next.linear;
+					next.smooth = smooth;
+					next.slow = !!vehicle.theoretical;
 				}
 			}
 			tracks.set(vehicle.id, next);
@@ -510,15 +572,27 @@
 			let bearing = vehicle.bearing;
 			if (track && track.mode === 'predict' && track.path) {
 				const elapsed = (clock - track.fixAt) / 1000;
-				const predicted = Math.min(track.path.length, track.fixS + advance(track.speed, elapsed));
-				const correction = track.offset * Math.exp(-(now - track.offsetAt) / CORRECTION_MS);
-				const along = Math.max(track.shownS, predicted + correction);
-				const located = locateOnPath(track.path, along);
-				track.shownS = along;
+				const target = Math.min(track.path.length, track.fixS + advance(track.speed, elapsed));
+				const pause = now - track.stepAt;
+				const from = track.s ?? target;
+				let along = target;
+				if (pause <= RESUME_MS) {
+					const fastest = Math.min(MAX_FOLLOW_MS, Math.max(MIN_FOLLOW_MS, 1.5 * track.speed + 4));
+					const rate = Math.max(
+						track.speed > 0 ? 0 : -BACK_MS,
+						Math.min(fastest, cruise(track.speed, elapsed) + (target - from) / FOLLOW_S),
+					);
+					along = from + (rate * pause) / 1000;
+				}
+				track.stepAt = now;
 				track.s = along;
+				const located = locateOnPath(track.path, along);
 				coordinates = [located.lon, located.lat];
-				bearing = track.reversed ? track.rawBearing : located.bearing;
-				if ((track.speed > 0 && elapsed < 4 * DECAY_S) || Math.abs(correction) > 0.5) {
+				bearing = track.oriented ? located.bearing : track.rawBearing;
+				if (
+					(track.speed > 0 && elapsed < HORIZON_S + 4 * DECAY_S) ||
+					Math.abs(target - along) > 0.5
+				) {
 					predicting = true;
 				}
 				if (
@@ -538,7 +612,7 @@
 				const located = locateOnPath(track.path, along);
 				track.s = along;
 				coordinates = [located.lon, located.lat];
-				bearing = located.bearing;
+				bearing = track.oriented ? located.bearing : track.rawBearing;
 				gliding ||= now < track.start + track.duration;
 			} else if (track) {
 				const progress = ease(track, now);
@@ -547,7 +621,13 @@
 					track.fromLat + (track.toLat - track.fromLat) * progress,
 				];
 				bearing = turnTo(track.fromBearing, track.toBearing, progress);
-				gliding ||= now < track.start + track.duration;
+				if (now < track.start + track.duration) {
+					if (track.slow) {
+						predicting = true;
+					} else {
+						gliding = true;
+					}
+				}
 			}
 			if (track) {
 				track.lon = coordinates[0];
@@ -563,6 +643,7 @@
 				orbit: `tcl-live-orbit-${colorKey(vehicle.color)}`,
 				selected: vehicle.id === selectedId ? 1 : 0,
 				aging: vehicle.aging ? 1 : 0,
+				theoretical: vehicle.theoretical ? 1 : 0,
 			};
 			if (bearing !== null && bearing !== 0) {
 				properties.bearing = Math.round(bearing);
@@ -580,9 +661,16 @@
 	}
 
 	function schedule() {
-		if (frame !== 0 || !browser) {
+		if (!browser) {
 			return;
 		}
+		if (frame !== 0) {
+			if (performance.now() - frameAt < STUCK_FRAME_MS) {
+				return;
+			}
+			cancelAnimationFrame(frame);
+		}
+		frameAt = performance.now();
 		frame = requestAnimationFrame(() => {
 			frame = 0;
 			if (performance.now() - lastFrameAt < frameMs) {
@@ -999,8 +1087,14 @@
 				'circle-radius': radius,
 				'circle-color': ['get', 'color'],
 				'circle-opacity': opacity,
-				'circle-stroke-color': 'rgba(17, 24, 39, 0.35)',
-				'circle-stroke-width': 1,
+				'circle-stroke-color': [
+					'match',
+					['get', 'theoretical'],
+					1,
+					'#ffffff',
+					'rgba(17, 24, 39, 0.35)',
+				],
+				'circle-stroke-width': ['match', ['get', 'theoretical'], 1, 3, 1],
 				'circle-stroke-opacity': opacity,
 			}}
 			onmouseenter={() => setCursor('pointer')}

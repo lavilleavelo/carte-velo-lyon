@@ -2,11 +2,13 @@ const LAT0 = 45.76;
 const LON0 = 4.85;
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((LAT0 * Math.PI) / 180);
+const MAX_HEADING_GAP = 75;
 
 export type RoutePath = {
 	x: Float64Array;
 	y: Float64Array;
 	cum: Float64Array;
+	tangent: Float32Array;
 	length: number;
 };
 
@@ -28,6 +30,7 @@ export function decodePath(encoded: number[]): RoutePath | null {
 	const x = new Float64Array(count);
 	const y = new Float64Array(count);
 	const cum = new Float64Array(count);
+	const tangent = new Float32Array(count);
 	let lon = 0;
 	let lat = 0;
 	for (let index = 0; index < count; index++) {
@@ -35,12 +38,14 @@ export function decodePath(encoded: number[]): RoutePath | null {
 		lat += encoded[index * 2 + 1];
 		x[index] = toX(lon / 1e5);
 		y[index] = toY(lat / 1e5);
-		cum[index] =
-			index === 0
-				? 0
-				: cum[index - 1] + Math.hypot(x[index] - x[index - 1], y[index] - y[index - 1]);
+		if (index > 0) {
+			const dx = x[index] - x[index - 1];
+			const dy = y[index] - y[index - 1];
+			cum[index] = cum[index - 1] + Math.hypot(dx, dy);
+			tangent[index] = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+		}
 	}
-	return { x, y, cum, length: cum[count - 1] };
+	return { x, y, cum, tangent, length: cum[count - 1] };
 }
 
 export function projectOnPath(
@@ -49,12 +54,19 @@ export function projectOnPath(
 	lat: number,
 	from = -Infinity,
 	to = Infinity,
+	bearing: number | null = null,
 ): { s: number; distance: number } {
 	const px = toX(lon);
 	const py = toY(lat);
 	let best = { s: 0, distance: Infinity };
 	for (let index = 1; index < path.x.length; index++) {
 		if (path.cum[index] < from || path.cum[index - 1] > to) {
+			continue;
+		}
+		if (
+			bearing !== null &&
+			Math.abs(((bearing - path.tangent[index] + 540) % 360) - 180) > MAX_HEADING_GAP
+		) {
 			continue;
 		}
 		const ax = path.x[index - 1];
