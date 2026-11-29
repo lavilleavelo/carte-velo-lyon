@@ -39,6 +39,7 @@
 		headsign: string;
 		points: number[];
 		stops: { name: string; bin: number }[];
+		stretchLead: number;
 		values: {
 			passes: number[];
 			lost: (number | null)[];
@@ -286,8 +287,8 @@
 		if (!hit || !shape || !values) {
 			return null;
 		}
-		const { stops } = shape.ridge;
-		const next = stops.findIndex((stop) => stop.bin > hit.bin);
+		const { stops, stretchLead } = shape.ridge;
+		const next = stops.findIndex((stop) => stop.bin - stretchLead > hit.bin);
 		return {
 			lngLat: hit.lngLat,
 			position: shape.positions[hit.bin],

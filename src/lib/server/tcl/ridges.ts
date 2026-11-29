@@ -13,6 +13,7 @@ const AHEAD_M = 1500;
 const DETOUR_COST = 0.05;
 const ROUTE_CHUNK = 40;
 const KERNEL = [1, 2, 3, 2, 1];
+const STRETCH_LEAD_BINS = 1;
 const CELL_BINS = [-2, -1, 0, 1];
 const PERIODS: Period[] = ['before', 'after'];
 const DIRECTIONS: TravelDirection[] = ['outbound', 'inbound'];
@@ -53,6 +54,7 @@ export type Ridge = {
 	step: number;
 	points: number[];
 	stops: { name: string; bin: number }[];
+	stretchLead: number;
 	values: Record<Period, RidgeValues | null>;
 };
 
@@ -143,6 +145,17 @@ function nearest(
 
 function binOf(shape: Shape, at: number): number {
 	return Math.min(shape.bins - 1, Math.max(0, Math.floor(at / RIDGE_STEP_M)));
+}
+
+function stretchOf(track: RidgeTrack): number[] {
+	const starts = track.stops.map((stop) => binOf(track, stop.at) - STRETCH_LEAD_BINS);
+	let index = 0;
+	return Array.from({ length: track.bins }, (_, bin) => {
+		while (index + 1 < starts.length && starts[index + 1] <= bin) {
+			index++;
+		}
+		return index;
+	});
 }
 
 function emptySums(bins: number): Sums {
@@ -450,6 +463,21 @@ function periodValues(
 		values.lost.push(measured ? Math.round(lost * per100) / 10 || 0 : null);
 		values.spent.push(measured ? Math.round(spent * per100) / 10 || 0 : null);
 	}
+	const stretch = stretchOf(track);
+	const totals = new Map<number, { lost: number; passes: number }>();
+	for (let bin = first; bin <= last; bin++) {
+		const total = totals.get(stretch[bin]) ?? { lost: 0, passes: 0 };
+		total.lost += sums.lost[bin];
+		total.passes += sums.passes[bin];
+		totals.set(stretch[bin], total);
+	}
+	values.lost = values.lost.map((value, bin) => {
+		const total = totals.get(stretch[bin]);
+		if (value === null || !total || total.passes === 0) {
+			return value;
+		}
+		return Math.round((total.lost * 1000) / RIDGE_STEP_M / total.passes) / 10 || 0;
+	});
 	return values.spent.some((value) => value !== null) ? values : null;
 }
 
@@ -523,6 +551,7 @@ export function ridgeProfiles(options: {
 					),
 				),
 				stops: track.stops.map((stop) => ({ name: stop.name, bin: binOf(track, stop.at) })),
+				stretchLead: STRETCH_LEAD_BINS,
 				values,
 			});
 		}

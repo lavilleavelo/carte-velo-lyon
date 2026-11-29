@@ -564,6 +564,7 @@
 			headsign: ridge.headsign,
 			points: ridge.points,
 			stops: ridge.stops,
+			stretchLead: ridge.stretchLead,
 			values: ridge.values[shownPeriod],
 		})),
 	);
@@ -1343,6 +1344,13 @@
 						tronçon, le retard pris y baisse même si les bus roulent aussi lentement.
 					</p>
 					<p>
+						Le retard annoncé par TCL est calculé par rapport à un horaire qui ne donne une heure
+						qu'aux arrêts : il monte pendant qu'un véhicule est à l'arrêt et redescend quand il
+						roule, même s'il respecte parfaitement l'horaire. Un carré qui contient un arrêt prend
+						donc souvent du retard que le carré suivant regagne : comparez un même carré d'une
+						période à l'autre plutôt que deux carrés voisins.
+					</p>
+					<p>
 						Les positions d'un véhicule sont relevées toutes les 30 secondes environ. Chaque
 						intervalle entre deux positions est attribué au carré situé à mi-chemin, avec sa durée
 						et la variation du retard annoncé. Toutes les heures de la période
@@ -1363,7 +1371,10 @@
 							deux positions sont réparties sur la portion de tracé parcourue entre elles : un
 							véhicule à l'arrêt concentre son temps là où il se trouve, un véhicule qui roule
 							l'étale sur 100 à 250 m. La hauteur donne la valeur moyenne par passage, ramenée à 100
-							m de tracé, et le relief reste à plat sous le premier seuil de la légende. Seul le
+							m de tracé, et le relief reste à plat sous le premier seuil de la légende. Le retard
+							pris y est moyenné sur chaque tronçon, de l'approche d'un arrêt à l'approche du
+							suivant : le retard qui monte pendant l'arrêt et celui regagné en roulant s'y
+							annulent, et il ne reste que le retard réellement pris sur le tronçon. Seul le
 							parcours le plus fréquent de chaque ligne est mesuré, et les 150 m qui précèdent ou
 							suivent un terminus sont ignorés car les véhicules y attendent leur départ. Les jours
 							sans relevé le long du tracé reprennent les carrés de 100 m.
