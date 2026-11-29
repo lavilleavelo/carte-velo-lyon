@@ -32,15 +32,22 @@ export type LiveVehicleView = Omit<TrackedVehicle, 'journey'> & {
 	nextStopName: string | null;
 };
 
-export function liveVehicles(): { receivedAt: string | null; vehicles: LiveVehicleView[] } {
+export function liveVehicles(line: string | null = null): {
+	receivedAt: string | null;
+	vehicles: LiveVehicleView[];
+} {
 	const snapshot = getLatestVehicles();
 	if (!snapshot) {
 		return { receivedAt: null, vehicles: [] };
 	}
 	const map = stopNames();
+	const vehicles =
+		line === null
+			? snapshot.vehicles
+			: snapshot.vehicles.filter((vehicle) => vehicle.line === line);
 	return {
 		receivedAt: snapshot.receivedAt,
-		vehicles: snapshot.vehicles.map((vehicle) => {
+		vehicles: vehicles.map((vehicle) => {
 			const next = nextStop(vehicle.line, vehicle.direction, vehicle.stop);
 			return {
 				id: vehicle.id,
