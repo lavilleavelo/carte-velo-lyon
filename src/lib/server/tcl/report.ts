@@ -36,6 +36,7 @@ const MIN_HOURLY_SAMPLES = 3;
 const CROSSING_SLOT_MINUTES = [15, 30, 60];
 const CROSSING_SLOT_SAMPLES = 5;
 const CROSSING_SERVICE_HOURS = 18;
+const APPROACH = { quay: 'La Feuillée', street: 'Cordeliers' };
 const MAX_ROUTE_LINES = 8;
 const IGNORED_MIN_SHARE = 0.05;
 const BUCKET_COUNT = DELAY_BUCKETS.max - DELAY_BUCKETS.min + 1;
@@ -506,19 +507,15 @@ function ignoredData({ selection, days, counted, windows }: Scope, grenette: str
 	};
 }
 
-function crossingData({ selection, days, counted, ranges, windows }: Scope) {
-	const lines = selection.lines;
-	const all = getTclDb()
-		.prepare(
-			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
-		)
-		.all(...(lines ?? [])) as {
-		day: string;
-		direction: Direction;
-		enteredAt: number;
-		hour: number;
-		seconds: number;
-	}[];
+type CrossingRow = {
+	day: string;
+	direction: Direction;
+	enteredAt: number;
+	hour: number;
+	seconds: number;
+};
+
+function crossingSummary(all: CrossingRow[], { days, counted, ranges, windows }: Scope) {
 	const rows = all.filter((row) => counted.has(row.day));
 
 	const pick = (predicate: (row: (typeof rows)[number]) => boolean, source: typeof rows = rows) =>
@@ -610,6 +607,91 @@ function crossingData({ selection, days, counted, ranges, windows }: Scope) {
 					]),
 				) as Record<Direction, Record<Period, Quantiles>>,
 		),
+	};
+}
+
+function crossingData(scope: Scope) {
+	const lines = scope.selection.lines;
+	const all = getTclDb()
+		.prepare(
+			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
+		)
+		.all(...(lines ?? [])) as CrossingRow[];
+	return crossingSummary(all, scope);
+}
+
+function approachData(scope: Scope, grenette: string[]) {
+	const db = getTclDb();
+	const lines = (scope.selection.lines ?? grenette).filter((line) => grenette.includes(line));
+	const stopName = db.prepare(
+		'SELECT COALESCE(s.name, g.name) AS name FROM gtfs_stops g LEFT JOIN stops s ON s.id = g.id WHERE g.id = ?',
+	);
+	const pairs = new Map<
+		string,
+		{ direction: Direction; from: number; to: number; lines: string[] }
+	>();
+	for (const line of lines) {
+		for (const stopIds of mainPatterns(line).values()) {
+			const names = stopIds.map((id) => (stopName.get(id) as { name: string } | undefined)?.name);
+			const quay = names.indexOf(APPROACH.quay);
+			const street = names.indexOf(APPROACH.street);
+			if (quay < 0 || street < 0) {
+				continue;
+			}
+			const from = stopIds[Math.min(quay, street)];
+			const to = stopIds[Math.max(quay, street)];
+			const pair = pairs.get(`${from}|${to}`) ?? {
+				direction: quay < street ? 'east' : 'west',
+				from,
+				to,
+				lines: [],
+			};
+			pairs.set(`${from}|${to}`, pair);
+			pair.lines.push(line);
+		}
+	}
+
+	const all: CrossingRow[] = [];
+	const planned: Record<Direction, number[]> = { east: [], west: [] };
+	for (const pair of pairs.values()) {
+		const trips = db
+			.prepare(
+				`SELECT a.day, a.aimed AS a_aimed, a.actual AS a_actual, b.aimed AS b_aimed, b.actual AS b_actual
+				 FROM passages a
+				 JOIN passages b ON b.day = a.day AND b.journey = a.journey AND b.stop_id = ? AND b.stop_order > a.stop_order
+				 WHERE a.stop_id = ? AND a.line IN (${placeholders(pair.lines)})`,
+			)
+			.all(pair.to, pair.from, ...pair.lines) as {
+			day: string;
+			a_aimed: number;
+			a_actual: number;
+			b_aimed: number;
+			b_actual: number;
+		}[];
+		for (const trip of trips) {
+			const seconds = trip.b_actual - trip.a_actual;
+			const aimed = trip.b_aimed - trip.a_aimed;
+			if (seconds > 0 && seconds < aimed * 3 + 600) {
+				all.push({
+					day: trip.day,
+					direction: pair.direction,
+					enteredAt: trip.a_actual,
+					hour: parisHour(trip.a_actual * 1000),
+					seconds,
+				});
+				planned[pair.direction].push(aimed);
+			}
+		}
+	}
+
+	return {
+		...crossingSummary(all, scope),
+		stops: APPROACH,
+		lines: [...new Set([...pairs.values()].flatMap((pair) => pair.lines))].sort(compareLines),
+		planned: {
+			east: quantiles(planned.east).median,
+			west: quantiles(planned.west).median,
+		},
 	};
 }
 
@@ -996,6 +1078,7 @@ export async function buildTclReport(params: URLSearchParams) {
 		delays: delayData(scope),
 		ignored: ignoredData(scope, grenette),
 		crossings: crossingData(scope),
+		approach: approachData(scope, grenette),
 		cells: {
 			before: cells(selection, ranges.before, minJourneys, stamp, dayType),
 			after: cells(selection, ranges.after, minJourneys, stamp, dayType),

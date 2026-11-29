@@ -484,22 +484,22 @@
 			: []),
 	]);
 
-	const crossingDaily = $derived(
-		Object.fromEntries(
-			DIRECTIONS.map((direction) => [
-				direction.key,
-				report.crossings.daily[timeWindow][direction.key].map((row) => ({
-					date: noonOf(row.day),
-					median: row.median,
-					p90: row.p90,
-				})),
-			]),
-		) as Record<'east' | 'west', { date: Date; median: number | null; p90: number | null }[]>,
-	);
-
 	const delayPeriods = $derived(report.delays.periods[timeWindow]);
 	const crossingPeriods = $derived(report.crossings.periods[timeWindow]);
-	const slotStep = $derived(report.crossings.slotMinutes / 60);
+	const approachCards = $derived([
+		{
+			key: 'east' as const,
+			label: `${report.approach.stops.quay} → ${report.approach.stops.street}`,
+			detail: 'par le quai de Saône puis la rue Grenette',
+			planned: report.approach.planned.east,
+		},
+		{
+			key: 'west' as const,
+			label: `${report.approach.stops.street} → ${report.approach.stops.quay}`,
+			detail: 'par la rue Grenette puis le quai de Saône',
+			planned: report.approach.planned.west,
+		},
+	]);
 	const totalBytes = $derived(report.days.reduce((sum, row) => sum + row.bytes, 0));
 	const completeDays = $derived(report.days.filter((row) => row.complete));
 	const averageDayBytes = $derived(
@@ -667,6 +667,83 @@
 			onChange={(key) => (mapPeriod = key as Period)}
 		/>
 	{/if}
+{/snippet}
+
+{#snippet crossingCards(
+	source: typeof report.crossings,
+	cards: readonly {
+		key: 'east' | 'west';
+		label: string;
+		detail: string;
+		planned?: number | null;
+	}[],
+	entry: string,
+	empty: string,
+)}
+	{@const step = source.slotMinutes / 60}
+	<div class="grid gap-4 md:grid-cols-2 md:gap-6">
+		{#each cards as card (card.key)}
+			{@const crossing = pickPeriod(source.periods[timeWindow][card.key])}
+			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				<h3 class="font-semibold text-gray-900">{card.label}</h3>
+				<p class="text-xs text-gray-500">{capitalize(card.detail)}</p>
+				<div class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+					<span class="text-3xl font-semibold text-gray-900 tabular-nums">
+						{formatDuration(crossing.current.median)}
+					</span>
+					<span class="inline-flex items-center gap-1 text-xs text-gray-600">
+						<span class="size-2 rounded-[2px]" style:background={crossing.tag.color}></span>
+						{crossing.tag.label} · {numberFormat.format(crossing.current.n)} bus
+					</span>
+					{#if card.planned != null}
+						<span class="text-xs text-gray-600">· {formatDuration(card.planned)} prévues</span>
+					{/if}
+					{#if crossing.compared}
+						{@const delta = secondsDelta(crossing.current.median, crossing.before.median)}
+						<span class="text-xs text-gray-700">
+							{delta?.tone === 'same' ? 'stable' : delta?.text} par rapport à avant ({formatDuration(
+								crossing.before.median,
+							)})
+						</span>
+					{/if}
+				</div>
+				<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">Jour par jour</h4>
+				<TclLineChart
+					data={source.daily[timeWindow][card.key].map((row) => ({
+						date: noonOf(row.day),
+						median: row.median,
+						p90: row.p90,
+					}))}
+					x="date"
+					series={[
+						{ key: 'median', label: 'Temps habituel', color: NAVY },
+						{ key: 'p90', label: '1 bus sur 10 au-delà', color: 'var(--chart-6)' },
+					]}
+					yFormat={formatClock}
+					xFormat={formatDay}
+					labelFormat={formatLongDay}
+					{annotations}
+					xDomain={dailyDomain}
+					xTicks={5}
+				/>
+				<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">{entry}</h4>
+				{#if source.slots[card.key].length === 0}
+					<p class="p-4 text-sm text-gray-500">{empty}</p>
+				{:else}
+					<TclLineChart
+						data={fillHours(source.slots[card.key], { before: null, after: null }, step)}
+						x="hour"
+						series={beforeAfterSeries}
+						yFormat={formatClock}
+						xFormat={formatHour}
+						labelFormat={(value) =>
+							`de ${formatSlot(Number(value))} à ${formatSlot(Number(value) + step)}`}
+						pointRadius={2}
+					/>
+				{/if}
+			</div>
+		{/each}
+	</div>
 {/snippet}
 
 {#snippet metricToggle()}
@@ -1065,69 +1142,52 @@
 					chaque période compte assez de traversées, à 30 ou 60 minutes sinon.
 				</p>
 			{/snippet}
-			<div class="grid gap-4 md:grid-cols-2 md:gap-6">
-				{#each DIRECTIONS as direction (direction.key)}
-					{@const crossing = pickPeriod(crossingPeriods[direction.key])}
-					<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
-						<h3 class="font-semibold text-gray-900">{direction.label}</h3>
-						<p class="text-xs text-gray-500">{capitalize(direction.detail)}</p>
-						<div class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-							<span class="text-3xl font-semibold text-gray-900 tabular-nums">
-								{formatDuration(crossing.current.median)}
-							</span>
-							<span class="inline-flex items-center gap-1 text-xs text-gray-600">
-								<span class="size-2 rounded-[2px]" style:background={crossing.tag.color}></span>
-								{crossing.tag.label} · {numberFormat.format(crossing.current.n)} bus
-							</span>
-							{#if crossing.compared}
-								{@const delta = secondsDelta(crossing.current.median, crossing.before.median)}
-								<span class="text-xs text-gray-700">
-									{delta?.tone === 'same' ? 'stable' : delta?.text} par rapport à avant ({formatDuration(
-										crossing.before.median,
-									)})
-								</span>
-							{/if}
-						</div>
-						<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">Jour par jour</h4>
-						<TclLineChart
-							data={crossingDaily[direction.key]}
-							x="date"
-							series={[
-								{ key: 'median', label: 'Temps habituel', color: NAVY },
-								{ key: 'p90', label: '1 bus sur 10 au-delà', color: 'var(--chart-6)' },
-							]}
-							yFormat={formatClock}
-							xFormat={formatDay}
-							labelFormat={formatLongDay}
-							{annotations}
-							xDomain={dailyDomain}
-							xTicks={5}
-						/>
-						<h4 class="mt-4 mb-1 text-sm font-medium text-gray-700">
-							Selon l'heure d'entrée dans la rue
-						</h4>
-						{#if report.crossings.slots[direction.key].length === 0}
-							<p class="p-4 text-sm text-gray-500">Pas encore assez de traversées.</p>
-						{:else}
-							<TclLineChart
-								data={fillHours(
-									report.crossings.slots[direction.key],
-									{ before: null, after: null },
-									slotStep,
-								)}
-								x="hour"
-								series={beforeAfterSeries}
-								yFormat={formatClock}
-								xFormat={formatHour}
-								labelFormat={(value) =>
-									`de ${formatSlot(Number(value))} à ${formatSlot(Number(value) + slotStep)}`}
-								pointRadius={2}
-							/>
-						{/if}
-					</div>
-				{/each}
-			</div>
+			{@render crossingCards(
+				report.crossings,
+				DIRECTIONS,
+				'Selon l’heure d’entrée dans la rue',
+				'Pas encore assez de traversées.',
+			)}
 		</TclSection>
+
+		{#if report.approach.total > 0}
+			<TclSection
+				title={`De ${report.approach.stops.quay} à ${report.approach.stops.street}, quai compris`}
+			>
+				{#snippet intro()}
+					<p>
+						Temps de parcours des bus entre les arrêts {report.approach.stops.quay} et
+						{report.approach.stops.street}, arrêt intermédiaire compris. Il compte aussi le temps
+						passé sur le quai, là où un bouchon de la rue Grenette remonterait.
+					</p>
+				{/snippet}
+				{#snippet explain()}
+					<p>
+						Le temps est mesuré entre le passage d'un bus à l'arrêt {report.approach.stops.quay} et son
+						passage à l'arrêt {report.approach.stops.street}, ou l'inverse, pour les lignes
+						{report.approach.lines.join(', ')}. Un bus passe à un arrêt au moment où sa trajectoire
+						GPS en est la plus proche, à moins de 40 m. Le temps passé à l'arrêt intermédiaire est
+						compris. {numberFormat.format(report.approach.total)} trajets mesurés en tout.
+					</p>
+					<p>
+						Cette mesure complète la traversée des 250 m de la rue : si un bouchon remonte sur le
+						quai, il allonge ce trajet sans allonger la traversée elle-même.
+					</p>
+					<p>
+						Le temps prévu est la médiane des temps de l'horaire pour les mêmes courses ; les
+						horaires publiés sont arrondis à la minute. Le profil horaire suit les mêmes règles que
+						celui de la traversée, par tranche de {report.approach.slotMinutes} minutes selon l'heure
+						de passage au premier arrêt.
+					</p>
+				{/snippet}
+				{@render crossingCards(
+					report.approach,
+					approachCards,
+					'Selon l’heure de passage au premier arrêt',
+					'Pas encore assez de trajets.',
+				)}
+			</TclSection>
+		{/if}
 
 		<div
 			class="mb-10 max-w-3xl rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-700"
