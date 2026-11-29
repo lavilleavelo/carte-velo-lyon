@@ -14,6 +14,7 @@
 		aging: boolean;
 		theoretical?: boolean;
 		boat?: boolean;
+		label?: string;
 	};
 
 	export type MapShape = {
@@ -27,7 +28,7 @@
 				| { type: 'MultiLineString'; coordinates: [number, number][][] }
 				| { type: 'LineString'; coordinates: [number, number][] };
 		}[];
-		stops: { id: number; name: string; lat: number; lon: number }[];
+		stops: { id: number; name: string; lat: number; lon: number; end?: boolean }[];
 	};
 
 	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
@@ -64,7 +65,7 @@
 		shapes?: MapShape[];
 		baseShapes?: MapShape[];
 		stops?: MapStop[];
-		selectedStop?: { lat: number; lon: number } | null;
+		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		selectedId: string | null;
 		paths?: Map<string, RoutePath[]>;
 		motion?: 'estimate' | 'last';
@@ -72,6 +73,11 @@
 		glideMs?: number;
 		glideEasing?: 'out' | 'linear';
 		maxGlideMeters?: number;
+		cooperativeGestures?: boolean;
+		fitShapes?: boolean;
+		stopsZoom?: number;
+		stopNamesZoom?: number;
+		detailZoom?: number;
 		class?: string;
 		onSelect: (id: string | null) => void;
 		onStopSelect?: (id: number | null) => void;
@@ -91,6 +97,11 @@
 		glideMs = 0,
 		glideEasing = 'out',
 		maxGlideMeters = 500,
+		cooperativeGestures = false,
+		fitShapes = false,
+		stopsZoom = 12.5,
+		stopNamesZoom = 14.5,
+		detailZoom = 13.5,
 		class: className = 'h-[70vh] min-h-[420px] w-full',
 		onSelect,
 		onStopSelect,
@@ -162,7 +173,8 @@
 	const THEORETICAL_GLIDE_MS = 1_000;
 	const THEORETICAL_MAX_M = 2_000;
 	const RAW_MARK_M = 12;
-	const DETAIL_ZOOM = 13.5;
+	const DETAIL_ZOOM = untrack(() => detailZoom);
+	const OVERVIEW_ZOOM = Math.min(10, DETAIL_ZOOM - 1);
 	const STOPS_ZOOM = 14.5;
 	const STOP_NAMES_ZOOM = 16;
 	const STOP_LINES_ZOOM = 17;
@@ -177,12 +189,22 @@
 	const DISC_RADIUS = 12;
 	const HOVER_ROUTE_WIDTH = 4;
 	const PATH_DIRECTIONS = ['outbound', 'inbound', 'any'];
+	const FIT_PADDING = { top: 56, bottom: 56, left: 48, right: 64 };
+	const GESTURES = {
+		cooperativeGestures: true,
+		locale: {
+			'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer sur la carte',
+			'CooperativeGesturesHandler.MacHelpText': '⌘ + molette pour zoomer sur la carte',
+			'CooperativeGesturesHandler.MobileHelpText': 'Deux doigts pour déplacer la carte',
+		},
+	};
+	const isEnd = ['==', ['get', 'end'], 1] as maplibregl.ExpressionSpecification;
 
 	const radius = [
 		'interpolate',
 		['linear'],
 		['zoom'],
-		10,
+		OVERVIEW_ZOOM,
 		4,
 		DETAIL_ZOOM - 0.01,
 		DOT_RADIUS,
@@ -197,7 +219,7 @@
 		'interpolate',
 		['linear'],
 		['zoom'],
-		10,
+		OVERVIEW_ZOOM,
 		10,
 		DETAIL_ZOOM - 0.01,
 		13,
@@ -210,7 +232,7 @@
 		'interpolate',
 		['linear'],
 		['zoom'],
-		10,
+		OVERVIEW_ZOOM,
 		4 / DOT_RADIUS,
 		DETAIL_ZOOM,
 		1,
@@ -686,7 +708,7 @@
 			}
 			const properties: Record<string, string | number> = {
 				id: vehicle.id,
-				line: vehicle.line,
+				line: vehicle.label ?? vehicle.line,
 				color: vehicle.color,
 				textColor: vehicle.textColor,
 				chevron: isDark(vehicle.color) ? 'tcl-live-chevron-light' : 'tcl-live-chevron-dark',
@@ -783,7 +805,13 @@
 			features: list.flatMap((shape) =>
 				shape.stops.map((stop) => ({
 					type: 'Feature' as const,
-					properties: { id: stop.id, name: stop.name, color: shape.color, line: shape.line },
+					properties: {
+						id: stop.id,
+						name: stop.name,
+						color: shape.color,
+						line: shape.line,
+						end: stop.end ? 1 : 0,
+					},
 					geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
 				})),
 			),
@@ -889,7 +917,7 @@
 			? [
 					{
 						type: 'Feature' as const,
-						properties: {},
+						properties: { label: selectedStop.label ?? '' },
 						geometry: {
 							type: 'Point' as const,
 							coordinates: [selectedStop.lon, selectedStop.lat],
@@ -898,6 +926,43 @@
 				]
 			: [],
 	});
+	const fitKey = $derived(fitShapes ? shapes.map((shape) => shape.line).join(',') : '');
+	let fitted = false;
+
+	$effect(() => {
+		const target = map;
+		if (!target || fitKey === '') {
+			return;
+		}
+		untrack(() => {
+			const bounds = new maplibregl.LngLatBounds();
+			for (const shape of [...shapes, ...baseShapes]) {
+				for (const route of shape.routes) {
+					const parts =
+						route.geometry.type === 'MultiLineString'
+							? route.geometry.coordinates
+							: [route.geometry.coordinates];
+					for (const part of parts) {
+						for (const position of part) {
+							bounds.extend(position);
+						}
+					}
+				}
+				for (const stop of shape.stops) {
+					bounds.extend([stop.lon, stop.lat]);
+				}
+			}
+			if (!bounds.isEmpty()) {
+				target.fitBounds(bounds, {
+					padding: FIT_PADDING,
+					maxZoom: 15,
+					duration: fitted ? 600 : 0,
+				});
+				fitted = true;
+			}
+		});
+	});
+
 	let detailNotified = false;
 
 	function onzoomend() {
@@ -973,6 +1038,7 @@
 	minZoom={9}
 	maxZoom={18}
 	class={className}
+	{...cooperativeGestures ? GESTURES : {}}
 >
 	<NavigationControl position="bottom-right" showCompass={false} />
 	<GeolocateControl
@@ -1117,19 +1183,43 @@
 	<GeoJSONSource id="tcl-live-stops" data={stopData}>
 		<CircleLayer
 			id="tcl-live-stops-circle"
-			minzoom={12.5}
+			minzoom={stopsZoom}
 			paint={{
-				'circle-radius': ['interpolate', ['linear'], ['zoom'], 12.5, 2, 15, 4, 18, 6],
+				'circle-radius': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					12.5,
+					['case', isEnd, 4.5, 2],
+					15,
+					['case', isEnd, 6, 4],
+					18,
+					['case', isEnd, 8, 6],
+				],
 				'circle-color': '#ffffff',
 				'circle-stroke-color': ['get', 'color'],
-				'circle-stroke-width': 1.5,
+				'circle-stroke-width': ['case', isEnd, 3, 1.5],
 			}}
 			onmouseenter={() => setCursor('pointer')}
 			onmouseleave={() => setCursor('')}
 		/>
 		<SymbolLayer
+			id="tcl-live-stops-end-label"
+			filter={isEnd}
+			layout={{
+				'text-field': ['get', 'name'],
+				'text-font': ['Noto Sans Bold'],
+				'text-size': 12,
+				'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+				'text-radial-offset': 0.9,
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#111827', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
+		/>
+		<SymbolLayer
 			id="tcl-live-stops-label"
-			minzoom={14.5}
+			minzoom={stopNamesZoom}
+			filter={['!', isEnd]}
 			layout={{
 				'text-field': ['get', 'name'],
 				'text-font': ['Noto Sans Regular'],
@@ -1151,6 +1241,20 @@
 				'circle-stroke-color': '#23356b',
 				'circle-stroke-width': 2.5,
 			}}
+		/>
+		<SymbolLayer
+			id="tcl-live-selected-stop-label"
+			filter={['!=', ['get', 'label'], '']}
+			layout={{
+				'text-field': ['get', 'label'],
+				'text-font': ['Noto Sans Bold'],
+				'text-size': 12.5,
+				'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+				'text-radial-offset': 1.2,
+				'text-allow-overlap': true,
+				'text-ignore-placement': true,
+			}}
+			paint={{ 'text-color': '#23356b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-raw-fix" data={rawFix}>
@@ -1243,7 +1347,7 @@
 					'interpolate',
 					['linear'],
 					['zoom'],
-					10,
+					OVERVIEW_ZOOM,
 					0.2,
 					DETAIL_ZOOM - 0.01,
 					0.34,
