@@ -1,5 +1,7 @@
 import { env } from '$env/dynamic/private';
+import { DELAY_BINS, delayBin } from '$lib/components/tcl/delays';
 import { getTclDb } from './db';
+import { parisHour } from './summary';
 
 const PASSAGES_URL =
 	'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclpassagearret/all.json';
@@ -17,13 +19,19 @@ export type CompactStop = [id: number, name: string, lat: number, lon: number, l
 
 export type NextPassage = { line: string; destination: string; at: number; live: boolean };
 
+export type StopHistoryHour = { hour: number; n: number; median: number };
+
 export type StopHistoryRow = {
+	stopId: number;
 	line: string;
 	direction: string;
 	destination: string | null;
 	n: number;
 	median: number;
 	late: number;
+	bins: number[];
+	week: StopHistoryHour[];
+	weekend: StopHistoryHour[];
 };
 
 export type StopSheet = {
@@ -158,12 +166,29 @@ function quantile(sorted: number[], q: number): number {
 	return Math.round(sorted[low] + (sorted[high] - sorted[low]) * (position - low));
 }
 
+function hourly(hours: number[][]): StopHistoryHour[] {
+	return hours.flatMap((delays, hour) =>
+		delays.length === 0
+			? []
+			: [
+					{
+						hour,
+						n: delays.length,
+						median: quantile(
+							delays.sort((a, b) => a - b),
+							0.5,
+						),
+					},
+				],
+	);
+}
+
 function history(stops: Stop[], destinations: Map<string, string>) {
 	const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
 	const ids = stops.map((stop) => stop.id);
 	const rows = getTclDb()
 		.prepare(
-			`SELECT stop_id AS stopId, line, direction, day, actual - aimed AS delay
+			`SELECT stop_id AS stopId, line, direction, day, aimed, actual - aimed AS delay
 			 FROM passages WHERE stop_id IN (${ids.map(() => '?').join(',')}) AND day >= ?`,
 		)
 		.all(...ids, since) as {
@@ -171,23 +196,45 @@ function history(stops: Stop[], destinations: Map<string, string>) {
 		line: string;
 		direction: string;
 		day: string;
+		aimed: number;
 		delay: number;
 	}[];
 	const groups = new Map<
 		string,
-		{ stopId: number; line: string; direction: string; delays: number[] }
+		{
+			stopId: number;
+			line: string;
+			direction: string;
+			delays: number[];
+			week: number[][];
+			weekend: number[][];
+		}
 	>();
-	const days = new Set<string>();
+	const days = new Map<string, boolean>();
+	const slots = new Map<number, number>();
 	for (const row of rows) {
-		days.add(row.day);
+		let weekend = days.get(row.day);
+		if (weekend === undefined) {
+			weekend = [0, 6].includes(new Date(`${row.day}T12:00:00Z`).getUTCDay());
+			days.set(row.day, weekend);
+		}
 		const key = `${row.stopId}|${row.line}|${row.direction}`;
 		const group = groups.get(key) ?? {
 			stopId: row.stopId,
 			line: row.line,
 			direction: row.direction,
 			delays: [],
+			week: Array.from({ length: 24 }, () => []),
+			weekend: Array.from({ length: 24 }, () => []),
 		};
+		const slot = Math.floor(row.aimed / 3600);
+		let hour = slots.get(slot);
+		if (hour === undefined) {
+			hour = parisHour(row.aimed * 1000);
+			slots.set(slot, hour);
+		}
 		group.delays.push(row.delay);
+		(weekend ? group.weekend : group.week)[hour].push(row.delay);
 		groups.set(key, group);
 	}
 	return {
@@ -195,13 +242,21 @@ function history(stops: Stop[], destinations: Map<string, string>) {
 		rows: [...groups.values()]
 			.map((group): StopHistoryRow => {
 				const sorted = group.delays.sort((a, b) => a - b);
+				const bins = DELAY_BINS.map(() => 0);
+				for (const delay of sorted) {
+					bins[delayBin(delay)] += 1;
+				}
 				return {
+					stopId: group.stopId,
 					line: group.line,
 					direction: group.direction,
 					destination: destinations.get(`${group.stopId}|${group.line}`) ?? null,
 					n: sorted.length,
 					median: quantile(sorted, 0.5),
 					late: sorted.filter((delay) => delay >= LATE_S).length / sorted.length,
+					bins,
+					week: hourly(group.week),
+					weekend: hourly(group.weekend),
 				};
 			})
 			.sort((a, b) => b.n - a.n),
