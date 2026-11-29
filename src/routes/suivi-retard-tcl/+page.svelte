@@ -339,13 +339,7 @@
 	const tabs = $derived(TABS.filter((item) => item.key !== 'grenette' || showCrossings));
 	const view = $derived<TabKey>(tabs.find((item) => item.key === requestedTab)?.key ?? 'ensemble');
 
-	const directionParam = $derived(
-		report.selection.direction === 'outbound'
-			? 'aller'
-			: report.selection.direction === 'inbound'
-				? 'retour'
-				: '',
-	);
+	const directionParam = $derived(report.selection.sens ?? '');
 
 	const pinnedDates = $derived({
 		ref_du: page.url.searchParams.get('ref_du'),
@@ -773,8 +767,9 @@
 							onchange={(event) => event.currentTarget.form?.requestSubmit()}
 						>
 							<option value="">Les deux sens</option>
-							<option value="aller">{capitalize(report.directionLabels.outbound)}</option>
-							<option value="retour">{capitalize(report.directionLabels.inbound)}</option>
+							{#each report.directionOptions as option (option.value)}
+								<option value={option.value}>{capitalize(option.label)}</option>
+							{/each}
 						</select>
 						<ChevronDown
 							class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
@@ -1091,9 +1086,14 @@
 				</p>
 				<p>
 					Avec un sens choisi dans les filtres, seuls les passages des véhicules qui roulent dans ce
-					sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Un carré
-					n'apparaît que s'il a été traversé au moins {report.minJourneys} fois. Survolez un carré pour
-					voir ses deux valeurs et le nombre de passages.
+					sens sont comptés, et seuls le tracé et les arrêts de ce sens sont affichés. Avec
+					plusieurs lignes, le sens se choisit par orientation : «&nbsp;vers l'est&nbsp;» retient,
+					pour chaque ligne, le sens dont le terminus d'arrivée est plus à l'est que celui de
+					départ, et de même pour les trois autres orientations.
+				</p>
+				<p>
+					Un carré n'apparaît que s'il a été traversé au moins {report.minJourneys} fois. Survolez un
+					carré pour voir ses deux valeurs et le nombre de passages.
 				</p>
 			{/snippet}
 			<div

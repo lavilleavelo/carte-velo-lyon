@@ -247,7 +247,7 @@ function placeholders(values: unknown[]): string {
 export function routeProfiles<Window extends string>(options: {
 	cacheKey: string;
 	lines: string[];
-	direction: TravelDirection | null;
+	directions: Record<string, TravelDirection> | null;
 	ranges: Ranges;
 	windows: Record<Window, readonly number[] | null>;
 	routes: RouteCollection;
@@ -256,7 +256,7 @@ export function routeProfiles<Window extends string>(options: {
 	if (cached) {
 		return cached as RouteProfile<Window>[];
 	}
-	const { lines, direction, ranges, routes } = options;
+	const { lines, directions, ranges, routes } = options;
 	const windowKeys = Object.keys(options.windows) as Window[];
 	const db = getTclDb();
 
@@ -265,7 +265,8 @@ export function routeProfiles<Window extends string>(options: {
 		const patterns = mainPatterns(line);
 		for (const side of DIRECTION_ORDER) {
 			const stopIds = patterns.get(side);
-			if (!stopIds || (direction !== null && direction !== side)) {
+			const wanted = directions?.[line];
+			if (!stopIds || (wanted && wanted !== side)) {
 				continue;
 			}
 			const perPeriod = <T>(size: number, empty: () => T) =>
@@ -327,10 +328,9 @@ export function routeProfiles<Window extends string>(options: {
 		.prepare(
 			`SELECT day, journey, line, direction, stop_id AS stopId, stop_order AS seq, aimed, actual
 			 FROM passages
-			 WHERE line IN (${placeholders(lines)}) AND day BETWEEN ? AND ?
-			 ${direction ? 'AND direction = ?' : ''}`,
+			 WHERE line IN (${placeholders(lines)}) AND day BETWEEN ? AND ?`,
 		)
-		.iterate(...lines, from, to, ...(direction ? [direction] : [])) as IterableIterator<Row>;
+		.iterate(...lines, from, to) as IterableIterator<Row>;
 	for (const row of rows) {
 		if (row.seq <= 1 || !collectors.has(`${row.line}|${row.direction}`)) {
 			continue;

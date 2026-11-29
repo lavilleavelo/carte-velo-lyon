@@ -1,7 +1,7 @@
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
-import { routeProfiles } from './profiles';
+import { mainPatterns, routeProfiles } from './profiles';
 import { getTclRoutes, type RouteCollection } from './routes';
 import {
 	CELL,
@@ -38,11 +38,23 @@ export type Quantiles = { n: number; median: number | null; p90: number | null }
 
 export type TravelDirection = 'outbound' | 'inbound';
 
+const HEADINGS = {
+	est: { axis: 'lon', sign: 1, label: 'vers l’est' },
+	ouest: { axis: 'lon', sign: -1, label: 'vers l’ouest' },
+	nord: { axis: 'lat', sign: 1, label: 'vers le nord' },
+	sud: { axis: 'lat', sign: -1, label: 'vers le sud' },
+} as const;
+
+type Heading = keyof typeof HEADINGS;
+
+export type Sens = 'aller' | 'retour' | Heading;
+
 export type Selection = {
 	key: string;
 	label: string;
 	lines: string[] | null;
-	direction: TravelDirection | null;
+	sens: Sens | null;
+	directions: Record<string, TravelDirection> | null;
 };
 
 type DayRow = {
@@ -204,7 +216,7 @@ export function parseSelection(values: string[], grenette: string[]): Selection 
 		),
 	];
 	if (codes.includes('RESEAU')) {
-		return { key: 'reseau', label: 'Tout le réseau', lines: null, direction: null };
+		return { key: 'reseau', label: 'Tout le réseau', lines: null, sens: null, directions: null };
 	}
 	const lines = codes.filter((code) => code !== 'GRENETTE').sort(compareLines);
 	if (
@@ -215,7 +227,8 @@ export function parseSelection(values: string[], grenette: string[]): Selection 
 			key: 'grenette',
 			label: 'Lignes de la rue Grenette',
 			lines: grenette,
-			direction: null,
+			sens: null,
+			directions: null,
 		};
 	}
 	const label =
@@ -224,11 +237,27 @@ export function parseSelection(values: string[], grenette: string[]): Selection 
 			: lines.length <= 6
 				? `Lignes ${lines.join(', ')}`
 				: `${lines.length} lignes`;
-	return { key: lines.join(','), label, lines, direction: null };
+	return { key: lines.join(','), label, lines, sens: null, directions: null };
 }
 
 function placeholders(values: unknown[]): string {
 	return values.map(() => '?').join(',');
+}
+
+function directionFilter(
+	selection: Selection,
+	prefix = '',
+): { sql: string | null; values: string[] } {
+	if (!selection.directions) {
+		return { sql: null, values: [] };
+	}
+	const values = Object.entries(selection.directions).map(
+		([line, direction]) => `${line}|${direction}`,
+	);
+	return {
+		sql: `${prefix}line || '|' || ${prefix}direction IN (${placeholders(values)})`,
+		values,
+	};
 }
 
 function delayData(selection: Selection, days: string[], ranges: Ranges) {
@@ -250,13 +279,13 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 			: []),
 	];
 	const allLines = series.flatMap((item) => item.lines);
-	const filtered = selection.lines !== null && selection.direction !== null;
+	const filter = directionFilter(selection);
 	const rows = getTclDb()
 		.prepare(
 			`SELECT line, day, hour, histogram FROM delays WHERE line IN (${placeholders(allLines)})
-			 ${filtered ? `AND (direction = ? OR line LIKE '\\_%' ESCAPE '\\')` : ''}`,
+			 ${filter.sql ? `AND (${filter.sql} OR line LIKE '\\_%' ESCAPE '\\')` : ''}`,
 		)
-		.all(...allLines, ...(filtered ? [selection.direction] : [])) as {
+		.all(...allLines, ...filter.values) as {
 		line: string;
 		day: string;
 		hour: number;
@@ -352,10 +381,11 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 function ignoredData(selection: Selection, days: string[], grenette: string[]) {
 	const db = getTclDb();
 	const lines = selection.lines;
-	const filters = [...(lines ?? []), ...(selection.direction ? [selection.direction] : [])];
+	const filter = directionFilter(selection);
+	const filters = [...(lines ?? []), ...filter.values];
 	const selected = [
 		...(lines ? [`line IN (${placeholders(lines)})`] : []),
-		...(selection.direction ? ['direction = ?'] : []),
+		...(filter.sql ? [filter.sql] : []),
 	];
 	const kept = db
 		.prepare(
@@ -550,8 +580,7 @@ function mapStops(selection: Selection) {
 		return [];
 	}
 	const wanted = new Set(selection.lines);
-	const suffix =
-		selection.direction === 'outbound' ? 'A' : selection.direction === 'inbound' ? 'R' : null;
+	const directions = selection.directions;
 	const rows = getTclDb().prepare('SELECT id, name, lat, lon, lines FROM stops').all() as {
 		id: number;
 		name: string;
@@ -563,7 +592,8 @@ function mapStops(selection: Selection) {
 		.filter((row) =>
 			row.lines.split(',').some((entry) => {
 				const [line, side] = entry.split(':');
-				return wanted.has(line) && (suffix === null || side === suffix);
+				const direction = directions?.[line];
+				return wanted.has(line) && (!direction || side === (direction === 'outbound' ? 'A' : 'R'));
 			}),
 		)
 		.map(({ id, name, lat, lon }) => ({ id, name, lat, lon }));
@@ -573,15 +603,16 @@ function stopOptions(selection: Selection) {
 	if (!selection.lines) {
 		return [];
 	}
+	const filter = directionFilter(selection, 'p.');
 	const rows = getTclDb()
 		.prepare(
 			`SELECT p.line, p.direction, p.stop_id AS id, AVG(p.stop_order) AS stop_order, COUNT(*) AS n,
 			        COALESCE(s.name, CAST(p.stop_id AS TEXT)) AS name
 			 FROM passages p LEFT JOIN stops s ON s.id = p.stop_id
-			 WHERE p.line IN (${placeholders(selection.lines)}) ${selection.direction ? 'AND p.direction = ?' : ''}
+			 WHERE p.line IN (${placeholders(selection.lines)}) ${filter.sql ? `AND ${filter.sql}` : ''}
 			 GROUP BY p.line, p.direction, p.stop_id`,
 		)
-		.all(...selection.lines, ...(selection.direction ? [selection.direction] : [])) as {
+		.all(...selection.lines, ...filter.values) as {
 		line: string;
 		direction: string;
 		id: number;
@@ -723,16 +754,17 @@ function cells(
 	minJourneys: number,
 	stamp: string,
 ) {
-	const cacheKey = `${selection.key}|${selection.direction}|${range.from}|${range.to}|${minJourneys}|${stamp}`;
+	const cacheKey = `${selection.key}|${selection.sens}|${range.from}|${range.to}|${minJourneys}|${stamp}`;
 	const cached = cellCache.get(cacheKey);
 	if (cached) {
 		return cached;
 	}
 	const lines = selection.lines;
+	const filter = directionFilter(selection);
 	const conditions = [
 		'day BETWEEN ? AND ?',
 		...(lines ? [`line IN (${placeholders(lines)})`] : []),
-		...(selection.direction ? ['direction = ?'] : []),
+		...(filter.sql ? [filter.sql] : []),
 	];
 	const rows = getTclDb()
 		.prepare(
@@ -740,13 +772,7 @@ function cells(
 			 WHERE ${conditions.join(' AND ')}
 			 GROUP BY lat_index, lon_index HAVING SUM(journeys) >= ?`,
 		)
-		.all(
-			range.from,
-			range.to,
-			...(lines ?? []),
-			...(selection.direction ? [selection.direction] : []),
-			minJourneys,
-		) as {
+		.all(range.from, range.to, ...(lines ?? []), ...filter.values, minJourneys) as {
 		lat_index: number;
 		lon_index: number;
 		journeys: number;
@@ -769,12 +795,7 @@ function cells(
 	return result;
 }
 
-function directionNames(selection: Selection): Record<TravelDirection, string> {
-	const fallback: Record<TravelDirection, string> = { outbound: 'aller', inbound: 'retour' };
-	if (!selection.lines || selection.lines.length !== 1) {
-		return fallback;
-	}
-	const line = selection.lines[0];
+function directionNames(line: string): Record<TravelDirection, string> {
 	const rows = getTclDb()
 		.prepare(
 			`SELECT p.direction, s.name, AVG(p.stop_order) AS stop_order
@@ -782,7 +803,7 @@ function directionNames(selection: Selection): Record<TravelDirection, string> {
 			 WHERE p.line = ? GROUP BY p.direction, p.stop_id ORDER BY stop_order DESC`,
 		)
 		.all(line) as { direction: TravelDirection; name: string }[];
-	const names = { ...fallback };
+	const names: Record<TravelDirection, string> = { outbound: 'aller', inbound: 'retour' };
 	for (const direction of ['outbound', 'inbound'] as TravelDirection[]) {
 		const last = rows.find((row) => row.direction === direction);
 		if (last) {
@@ -792,16 +813,83 @@ function directionNames(selection: Selection): Record<TravelDirection, string> {
 	return names;
 }
 
-function filterRoutes(routes: RouteCollection, direction: TravelDirection | null): RouteCollection {
-	if (!direction) {
+function directionOptions(lines: string[] | null): { value: Sens; label: string }[] {
+	if (!lines) {
+		return [];
+	}
+	if (lines.length === 1) {
+		const names = directionNames(lines[0]);
+		return [
+			{ value: 'aller', label: names.outbound },
+			{ value: 'retour', label: names.inbound },
+		];
+	}
+	return (Object.keys(HEADINGS) as Heading[]).map((value) => ({
+		value,
+		label: HEADINGS[value].label,
+	}));
+}
+
+function headingDirections(lines: string[], heading: Heading): Record<string, TravelDirection> {
+	const { axis, sign } = HEADINGS[heading];
+	const position = getTclDb().prepare('SELECT lat, lon FROM gtfs_stops WHERE id = ?');
+	return Object.fromEntries(
+		lines.map((line) => {
+			const patterns = mainPatterns(line);
+			const travel = (direction: TravelDirection) => {
+				const stopIds = patterns.get(direction) ?? [];
+				const [first, last] = [stopIds[0], stopIds.at(-1)].map(
+					(id) => position.get(id ?? null) as { lat: number; lon: number } | undefined,
+				);
+				return first && last ? last[axis] - first[axis] : 0;
+			};
+			const forward = travel('outbound') - travel('inbound') >= 0;
+			return [line, forward === sign > 0 ? 'outbound' : 'inbound'];
+		}),
+	);
+}
+
+function resolveDirections(
+	lines: string[] | null,
+	value: string | null,
+): Pick<Selection, 'sens' | 'directions'> {
+	if (!lines || !value) {
+		return { sens: null, directions: null };
+	}
+	if (Object.hasOwn(HEADINGS, value)) {
+		const directions = headingDirections(lines, value as Heading);
+		const only = lines.length === 1 ? directions[lines[0]] : null;
+		return {
+			sens: only === null ? (value as Heading) : only === 'outbound' ? 'aller' : 'retour',
+			directions,
+		};
+	}
+	if (lines.length === 1 && (value === 'aller' || value === 'retour')) {
+		return {
+			sens: value,
+			directions: { [lines[0]]: value === 'aller' ? 'outbound' : 'inbound' },
+		};
+	}
+	return { sens: null, directions: null };
+}
+
+function filterRoutes(
+	routes: RouteCollection,
+	directions: Selection['directions'],
+): RouteCollection {
+	if (!directions) {
 		return routes;
 	}
-	const wanted = direction === 'outbound' ? 'aller' : 'retour';
 	return {
 		...routes,
-		features: routes.features.filter(
-			(feature) => feature.properties.direction.toLowerCase() === wanted,
-		),
+		features: routes.features.filter((feature) => {
+			const direction = directions[feature.properties.line];
+			return (
+				!direction ||
+				feature.properties.direction.toLowerCase() ===
+					(direction === 'outbound' ? 'aller' : 'retour')
+			);
+		}),
 	};
 }
 
@@ -809,18 +897,13 @@ export async function buildTclReport(params: URLSearchParams) {
 	const db = getTclDb();
 	const grenette = studyLines();
 	const parsed = parseSelection(params.getAll('ligne'), grenette);
-	const sens = params.get('sens');
-	const direction: TravelDirection | null =
-		parsed.lines !== null && sens === 'aller'
-			? 'outbound'
-			: parsed.lines !== null && sens === 'retour'
-				? 'inbound'
-				: null;
-	const directionLabels = directionNames(parsed);
+	const resolved = resolveDirections(parsed.lines, params.get('sens'));
+	const sensOptions = directionOptions(parsed.lines);
+	const sensLabel = sensOptions.find((option) => option.value === resolved.sens)?.label;
 	const selection: Selection = {
 		...parsed,
-		direction,
-		label: direction ? `${parsed.label}, ${directionLabels[direction]}` : parsed.label,
+		...resolved,
+		label: sensLabel ? `${parsed.label}, ${sensLabel}` : parsed.label,
 	};
 	const dayRows = db.prepare('SELECT * FROM days ORDER BY day').all() as DayRow[];
 	const days = dayRows.map((row) => row.day);
@@ -833,7 +916,7 @@ export async function buildTclReport(params: URLSearchParams) {
 	const collector = getTclStatus();
 	const showRoutes = selection.lines !== null && selection.lines.length <= MAX_ROUTE_LINES;
 	const routes: RouteCollection = showRoutes
-		? filterRoutes(await getTclRoutes(selection.lines ?? []), selection.direction)
+		? filterRoutes(await getTclRoutes(selection.lines ?? []), selection.directions)
 		: { type: 'FeatureCollection', features: [] };
 
 	return {
@@ -869,14 +952,14 @@ export async function buildTclReport(params: URLSearchParams) {
 			before: cells(selection, ranges.before, minJourneys, stamp),
 			after: cells(selection, ranges.after, minJourneys, stamp),
 		},
-		directionLabels,
+		directionOptions: sensOptions,
 		routes,
 		showRoutes,
 		profiles: showRoutes
 			? routeProfiles({
 					cacheKey: [
 						selection.key,
-						selection.direction,
+						selection.sens,
 						ranges.before.from,
 						ranges.before.to,
 						ranges.after.from,
@@ -884,7 +967,7 @@ export async function buildTclReport(params: URLSearchParams) {
 						stamp,
 					].join('|'),
 					lines: selection.lines ?? [],
-					direction: selection.direction,
+					directions: selection.directions,
 					ranges,
 					windows: Object.fromEntries(
 						WINDOW_KEYS.map((key) => [key, WINDOWS[key].hours]),

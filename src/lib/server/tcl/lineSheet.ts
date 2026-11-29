@@ -349,7 +349,7 @@ export async function lineSheet(code: string) {
 	const profiles = routeProfiles({
 		cacheKey: ['fiche', line, since, stamp].join('|'),
 		lines: [line],
-		direction: null,
+		directions: null,
 		ranges: { before: { from: since, to: today }, after: { from: NO_RANGE, to: NO_RANGE } },
 		windows: { day: null },
 		routes,
