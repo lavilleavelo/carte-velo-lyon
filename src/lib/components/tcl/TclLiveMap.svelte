@@ -66,6 +66,8 @@
 		baseShapes?: MapShape[];
 		stops?: MapStop[];
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
+		hoverShape?: MapShape | null;
+		nextStop?: { lat: number; lon: number; name: string; color: string } | null;
 		selectedId: string | null;
 		view?: { zoom: number; lat: number; lon: number } | null;
 		paths?: Map<string, RoutePath[]>;
@@ -81,6 +83,7 @@
 		detailZoom?: number;
 		class?: string;
 		onSelect: (id: string | null) => void;
+		onHover?: (id: string | null) => void;
 		onStopSelect?: (id: number | null) => void;
 		onDetailZoom?: () => void;
 		onViewChange?: (view: { zoom: number; lat: number; lon: number }) => void;
@@ -92,6 +95,8 @@
 		baseShapes = [],
 		stops = [],
 		selectedStop = null,
+		hoverShape = null,
+		nextStop = null,
 		selectedId,
 		view = null,
 		paths = new Map(),
@@ -107,6 +112,7 @@
 		detailZoom = 13.5,
 		class: className = 'h-[70vh] min-h-[420px] w-full',
 		onSelect,
+		onHover,
 		onStopSelect,
 		onDetailZoom,
 		onViewChange,
@@ -823,6 +829,14 @@
 	}
 
 	let hoveredId = $state<string | null>(null);
+
+	function hover(id: string | null) {
+		if (id !== hoveredId) {
+			hoveredId = id;
+			onHover?.(id);
+		}
+	}
+
 	const hovered = $derived(
 		hoveredId === null ? null : (vehicles.find((vehicle) => vehicle.id === hoveredId) ?? null),
 	);
@@ -842,6 +856,28 @@
 							geometry: { type: 'LineString' as const, coordinates: pathCoordinates(path) },
 						}),
 					),
+	});
+
+	const hoverStopData = $derived(
+		stopFeatures(hoverLine !== null && hoverShape?.line === hoverLine ? [hoverShape] : []),
+	);
+	const nextStopKey = $derived(
+		nextStop ? `${nextStop.lon}|${nextStop.lat}|${nextStop.name}|${nextStop.color}` : '',
+	);
+	const nextStopData = $derived.by(() => {
+		const stop = nextStopKey === '' ? null : untrack(() => nextStop);
+		return {
+			type: 'FeatureCollection' as const,
+			features: stop
+				? [
+						{
+							type: 'Feature' as const,
+							properties: { name: stop.name, color: stop.color },
+							geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
+						},
+					]
+				: [],
+		};
 	});
 
 	const routeData = $derived(routeFeatures(shapes));
@@ -1208,6 +1244,17 @@
 			}}
 		/>
 	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-hover-stops" data={hoverStopData}>
+		<CircleLayer
+			id="tcl-live-hover-stops-circle"
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 12.5, 2.5, 15, 4, 18, 6],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': 1.5,
+			}}
+		/>
+	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-stops" data={stopData}>
 		<CircleLayer
 			id="tcl-live-stops-circle"
@@ -1285,6 +1332,43 @@
 			paint={{ 'text-color': '#23356b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-next-stop" data={nextStopData}>
+		<CircleLayer
+			id="tcl-live-next-stop-ring"
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 14, 7, 18, 9],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': 3,
+			}}
+		/>
+		<CircleLayer
+			id="tcl-live-next-stop-dot"
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 2.5, 18, 3.5],
+				'circle-color': ['get', 'color'],
+			}}
+		/>
+		<SymbolLayer
+			id="tcl-live-next-stop-label"
+			layout={{
+				'text-field': [
+					'format',
+					'Prochain arrêt\n',
+					{ 'font-scale': 0.8, 'text-color': '#4b5563' },
+					['get', 'name'],
+					{ 'text-font': ['literal', ['Noto Sans Bold']] },
+				],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 12.5,
+				'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+				'text-radial-offset': 1.1,
+				'text-allow-overlap': true,
+				'text-ignore-placement': true,
+			}}
+			paint={{ 'text-color': '#111827', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
+		/>
+	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-raw-fix" data={rawFix}>
 		<CircleLayer
 			id="tcl-live-raw-fix-circle"
@@ -1344,11 +1428,11 @@
 			onmouseenter={() => setCursor('pointer')}
 			onmousemove={(event) => {
 				const id = event.features?.[0]?.properties.id;
-				hoveredId = typeof id === 'string' ? id : null;
+				hover(typeof id === 'string' ? id : null);
 			}}
 			onmouseleave={() => {
 				setCursor('');
-				hoveredId = null;
+				hover(null);
 			}}
 		/>
 		<SymbolLayer

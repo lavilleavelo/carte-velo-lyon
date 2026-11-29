@@ -113,6 +113,7 @@
 	const UNDERGROUND_REFRESH_MS = 120_000;
 	const MAX_SHAPE_LINES = 4;
 	const URL_SYNC_MS = 250;
+	const HOVER_SHAPE_DELAY_MS = 120;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
@@ -231,6 +232,8 @@
 	let colorMode = $state<'line' | 'delay'>(requested.colorMode);
 	let live = $derived(data.live);
 	let selection = $state<{ id: string; line: string } | null>(requested.vehicle);
+	let hoverId = $state<string | null>(null);
+	let hoverShapeLine = $state<string | null>(null);
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let chosenDay = $state<string | null>(dayOf(requested));
 	const day = $derived<string | null>(
@@ -523,6 +526,21 @@
 		selection ? (shown.find((vehicle) => vehicle.id === selection?.id) ?? null) : null,
 	);
 
+	const hoverVehicle = $derived(
+		hoverId === null ? null : (shown.find((vehicle) => vehicle.id === hoverId) ?? null),
+	);
+	const hoverLine = $derived(hoverVehicle?.line ?? null);
+
+	$effect(() => {
+		const line = hoverLine;
+		if (line === null || lineShapes.has(line)) {
+			hoverShapeLine = line;
+			return;
+		}
+		const timer = setTimeout(() => (hoverShapeLine = line), HOVER_SHAPE_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
+
 	const mapVehicles = $derived(
 		shown.map(
 			(vehicle): MapVehicle => ({
@@ -608,7 +626,7 @@
 	);
 
 	$effect(() => {
-		for (const line of shapeLines) {
+		for (const line of [...shapeLines, ...(hoverShapeLine === null ? [] : [hoverShapeLine])]) {
 			if (lineShapes.has(line)) {
 				continue;
 			}
@@ -691,23 +709,51 @@
 			: [],
 	);
 
+	function mapShape(line: string): MapShape | null {
+		const shape = lineShapes.get(line);
+		if (!shape || typeof shape === 'string') {
+			return null;
+		}
+		return {
+			line,
+			color: colors[line]?.color ?? '#6b7280',
+			width: KINDS.find((kind) => kind.key === kindOf(line))?.width ?? 2.5,
+			routes: shape.routes,
+			stops: shape.stops,
+		};
+	}
+
 	const shapes = $derived(
 		shapeLines.flatMap((line): MapShape[] => {
-			const shape = lineShapes.get(line);
-			if (!shape || typeof shape === 'string') {
-				return [];
-			}
-			return [
-				{
-					line,
-					color: colors[line]?.color ?? '#6b7280',
-					width: KINDS.find((kind) => kind.key === kindOf(line))?.width ?? 2.5,
-					routes: shape.routes,
-					stops: shape.stops,
-				},
-			];
+			const shape = mapShape(line);
+			return shape ? [shape] : [];
 		}),
 	);
+
+	const hoverShape = $derived(hoverLine === null ? null : mapShape(hoverLine));
+
+	const nextStopMark = $derived.by(() => {
+		const vehicle = hoverVehicle ?? selected;
+		if (!vehicle || (vehicle.nextStopId === null && vehicle.nextStopName === null)) {
+			return null;
+		}
+		const served = [hoverShape, ...shapes, ...baseShapes]
+			.filter((shape) => shape?.line === vehicle.line)
+			.flatMap((shape) => shape?.stops ?? []);
+		const listed = allStops.find((stop) => stop[0] === vehicle.nextStopId);
+		const stop =
+			served.find((item) => item.id === vehicle.nextStopId) ??
+			(listed ? { name: listed[1], lat: listed[2], lon: listed[3] } : null) ??
+			served.find((item) => item.name === vehicle.nextStopName);
+		return stop
+			? {
+					lat: stop.lat,
+					lon: stop.lon,
+					name: vehicle.nextStopName ?? stop.name,
+					color: colors[vehicle.line]?.color ?? '#6b7280',
+				}
+			: null;
+	});
 
 	const delayCounts = $derived(
 		DELAY_BINS.map((bin, index) => ({
@@ -1085,6 +1131,8 @@
 				{baseShapes}
 				stops={allStops}
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
+				{hoverShape}
+				nextStop={nextStopMark}
 				selectedId={selection?.id ?? null}
 				{paths}
 				{motion}
@@ -1094,6 +1142,7 @@
 				maxGlideMeters={mode === 'live' ? 3_000 : 2_500}
 				class="h-full w-full"
 				onSelect={select}
+				onHover={(id) => (hoverId = id)}
 				onStopSelect={chooseStop}
 				onDetailZoom={loadStops}
 				{view}
