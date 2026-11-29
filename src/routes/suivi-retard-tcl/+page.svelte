@@ -172,7 +172,26 @@
 		maximumFractionDigits: 1,
 	});
 
-	let windowChoice = $state<WindowKey>(page.url.searchParams.has('h_de') ? 'custom' : 'day');
+	function readViewParams(params: URLSearchParams) {
+		const slot = params.get('plage');
+		const hours: WindowKey =
+			slot === 'matin'
+				? 'morning'
+				: slot === 'soir'
+					? 'evening'
+					: params.has('h_de')
+						? 'custom'
+						: 'day';
+		return {
+			hours,
+			view: params.get('carte') === 'relief' ? 'relief' : 'squares',
+			metric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
+			period: params.get('periode') === 'apres' ? 'after' : 'before',
+		} as const;
+	}
+
+	const initialView = readViewParams(page.url.searchParams);
+	let windowChoice = $state<WindowKey>(initialView.hours);
 	const timeWindow = $derived<WindowKey>(
 		windowChoice === 'custom' && !report.hours ? 'day' : windowChoice,
 	);
@@ -190,19 +209,11 @@
 	let hoursTo = $derived(report.hours?.to ?? DEFAULT_HOURS.to);
 	let metric = $state<Metric>('median');
 
-	function readMapParams(params: URLSearchParams) {
-		return {
-			view: params.get('carte') === 'relief' ? 'relief' : 'squares',
-			metric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
-			period: params.get('periode') === 'apres' ? 'after' : 'before',
-		} as const;
-	}
-
-	const initialMap = readMapParams(page.url.searchParams);
-	let mapPeriod = $state<Period>(initialMap.period);
-	let mapMetric = $state<'spent' | 'lost'>(initialMap.metric);
-	let mapView = $state<'squares' | 'relief'>(initialMap.view);
-	const mapParams = $derived({
+	let mapPeriod = $state<Period>(initialView.period);
+	let mapMetric = $state<'spent' | 'lost'>(initialView.metric);
+	let mapView = $state<'squares' | 'relief'>(initialView.view);
+	const viewParams = $derived({
+		plage: windowChoice === 'morning' ? 'matin' : windowChoice === 'evening' ? 'soir' : null,
 		carte: mapView === 'relief' ? 'relief' : null,
 		mesure: mapMetric === 'lost' ? 'retard' : null,
 		periode: mapPeriod === 'after' ? 'apres' : null,
@@ -223,10 +234,11 @@
 	afterNavigate(({ to }) => {
 		requestedTab = to?.url.searchParams.get('vue') ?? null;
 		if (to) {
-			const map = readMapParams(to.url.searchParams);
-			mapView = map.view;
-			mapMetric = map.metric;
-			mapPeriod = map.period;
+			const params = readViewParams(to.url.searchParams);
+			windowChoice = params.hours;
+			mapView = params.view;
+			mapMetric = params.metric;
+			mapPeriod = params.period;
 		}
 		if (followingSegment) {
 			followingSegment = false;
@@ -421,7 +433,11 @@
 		} else {
 			params.set('vue', key);
 		}
-		for (const [name, value] of Object.entries(mapParams)) {
+		const hours =
+			windowChoice === 'custom' && report.hours
+				? { h_de: String(report.hours.from), h_a: String(report.hours.to) }
+				: { h_de: null, h_a: null };
+		for (const [name, value] of Object.entries({ ...viewParams, ...hours })) {
 			if (value === null) {
 				params.delete(name);
 			} else {
@@ -432,7 +448,7 @@
 		return query ? `?${query}` : page.url.pathname;
 	}
 
-	function setMapOption(apply: () => void) {
+	function setViewOption(apply: () => void) {
 		apply();
 		replaceState(tabHref(view), page.state);
 	}
@@ -655,9 +671,11 @@
 	}
 
 	function chooseWindow(key: WindowKey) {
-		windowChoice = key;
 		if (key === 'custom' && !report.hours) {
+			windowChoice = key;
 			submitFilters();
+		} else {
+			setViewOption(() => (windowChoice = key));
 		}
 	}
 
@@ -727,7 +745,7 @@
 				{ key: 'relief', label: 'Relief 3D' },
 			]}
 			value={mapView}
-			onChange={(key) => setMapOption(() => (mapView = key as 'squares' | 'relief'))}
+			onChange={(key) => setViewOption(() => (mapView = key as 'squares' | 'relief'))}
 		/>
 	{/if}
 	<TclToggle
@@ -737,7 +755,7 @@
 			{ key: 'lost', label: 'Retard pris' },
 		]}
 		value={mapMetric}
-		onChange={(key) => setMapOption(() => (mapMetric = key as 'spent' | 'lost'))}
+		onChange={(key) => setViewOption(() => (mapMetric = key as 'spent' | 'lost'))}
 	/>
 	{#if hasAfter}
 		<TclToggle
@@ -747,7 +765,7 @@
 				{ key: 'after', label: 'Après', color: PERIOD_COLORS.after },
 			]}
 			value={mapPeriod}
-			onChange={(key) => setMapOption(() => (mapPeriod = key as Period))}
+			onChange={(key) => setViewOption(() => (mapPeriod = key as Period))}
 		/>
 	{/if}
 {/snippet}
@@ -953,7 +971,7 @@
 				{#if toStop !== null}
 					<input type="hidden" name="a" value={toStop} />
 				{/if}
-				{#each Object.entries(mapParams) as [name, value] (name)}
+				{#each Object.entries(viewParams) as [name, value] (name)}
 					{#if value !== null}
 						<input type="hidden" {name} {value} />
 					{/if}
