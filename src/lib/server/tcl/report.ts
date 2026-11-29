@@ -297,7 +297,7 @@ function placeholders(values: unknown[]): string {
 }
 
 function directionFilter(
-	selection: Selection,
+	selection: Pick<Selection, 'directions'>,
 	prefix = '',
 ): { sql: string | null; values: string[] } {
 	if (!selection.directions) {
@@ -868,8 +868,12 @@ function segment(
 	};
 }
 
-function cells(
-	selection: Selection,
+export function minJourneysFor(days: number): number {
+	return Math.max(3, Math.min(20, days * 2));
+}
+
+export function cells(
+	selection: Pick<Selection, 'key' | 'sens' | 'lines' | 'directions'>,
 	range: { from: string; to: string },
 	minJourneys: number,
 	stamp: string,
@@ -1046,7 +1050,7 @@ export async function buildTclReport(params: URLSearchParams) {
 		(latest, row) => (row.computed_at > latest ? row.computed_at : latest),
 		'',
 	);
-	const minJourneys = Math.max(3, Math.min(20, counted.size * 2));
+	const minJourneys = minJourneysFor(counted.size);
 	const collector = getTclStatus();
 	const showRoutes = selection.lines !== null && selection.lines.length <= MAX_ROUTE_LINES;
 	const routes: RouteCollection = showRoutes

@@ -12,6 +12,16 @@
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
+	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
+	import {
+		durationLabel as formatDuration,
+		MAP_BINS,
+		mapLegend,
+		NEUTRAL,
+		PERIOD_COLORS,
+		RELIEF_GROUND,
+		SPENT_BINS,
+	} from '$lib/components/tcl/delayMap';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { afterNavigate, replaceState } from '$app/navigation';
@@ -54,10 +64,6 @@
 		{ key: 'p90', label: 'Gros retards' },
 	];
 
-	const PERIOD_COLORS: Record<Period, string> = {
-		before: 'var(--chart-2)',
-		after: 'var(--chart-1)',
-	};
 	const NAVY = 'var(--color-brand-navy)';
 	const MUTED = '#6b7280';
 	const FOLD = 'group rounded-lg border border-gray-200 bg-white px-4 py-3';
@@ -90,20 +96,6 @@
 		trams: 'var(--chart-8)',
 	};
 
-	const MAP_BINS = [
-		{ min: 1, color: '#ffd6a7', label: '1 à 5 s' },
-		{ min: 5, color: '#ffb86a', label: '5 à 15 s' },
-		{ min: 15, color: '#ff8904', label: '15 à 30 s' },
-		{ min: 30, color: '#f54900', label: '30 à 60 s' },
-		{ min: 60, color: '#9f2d00', label: '60 s et plus' },
-	];
-	const SPENT_BINS = [
-		{ min: 15, color: '#ffd6a7', label: '15 à 30 s' },
-		{ min: 30, color: '#ffb86a', label: '30 à 45 s' },
-		{ min: 45, color: '#ff8904', label: '45 à 60 s' },
-		{ min: 60, color: '#f54900', label: '60 à 90 s' },
-		{ min: 90, color: '#9f2d00', label: '90 s et plus' },
-	];
 	const HEATMAP_BINS: Record<Metric, { min: number; color: string; label: string }[]> = {
 		median: [
 			{ min: 1, color: '#ffd6a7', label: '1 à 2 min' },
@@ -120,8 +112,6 @@
 			{ min: 15, color: '#9f2d00', label: '15 min et plus' },
 		],
 	};
-	const NEUTRAL = '#d1d5db';
-	const RELIEF_GROUND = '#7cc5a1';
 
 	const COLUMN_LABELS: Record<string, string> = {
 		selection: 'sélection',
@@ -261,26 +251,6 @@
 
 	function noonOf(day: string): Date {
 		return new Date(`${day}T12:00:00`);
-	}
-
-	function formatDuration(seconds: number | null | undefined): string {
-		if (seconds === null || seconds === undefined) {
-			return '—';
-		}
-		const negative = seconds < 0;
-		const total = Math.round(Math.abs(seconds));
-		const hours = Math.floor(total / 3600);
-		const minutes = Math.floor((total % 3600) / 60);
-		const rest = total % 60;
-		let text: string;
-		if (hours > 0) {
-			text = minutes > 0 ? `${hours} h ${String(minutes).padStart(2, '0')}` : `${hours} h`;
-		} else if (minutes > 0) {
-			text = rest > 0 ? `${minutes} min ${String(rest).padStart(2, '0')} s` : `${minutes} min`;
-		} else {
-			text = `${rest} s`;
-		}
-		return negative ? `−${text}` : text;
 	}
 
 	function capitalize(text: string): string {
@@ -704,27 +674,6 @@
 		submitFilters();
 	}
 </script>
-
-{#snippet legend(
-	bins: { min: number; color: string; label: string }[],
-	neutral: string,
-	unit: string,
-	swatch: string = NEUTRAL,
-)}
-	<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-700">
-		<span class="flex items-center gap-1.5">
-			<span class="size-3 rounded-[2px]" style:background={swatch}></span>
-			{neutral}
-		</span>
-		{#each bins as bin (bin.min)}
-			<span class="flex items-center gap-1.5">
-				<span class="size-3 rounded-[2px]" style:background={bin.color}></span>
-				{bin.label}
-			</span>
-		{/each}
-		<span class="text-gray-500">{unit}</span>
-	</div>
-{/snippet}
 
 {#snippet pendingNotice(className: string)}
 	{#if !hasAfter}
@@ -1207,11 +1156,11 @@
 					formatDay={(day) => shortDayFormat.format(noonOf(day))}
 					formatValue={(value) => formatMinutes(value)}
 				/>
-				{@render legend(
-					HEATMAP_BINS[metric],
-					`moins de ${HEATMAP_BINS[metric][0].min} min`,
-					metric === 'median' ? 'de retard habituel' : 'pour les gros retards',
-				)}
+				<TclMapLegend
+					bins={HEATMAP_BINS[metric]}
+					neutral={`moins de ${HEATMAP_BINS[metric][0].min} min`}
+					unit={metric === 'median' ? 'de retard habituel' : 'pour les gros retards'}
+				/>
 			</div>
 			<div class="mt-4 rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
 				<h3 class="mb-2 text-sm font-semibold text-gray-900">
@@ -1460,27 +1409,7 @@
 								onStopHover={(id) => (mapStop = id)}
 							/>
 						</div>
-						{#if relief}
-							{#if mapMetric === 'spent'}
-								{@render legend(
-									SPENT_BINS,
-									'moins de 15 s',
-									'passées aux 100 m, par passage',
-									RELIEF_GROUND,
-								)}
-							{:else}
-								{@render legend(
-									MAP_BINS,
-									'aucun retard pris',
-									'de retard pris aux 100 m, par passage',
-									RELIEF_GROUND,
-								)}
-							{/if}
-						{:else if mapMetric === 'spent'}
-							{@render legend(SPENT_BINS, 'moins de 15 s', 'passées par passage')}
-						{:else}
-							{@render legend(MAP_BINS, 'aucun retard pris', 'de retard pris par passage')}
-						{/if}
+						<TclMapLegend {...mapLegend(mapMetric, relief)} />
 						{#if mapCells.length === 0}
 							<p class="mt-2 text-sm text-gray-500">Pas encore de données pour cette période.</p>
 						{/if}

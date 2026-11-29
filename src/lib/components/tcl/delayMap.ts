@@ -1,0 +1,58 @@
+export type MapBin = { min: number; color: string; label: string };
+
+export type MapMetric = 'spent' | 'lost';
+
+export const PERIOD_COLORS: Record<'before' | 'after', string> = {
+	before: 'var(--chart-2)',
+	after: 'var(--chart-1)',
+};
+
+export const MAP_BINS: MapBin[] = [
+	{ min: 1, color: '#ffd6a7', label: '1 à 5 s' },
+	{ min: 5, color: '#ffb86a', label: '5 à 15 s' },
+	{ min: 15, color: '#ff8904', label: '15 à 30 s' },
+	{ min: 30, color: '#f54900', label: '30 à 60 s' },
+	{ min: 60, color: '#9f2d00', label: '60 s et plus' },
+];
+
+export const SPENT_BINS: MapBin[] = [
+	{ min: 15, color: '#ffd6a7', label: '15 à 30 s' },
+	{ min: 30, color: '#ffb86a', label: '30 à 45 s' },
+	{ min: 45, color: '#ff8904', label: '45 à 60 s' },
+	{ min: 60, color: '#f54900', label: '60 à 90 s' },
+	{ min: 90, color: '#9f2d00', label: '90 s et plus' },
+];
+
+export const NEUTRAL = '#d1d5db';
+
+export const RELIEF_GROUND = '#7cc5a1';
+
+export function durationLabel(seconds: number | null | undefined): string {
+	if (seconds === null || seconds === undefined) {
+		return '—';
+	}
+	const negative = seconds < 0;
+	const total = Math.round(Math.abs(seconds));
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const rest = total % 60;
+	let text: string;
+	if (hours > 0) {
+		text = minutes > 0 ? `${hours} h ${String(minutes).padStart(2, '0')}` : `${hours} h`;
+	} else if (minutes > 0) {
+		text = rest > 0 ? `${minutes} min ${String(rest).padStart(2, '0')} s` : `${minutes} min`;
+	} else {
+		text = `${rest} s`;
+	}
+	return negative ? `−${text}` : text;
+}
+
+export function mapLegend(metric: MapMetric, relief: boolean) {
+	const spent = metric === 'spent';
+	return {
+		bins: spent ? SPENT_BINS : MAP_BINS,
+		neutral: spent ? 'moins de 15 s' : 'aucun retard pris',
+		unit: `${spent ? 'passées' : 'de retard pris'}${relief ? ' aux 100 m,' : ''} par passage`,
+		swatch: relief ? RELIEF_GROUND : NEUTRAL,
+	};
+}
