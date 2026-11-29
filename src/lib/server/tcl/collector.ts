@@ -154,7 +154,7 @@ async function pollVehicles(context: Context, state: FeedStatus): Promise<number
 		})
 		.map((activity) => ({
 			activity,
-			key: vehicleKey(activity) ?? hash(activity.MonitoredVehicleJourney),
+			key: `${vehicleKey(activity) ?? hash(activity.MonitoredVehicleJourney)}|${lineCode(activity) ?? ''}`,
 			version: recordedAt(activity) ?? hash(activity),
 		}))
 		.filter(({ key, version }) => seen.vehicles.get(key) !== version);
