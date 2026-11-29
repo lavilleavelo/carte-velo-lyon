@@ -179,7 +179,9 @@
 	let allStops = $state.raw<MapStop[]>([]);
 	let stopsRequested = false;
 	let stopId = $state<number | null>(null);
-	let sheet = $state.raw<StopSheet | 'loading' | 'error'>('loading');
+	let stopHint = $state.raw<{ name: string; lat: number; lon: number } | null>(null);
+	let stopAttempt = $state(0);
+	let sheet = $state.raw<StopSheet | 'loading' | 'missing' | 'error'>('loading');
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
@@ -467,6 +469,7 @@
 			return;
 		}
 		const id = stopId;
+		void stopAttempt;
 		let stopped = false;
 		let loaded = false;
 		const load = async () => {
@@ -481,7 +484,7 @@
 				sheet = (await response.json()) as StopSheet;
 				loaded = true;
 			} else if (!loaded) {
-				sheet = 'error';
+				sheet = response?.status === 404 ? 'missing' : 'error';
 			}
 		};
 		sheet = 'loading';
@@ -576,6 +579,16 @@
 	function select(id: string | null) {
 		const vehicle = id === null ? null : shown.find((item) => item.id === id);
 		selection = vehicle ? { id: vehicle.id, line: vehicle.line } : null;
+	}
+
+	function chooseStop(id: number | null) {
+		const known = allStops.find((stop) => stop[0] === id);
+		stopHint = known
+			? { name: known[1], lat: known[2], lon: known[3] }
+			: ([...shapes, ...baseShapes]
+					.flatMap((shape) => shape.stops)
+					.find((stop) => stop.id === id) ?? null);
+		stopId = id;
 	}
 
 	function waitLabel(at: number): string {
@@ -831,7 +844,7 @@
 				{shapes}
 				{baseShapes}
 				stops={allStops}
-				selectedStop={stopId !== null && typeof sheet !== 'string' ? sheet : null}
+				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				selectedId={selection?.id ?? null}
 				{paths}
 				{motion}
@@ -841,7 +854,7 @@
 				maxGlideMeters={mode === 'live' ? 500 : 2_500}
 				class="h-full w-full"
 				onSelect={select}
-				onStopSelect={(id) => (stopId = id)}
+				onStopSelect={chooseStop}
 				onDetailZoom={loadStops}
 			/>
 		</div>
@@ -988,9 +1001,15 @@
 					<div class="flex items-start justify-between gap-2">
 						<div class="min-w-0">
 							<p class="text-xs font-medium tracking-wide text-gray-500 uppercase">Arrêt</p>
-							<p class="truncate font-semibold text-gray-900">
-								{typeof sheet === 'string' ? '…' : sheet.name}
-							</p>
+							{#if typeof sheet !== 'string' || stopHint}
+								<p class="truncate font-semibold text-gray-900">
+									{typeof sheet === 'string' ? stopHint?.name : sheet.name}
+								</p>
+							{:else if sheet === 'loading'}
+								<span
+									class="mt-1.5 mb-1 block h-3.5 w-36 animate-pulse rounded bg-gray-200 motion-reduce:animate-none"
+								></span>
+							{/if}
 						</div>
 						<button
 							type="button"
@@ -1000,9 +1019,38 @@
 						>
 					</div>
 					{#if sheet === 'loading'}
-						<p class="mt-2 text-xs text-gray-500">Chargement…</p>
+						<div role="status" aria-label="Chargement de la fiche de l'arrêt">
+							<div class="mt-2 flex animate-pulse gap-1 motion-reduce:animate-none">
+								<span class="h-5 w-9 rounded bg-gray-200"></span>
+								<span class="h-5 w-7 rounded bg-gray-200"></span>
+								<span class="h-5 w-9 rounded bg-gray-200"></span>
+							</div>
+							<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
+								Prochains passages
+							</h3>
+							<ul class="animate-pulse space-y-1 motion-reduce:animate-none">
+								{#each ['w-3/5', 'w-2/5', 'w-1/2'] as width (width)}
+									<li class="flex items-center gap-2">
+										<span class="h-5 w-10 shrink-0 rounded bg-gray-200"></span>
+										<span class="min-w-0 flex-1">
+											<span class={['block h-3 rounded bg-gray-100', width]}></span>
+										</span>
+										<span class="h-3 w-9 shrink-0 rounded bg-gray-200"></span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{:else if sheet === 'missing'}
+						<p class="mt-2 text-xs text-gray-600">Pas de fiche pour cet arrêt.</p>
 					{:else if sheet === 'error'}
-						<p class="mt-2 text-xs text-gray-600">Fiche indisponible pour cet arrêt.</p>
+						<div class="mt-2 flex items-center justify-between gap-3">
+							<p class="text-xs text-gray-600">Fiche indisponible pour l'instant.</p>
+							<button
+								type="button"
+								class="h-8 shrink-0 rounded-md border border-gray-300 bg-white px-3 text-xs font-medium text-gray-800 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
+								onclick={() => (stopAttempt += 1)}>Réessayer</button
+							>
+						</div>
 					{:else}
 						<div class="mt-2 flex flex-wrap gap-1">
 							{#each sheet.lines as line (line)}
