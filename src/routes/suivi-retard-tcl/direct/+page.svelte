@@ -35,7 +35,7 @@
 		trainsAt,
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
-	import TclStopTime from '$lib/components/tcl/TclStopTime.svelte';
+	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
 	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -555,6 +555,33 @@
 		selection ? (shown.find((vehicle) => vehicle.id === selection?.id) ?? null) : null,
 	);
 
+	const rail = $derived.by(() => {
+		if (!selected) {
+			return { last: null, next: null };
+		}
+		const delay = selected.theoretical ? null : selected.delay;
+		return {
+			last: selected.stopName
+				? {
+						name: selected.stopName,
+						id: selected.stopId,
+						time: passedTime(
+							selected.stopAimed,
+							delay,
+							selected.fixAt === null ? null : selected.fixAt / 1000,
+						),
+					}
+				: null,
+			next: selected.nextStopName
+				? {
+						name: selected.nextStopName,
+						id: selected.nextStopId,
+						time: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
+					}
+				: null,
+		};
+	});
+
 	const hoverVehicle = $derived(
 		hoverId === null ? null : (shown.find((vehicle) => vehicle.id === hoverId) ?? null),
 	);
@@ -967,20 +994,6 @@
 	}
 </script>
 
-{#snippet stopLink(name: string | null, id: number | null)}
-	{#if id !== null}
-		<button
-			type="button"
-			class="rounded text-right font-medium text-brand-navy underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
-			onclick={() => chooseStop(id)}
-		>
-			{name}
-		</button>
-	{:else}
-		{name}
-	{/if}
-{/snippet}
-
 {#snippet primary()}
 	<div class="flex flex-wrap items-center gap-2">
 		<TclToggle
@@ -1357,15 +1370,12 @@
 						>
 					</div>
 					{#if selected?.theoretical}
-						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
-							<div class="grid grid-cols-[auto_1fr] gap-x-3">
-								<dt>Prochain arrêt</dt>
-								<dd class="text-right font-medium text-gray-900">
-									{@render stopLink(selected.nextStopName, selected.nextStopId)}
-								</dd>
-								<TclStopTime time={expectedTime(selected.nextStopAimed, null, 0)} />
-							</div>
-						</dl>
+						<TclVehicleStops
+							color={colors[selection.line]?.color ?? '#6b7280'}
+							last={rail.last}
+							next={rail.next}
+							onStop={chooseStop}
+						/>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
 							Position théorique, calculée d'après les horaires : TCL ne publie pas la position des
 							rames.
@@ -1390,42 +1400,17 @@
 								</span>
 							{/if}
 						</div>
-						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
-							{#if selected.stopName}
-								<div class="grid grid-cols-[auto_1fr] gap-x-3">
-									<dt>Dernier arrêt atteint</dt>
-									<dd class="text-right font-medium text-gray-900">
-										{@render stopLink(selected.stopName, selected.stopId)}
-									</dd>
-									<TclStopTime
-										time={passedTime(
-											selected.stopAimed,
-											selected.delay,
-											selected.fixAt === null ? null : selected.fixAt / 1000,
-										)}
-									/>
-								</div>
-							{/if}
-							{#if selected.nextStopName}
-								<div class="grid grid-cols-[auto_1fr] gap-x-3">
-									<dt>Prochain arrêt</dt>
-									<dd class="text-right font-medium text-gray-900">
-										{@render stopLink(selected.nextStopName, selected.nextStopId)}
-									</dd>
-									<TclStopTime
-										time={expectedTime(
-											selected.nextStopAimed,
-											selected.delay,
-											(coarseNow + clockOffset) / 1000,
-										)}
-									/>
-								</div>
-							{/if}
-							<div class="flex justify-between gap-3">
-								<dt>Véhicule</dt>
-								<dd class="font-medium text-gray-900 tabular-nums">n° {selected.number}</dd>
-							</div>
-						</dl>
+						<TclVehicleStops
+							color={colors[selection.line]?.color ?? '#6b7280'}
+							last={rail.last}
+							next={rail.next}
+							onStop={chooseStop}
+						>
+							{#snippet vehicle()}
+								Véhicule
+								<span class="font-medium text-gray-900 tabular-nums">n° {selected.number}</span>
+							{/snippet}
+						</TclVehicleStops>
 					{:else}
 						<p class="mt-2 text-xs text-gray-600">Ce véhicule n'est plus suivi pour l'instant.</p>
 					{/if}

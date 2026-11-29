@@ -13,7 +13,7 @@
 	import { resolve } from '$app/paths';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
-	import TclStopTime from '$lib/components/tcl/TclStopTime.svelte';
+	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
 	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
 	import type { PageProps } from './$types';
@@ -425,6 +425,33 @@
 	});
 
 	const selected = $derived(shown.find((vehicle) => vehicle.id === selectedId) ?? null);
+
+	const rail = $derived.by(() => {
+		if (!selected) {
+			return { last: null, next: null };
+		}
+		const delay = selected.theoretical ? null : selected.delay;
+		return {
+			last: selected.stopName
+				? {
+						name: selected.stopName,
+						id: null,
+						time: passedTime(
+							selected.stopAimed,
+							delay,
+							selected.fixAt === null ? null : selected.fixAt / 1000,
+						),
+					}
+				: null,
+			next: selected.nextStopName
+				? {
+						name: selected.nextStopName,
+						id: null,
+						time: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
+					}
+				: null,
+		};
+	});
 
 	const pause = $derived.by(() => {
 		if (!sheet.pause || shown.length > 0) {
@@ -1024,52 +1051,25 @@
 												>{selected.delay === null ? 'Retard inconnu' : shift(selected.delay)}</span
 											>
 										{/if}
-										<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
-											{#if selected.stopName}
-												<div class="grid grid-cols-[auto_1fr] gap-x-3">
-													<dt>Dernier arrêt</dt>
-													<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
-													<TclStopTime
-														time={passedTime(
-															selected.stopAimed,
-															selected.delay,
-															selected.fixAt === null ? null : selected.fixAt / 1000,
-														)}
-													/>
-												</div>
-											{/if}
-											{#if selected.nextStopName}
-												<div class="grid grid-cols-[auto_1fr] gap-x-3">
-													<dt>Prochain arrêt</dt>
-													<dd class="text-right font-medium text-gray-900">
-														{selected.nextStopName}
-													</dd>
-													<TclStopTime
-														time={expectedTime(
-															selected.nextStopAimed,
-															selected.delay,
-															(coarseNow + clockOffset) / 1000,
-														)}
-													/>
-												</div>
-											{/if}
-											{#if selected.number}
-												<div class="flex justify-between gap-3">
-													<dt>Véhicule</dt>
-													<dd class="font-medium text-gray-900 tabular-nums">
-														n° {selected.number}
-													</dd>
-												</div>
-											{/if}
-											{#if selected.age !== null}
-												<div class="flex justify-between gap-3">
-													<dt>Position reçue</dt>
-													<dd class="font-medium text-gray-900 tabular-nums">
-														il y a {ageLabel(selected.age + (now - coarseNow) / 1000)}
-													</dd>
-												</div>
-											{/if}
-										</dl>
+										<TclVehicleStops color={sheet.color} last={rail.last} next={rail.next}>
+											{#snippet vehicle()}
+												{#if selected.number}
+													<span class="block"
+														>Véhicule
+														<span class="font-medium text-gray-900 tabular-nums"
+															>n° {selected.number}</span
+														></span
+													>
+												{/if}
+												{#if selected.age !== null}
+													<span class="block"
+														>position reçue il y a {ageLabel(
+															selected.age + (now - coarseNow) / 1000,
+														)}</span
+													>
+												{/if}
+											{/snippet}
+										</TclVehicleStops>
 										{#if selected.theoretical}
 											<p class="mt-2 text-xs leading-relaxed text-gray-600">
 												Position théorique, calculée d’après les horaires.
