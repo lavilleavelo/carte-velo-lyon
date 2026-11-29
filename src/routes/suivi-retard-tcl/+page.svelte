@@ -1383,6 +1383,7 @@
 								{relief}
 								ridges={mapRidges}
 								groundColor={RELIEF_GROUND}
+								fullscreenContainer={mapDock}
 								onStopClick={chooseStop}
 								onStopHover={(id) => (mapStop = id)}
 							/>
@@ -2005,6 +2006,27 @@
 </div>
 
 <style>
+	.dock:fullscreen,
+	.dock:global(.maplibregl-pseudo-fullscreen) {
+		display: flex;
+		flex-direction: column;
+		padding: 1rem;
+		background: #fff;
+	}
+
+	.dock:fullscreen > .map,
+	.dock:global(.maplibregl-pseudo-fullscreen) > .map {
+		flex: 1;
+		min-height: 0;
+	}
+
+	.dock:fullscreen :global(.maplibregl-map),
+	.dock:global(.maplibregl-pseudo-fullscreen) :global(.maplibregl-map) {
+		height: 100%;
+		min-height: 0;
+		max-height: none;
+	}
+
 	@media (min-width: 64rem) {
 		.band {
 			margin-inline: calc(50% - 50vw);

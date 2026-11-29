@@ -7,6 +7,7 @@
 		LineLayer,
 		CircleLayer,
 		SymbolLayer,
+		FullScreenControl,
 		NavigationControl,
 		Popup,
 	} from 'svelte-maplibre-gl';
@@ -59,6 +60,7 @@
 		relief?: boolean;
 		ridges?: Ridge[];
 		groundColor?: string;
+		fullscreenContainer?: HTMLElement | null;
 		onStopClick?: (id: number) => void;
 		onStopHover?: (id: number | null) => void;
 	}
@@ -78,6 +80,7 @@
 		relief = false,
 		ridges = [],
 		groundColor = '#7cc5a1',
+		fullscreenContainer = null,
 		onStopClick,
 		onStopHover,
 	}: Props = $props();
@@ -85,11 +88,19 @@
 	const FOCUS = '#2563eb';
 	const RELIEF_CAMERA = { pitch: 55, bearing: -17 };
 	const FLAT_CAMERA = { pitch: 0, bearing: 0 };
+	const REFIT_DELAY_MS = 150;
+
+	let moved = false;
 
 	const LOCALE = {
 		'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer sur la carte',
 		'CooperativeGesturesHandler.MacHelpText': '⌘ + molette pour zoomer sur la carte',
 		'CooperativeGesturesHandler.MobileHelpText': 'Deux doigts pour déplacer la carte',
+		'FullscreenControl.Enter': 'Afficher la carte en plein écran',
+		'FullscreenControl.Exit': 'Quitter le plein écran',
+		'NavigationControl.ZoomIn': 'Zoomer',
+		'NavigationControl.ZoomOut': 'Dézoomer',
+		'NavigationControl.ResetBearing': 'Remettre le nord en haut',
 	};
 
 	let hoveredStop = $state.raw<{ lngLat: maplibregl.LngLat; name: string } | null>(null);
@@ -326,8 +337,35 @@
 		const target = map;
 		void fitKey;
 		if (target) {
+			moved = false;
 			untrack(() => fitView(target));
 		}
+	});
+
+	$effect(() => {
+		const target = map;
+		if (!target) {
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onMove = (event: { originalEvent?: unknown }) => {
+			if (event.originalEvent) {
+				moved = true;
+			}
+		};
+		const onResize = () => {
+			clearTimeout(timer);
+			if (!moved) {
+				timer = setTimeout(() => fitView(target), REFIT_DELAY_MS);
+			}
+		};
+		target.on('movestart', onMove);
+		target.on('resize', onResize);
+		return () => {
+			clearTimeout(timer);
+			target.off('movestart', onMove);
+			target.off('resize', onResize);
+		};
 	});
 
 	let tilted = false;
@@ -398,6 +436,7 @@
 	locale={LOCALE}
 	class="h-[60dvh] max-h-[620px] min-h-[360px] w-full rounded-lg"
 >
+	<FullScreenControl position="top-right" container={fullscreenContainer ?? undefined} />
 	{#if relief}
 		<NavigationControl position="top-right" visualizePitch />
 	{/if}
