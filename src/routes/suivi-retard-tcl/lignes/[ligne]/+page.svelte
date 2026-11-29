@@ -1,0 +1,1124 @@
+<script lang="ts">
+	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
+	import TclLineChart from '$lib/components/tcl/TclLineChart.svelte';
+	import TclLiveMap, {
+		type MapShape,
+		type MapVehicle,
+	} from '$lib/components/tcl/TclLiveMap.svelte';
+	import TclSection from '$lib/components/tcl/TclSection.svelte';
+	import TclStat from '$lib/components/tcl/TclStat.svelte';
+	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { resolve } from '$app/paths';
+	import { DELAY_BINS } from '$lib/components/tcl/delays';
+	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
+	import { trainsAt } from '$lib/components/tcl/underground';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	const sheet = $derived(data.sheet);
+
+	type Shown = {
+		id: string;
+		number: string;
+		direction: string;
+		lat: number;
+		lon: number;
+		bearing: number | null;
+		delay: number | null;
+		destinationName: string | null;
+		stopName: string | null;
+		nextStopName: string | null;
+		age: number | null;
+		fixAt: number | null;
+		speed: number | null;
+		theoretical: boolean;
+	};
+
+	const UNKNOWN = '#d1d5db';
+	const AGING_S = 90;
+	const GONE_S = 150;
+	const LIVE_GLIDE_MS = 5_000;
+	const FALLBACK_POLL_MS = 15_000;
+	const TRIPS_REFRESH_MS = 120_000;
+	const NAVY = 'var(--color-brand-navy)';
+	const NETWORK = '#9ca3af';
+
+	const dayFormat = new Intl.DateTimeFormat('fr-FR', {
+		day: 'numeric',
+		month: 'short',
+		timeZone: 'Europe/Paris',
+	});
+	const longDayFormat = new Intl.DateTimeFormat('fr-FR', {
+		weekday: 'long',
+		day: 'numeric',
+		month: 'long',
+		timeZone: 'Europe/Paris',
+	});
+	const momentFormat = new Intl.DateTimeFormat('fr-FR', {
+		day: 'numeric',
+		month: 'short',
+		hour: '2-digit',
+		minute: '2-digit',
+		timeZone: 'Europe/Paris',
+	});
+	const numberFormat = new Intl.NumberFormat('fr-FR');
+
+	let directionKey = $state<string | null>(null);
+	let markedStop = $state<number | null>(null);
+	let selectedId = $state<string | null>(null);
+	let live = $derived(sheet.now);
+	let trips = $derived(sheet.trips);
+	let now = $state(Date.now());
+	let clockOffset = $state(0);
+	let paths = $state.raw(new Map<string, RoutePath[]>());
+	let mapBox = $state<HTMLDivElement | null>(null);
+
+	const direction = $derived(
+		sheet.directions.find((item) => item.key === directionKey) ?? sheet.directions[0] ?? null,
+	);
+	const subtitle = $derived(
+		[
+			sheet.kindLabel,
+			...(direction
+				? [
+						`${direction.stops.length} arrêts`,
+						`${formatDuration(direction.service.duration)} de terminus à terminus`,
+					]
+				: []),
+		].join(' · '),
+	);
+	const underground = $derived(sheet.kind === 'metro' || sheet.kind === 'funicular');
+	const vehicleNoun = $derived(
+		underground ? 'rame' : sheet.kind === 'boat' ? 'bateau' : 'véhicule',
+	);
+	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
+
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), 1_000);
+		return () => clearInterval(timer);
+	});
+
+	$effect(() => {
+		const line = sheet.line;
+		if (underground) {
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let stopped = false;
+		let paused = false;
+		let errors = 0;
+		const plan = (delay: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(refresh, delay);
+		};
+		const refresh = async () => {
+			if (document.visibilityState !== 'visible') {
+				paused = true;
+				return;
+			}
+			const params = new URLSearchParams({ ligne: line });
+			if (live.receivedAt) {
+				params.set('apres', live.receivedAt);
+			}
+			const response = await fetch(`/api/tcl/vehicules?${params}`).catch(() => null);
+			if (stopped) {
+				return;
+			}
+			if (!response?.ok) {
+				errors += 1;
+				plan(Math.min(60_000, FALLBACK_POLL_MS * 1.5 ** (errors - 1)));
+				return;
+			}
+			errors = 0;
+			const serverTime = Date.parse(response.headers.get('Date') ?? '');
+			if (!Number.isNaN(serverTime)) {
+				clockOffset = serverTime - Date.now();
+			}
+			if (response.status === 200) {
+				live = await response.json();
+			}
+			const hint = Number(response.headers.get('X-Refresh-In'));
+			const wait = hint > 0 ? Math.min(30, Math.max(3, hint)) * 1_000 : FALLBACK_POLL_MS;
+			plan(wait + Math.random() * 1_000);
+		};
+		const onVisible = () => {
+			if (paused && document.visibilityState === 'visible') {
+				paused = false;
+				plan(0);
+			}
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		plan(0);
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
+	});
+
+	$effect(() => {
+		const line = sheet.line;
+		if (!underground) {
+			return;
+		}
+		const timer = setInterval(async () => {
+			if (document.visibilityState !== 'visible') {
+				return;
+			}
+			const response = await fetch('/api/tcl/metro/courses').catch(() => null);
+			if (response?.ok && line === sheet.line) {
+				const body = (await response.json()) as { trips: typeof trips };
+				trips = body.trips.filter((trip) => trip.line === line);
+			}
+		}, TRIPS_REFRESH_MS);
+		return () => clearInterval(timer);
+	});
+
+	$effect(() => {
+		const line = sheet.line;
+		let stopped = false;
+		paths = new Map();
+		fetch(`/api/tcl/traces?lignes=${encodeURIComponent(line)}`)
+			.then(async (response) => {
+				if (!response.ok || stopped) {
+					return;
+				}
+				const body = (await response.json()) as {
+					lines: Record<string, { d: string; p: number[] }[]>;
+					stops?: Record<string, { outbound: number[]; inbound: number[] }>;
+				};
+				const next = new Map<string, RoutePath[]>();
+				for (const [code, traces] of Object.entries(body.lines)) {
+					for (const trace of traces) {
+						const path = decodePath(trace.p);
+						if (path) {
+							const stops = body.stops?.[code];
+							if (stops) {
+								attachStops(
+									path,
+									trace.d === 'outbound'
+										? stops.outbound
+										: trace.d === 'inbound'
+											? stops.inbound
+											: [...stops.outbound, ...stops.inbound],
+								);
+							}
+							const key = `${code}|${trace.d}`;
+							next.set(key, [...(next.get(key) ?? []), path]);
+						}
+					}
+				}
+				paths = next;
+			})
+			.catch(() => {});
+		return () => {
+			stopped = true;
+		};
+	});
+
+	function noonOf(day: string): Date {
+		return new Date(`${day}T12:00:00`);
+	}
+
+	function plural(count: number, word: string): string {
+		return `${numberFormat.format(count)} ${word}${count > 1 ? (word.endsWith('eau') ? 'x' : 's') : ''}`;
+	}
+
+	function clock(seconds: number | null): string {
+		if (seconds === null) {
+			return '—';
+		}
+		const minutes = Math.floor(seconds / 60);
+		return `${Math.floor(minutes / 60) % 24} h ${String(minutes % 60).padStart(2, '0')}`;
+	}
+
+	function formatDuration(seconds: number | null): string {
+		if (seconds === null) {
+			return '—';
+		}
+		const minutes = Math.round(seconds / 60);
+		return minutes >= 60
+			? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`
+			: `${minutes} min`;
+	}
+
+	function formatMinutes(value: number | null | undefined): string {
+		return value === null || value === undefined
+			? '—'
+			: `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} min`;
+	}
+
+	function formatDay(value: unknown): string {
+		return value instanceof Date ? dayFormat.format(value) : String(value);
+	}
+
+	function formatLongDay(value: unknown): string {
+		return value instanceof Date ? longDayFormat.format(value) : String(value);
+	}
+
+	function formatHour(value: unknown): string {
+		return Number.isInteger(value) ? `${Number(value) % 24} h` : '';
+	}
+
+	function formatHourRange(value: unknown): string {
+		return `de ${Number(value) % 24} h à ${(Number(value) + 1) % 24} h`;
+	}
+
+	function shift(seconds: number): string {
+		const total = Math.round(Math.abs(seconds));
+		if (total < 30) {
+			return 'à l’heure';
+		}
+		const minutes = Math.floor(total / 60);
+		const rest = total % 60;
+		const text =
+			minutes === 0
+				? `${rest} s`
+				: rest === 0
+					? `${minutes} min`
+					: `${minutes} min ${String(rest).padStart(2, '0')}`;
+		return `${seconds > 0 ? '+' : '−'}${text}`;
+	}
+
+	function shiftTone(seconds: number | null): string {
+		if (seconds === null || Math.abs(seconds) < 60) {
+			return 'bg-gray-100 text-gray-700';
+		}
+		if (seconds < 0) {
+			return 'bg-blue-100 text-blue-800';
+		}
+		return seconds < 180 ? 'bg-orange-100 text-orange-800' : 'bg-orange-200 text-orange-900';
+	}
+
+	function validity(from: number | null, to: number | null): string {
+		if (from === null) {
+			return to === null ? '' : `Jusqu’au ${momentFormat.format(to)}`;
+		}
+		return to === null
+			? `Depuis le ${momentFormat.format(from)}`
+			: `Du ${momentFormat.format(from)} au ${momentFormat.format(to)}`;
+	}
+
+	function median(values: number[]): number | null {
+		if (values.length === 0) {
+			return null;
+		}
+		const sorted = [...values].sort((a, b) => a - b);
+		const middle = (sorted.length - 1) / 2;
+		return (sorted[Math.floor(middle)] + sorted[Math.ceil(middle)]) / 2;
+	}
+
+	const service = $derived.by(() => {
+		const items = sheet.directions.map((item) => item.service).filter((item) => item.trips > 0);
+		if (items.length === 0) {
+			return null;
+		}
+		const busiest = Math.max(
+			...items.flatMap((item) => item.hourly.map((hour) => hour.departures)),
+		);
+		return {
+			trips: items.reduce((sum, item) => sum + item.trips, 0),
+			first: Math.min(...items.map((item) => item.first ?? Infinity)),
+			last: Math.max(...items.map((item) => item.last ?? -Infinity)),
+			headway: busiest > 0 ? Math.max(1, Math.round(60 / busiest)) : null,
+		};
+	});
+
+	const serviceHours = $derived.by(() => {
+		const hours = sheet.directions.flatMap((item) => item.service.hourly.map((hour) => hour.hour));
+		if (hours.length === 0) {
+			return [];
+		}
+		const first = Math.min(...hours);
+		return Array.from({ length: Math.max(...hours) - first + 1 }, (_, index) => first + index);
+	});
+
+	const busiestHour = $derived(
+		Math.max(
+			1,
+			...sheet.directions.flatMap((item) => item.service.hourly.map((hour) => hour.departures)),
+		),
+	);
+
+	const shown = $derived.by((): Shown[] => {
+		if (underground) {
+			return trainsAt(trips, paths, (now + clockOffset) / 1000).map((train) => ({
+				id: `rame|${train.id}`,
+				number: '',
+				direction: train.direction,
+				lat: train.lat,
+				lon: train.lon,
+				bearing: train.bearing,
+				delay: null,
+				destinationName: train.destination,
+				stopName: train.stop,
+				nextStopName: train.nextStop,
+				age: null,
+				fixAt: null,
+				speed: null,
+				theoretical: true,
+			}));
+		}
+		return live.vehicles
+			.map((vehicle) => ({
+				id: `${vehicle.id}|${vehicle.line}`,
+				number: vehicle.id,
+				direction: vehicle.direction,
+				lat: vehicle.lat,
+				lon: vehicle.lon,
+				bearing: vehicle.bearing,
+				delay: vehicle.delay,
+				destinationName: vehicle.destinationName,
+				stopName: vehicle.stopName,
+				nextStopName: vehicle.nextStopName,
+				age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
+				fixAt: Date.parse(vehicle.recordedAt),
+				speed: vehicle.speed,
+				theoretical: false,
+			}))
+			.filter((vehicle) => vehicle.age < GONE_S);
+	});
+
+	const selected = $derived(shown.find((vehicle) => vehicle.id === selectedId) ?? null);
+
+	const mapVehicles = $derived(
+		shown.map(
+			(vehicle): MapVehicle => ({
+				id: vehicle.id,
+				line: sheet.line,
+				lat: vehicle.lat,
+				lon: vehicle.lon,
+				bearing: vehicle.bearing,
+				direction: vehicle.direction,
+				fixAt: vehicle.fixAt,
+				speed: vehicle.speed,
+				theoretical: vehicle.theoretical,
+				boat: sheet.kind === 'boat',
+				color: vehicle.theoretical ? sheet.color : delayColor(vehicle.delay),
+				lineColor: sheet.color,
+				textColor: vehicle.theoretical ? sheet.text : '#111827',
+				aging: vehicle.age !== null && vehicle.age >= AGING_S,
+				label: vehicle.theoretical ? undefined : delayMark(vehicle.delay),
+			}),
+		),
+	);
+
+	const liveDelay = $derived(
+		median(shown.flatMap((vehicle) => (vehicle.delay === null ? [] : [vehicle.delay]))),
+	);
+
+	const liveGroups = $derived.by(() => {
+		const groups: { label: string; vehicles: Shown[] }[] = [];
+		for (const vehicle of shown) {
+			const known = sheet.directions.find((item) => item.key === vehicle.direction);
+			const label = vehicle.destinationName ?? known?.headsign ?? 'Destination inconnue';
+			const group = groups.find((item) => item.label === label);
+			if (group) {
+				group.vehicles.push(vehicle);
+			} else {
+				groups.push({ label, vehicles: [vehicle] });
+			}
+		}
+		return groups.sort((a, b) => b.vehicles.length - a.vehicles.length);
+	});
+
+	const measured = $derived(sheet.punctuality.overall.n > 0);
+
+	const mapShapes = $derived.by(() => {
+		const wanted = direction?.key === 'inbound' ? 'retour' : 'aller';
+		const all = sheet.routes.features;
+		const main = all.filter((feature) => feature.properties.direction.toLowerCase() === wanted);
+		const last = (direction?.stops.length ?? 0) - 1;
+		const shape = (routes: typeof all, stops: MapShape['stops']): MapShape => ({
+			line: sheet.line,
+			color: sheet.color,
+			width: 4,
+			routes,
+			stops,
+		});
+		return {
+			shapes: [
+				shape(
+					main.length > 0 ? main : all,
+					(direction?.stops ?? []).map((stop, index) => ({
+						id: stop.id,
+						name: stop.name,
+						lat: stop.lat,
+						lon: stop.lon,
+						end: index === 0 || index === last,
+					})),
+				),
+			],
+			baseShapes:
+				main.length > 0 && main.length < all.length
+					? [
+							shape(
+								all.filter((feature) => !main.includes(feature)),
+								[],
+							),
+						]
+					: [],
+		};
+	});
+
+	const marked = $derived(
+		markedStop === null ? null : (direction?.stops.find((stop) => stop.id === markedStop) ?? null),
+	);
+
+	const daily = $derived(
+		sheet.punctuality.daily.map((row) => ({
+			date: noonOf(row.day),
+			line: row.line.median,
+			network: row.network.median,
+		})),
+	);
+
+	const hourly = $derived(
+		sheet.punctuality.hourly
+			.map((row) => ({
+				hour: row.hour < 4 ? row.hour + 24 : row.hour,
+				median: row.median,
+				p90: row.p90,
+			}))
+			.sort((a, b) => a.hour - b.hour),
+	);
+
+	function delayColor(delay: number | null): string {
+		if (delay === null) {
+			return UNKNOWN;
+		}
+		return DELAY_BINS.find((bin) => delay < bin.max)?.color ?? UNKNOWN;
+	}
+
+	function delayMark(delay: number | null): string {
+		if (delay === null) {
+			return '';
+		}
+		const minutes = Math.round(Math.abs(delay) / 60);
+		return minutes === 0 ? '0' : `${delay > 0 ? '+' : '−'}${minutes}`;
+	}
+
+	function ageLabel(seconds: number): string {
+		const total = Math.max(0, Math.round(seconds));
+		return total < 60
+			? `${total} s`
+			: `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')}`;
+	}
+
+	function locate(id: string) {
+		selectedId = id;
+		mapBox?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	}
+
+	function showStop(id: number | null) {
+		if (id === null) {
+			return;
+		}
+		markedStop = id;
+		const index = direction?.stops.findIndex((stop) => stop.id === id) ?? -1;
+		document
+			.getElementById(`arret-${index}`)
+			?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	}
+
+	const lineQuery = $derived(`?ligne=${encodeURIComponent(sheet.line)}`);
+	const HEADER_LINK =
+		'inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20';
+	const TEXT_LINK = 'text-sm font-medium text-brand-navy underline-offset-2 hover:underline';
+</script>
+
+<div class="py-4 md:py-6">
+	<header class="mb-4 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5">
+		<a
+			href={resolve('/suivi-retard-tcl/lignes')}
+			class="text-xs text-white/75 underline-offset-2 hover:text-white hover:underline"
+			>← Toutes les lignes</a
+		>
+		<div class="mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+			<div class="flex min-w-0 items-center gap-3 md:gap-4">
+				<TclLineBadge
+					line={sheet.line}
+					label={sheet.label}
+					color={sheet.color}
+					text={sheet.text}
+					class="px-3 py-1.5 text-xl ring-2 ring-white/80 md:text-2xl"
+				/>
+				<div class="min-w-0">
+					<h1 class="text-xl font-bold md:text-3xl">
+						<span class="sr-only">Ligne {sheet.label} : </span>{sheet.name ||
+							`Ligne ${sheet.label}`}
+					</h1>
+					<p class="mt-1 text-sm text-white/90">
+						{subtitle}
+					</p>
+				</div>
+			</div>
+			<div class="flex flex-wrap gap-2">
+				<a href={`${resolve('/suivi-retard-tcl/direct')}${lineQuery}`} class={HEADER_LINK}
+					>Carte en direct →</a
+				>
+				{#if measured}
+					<a href={`${resolve('/suivi-retard-tcl')}${lineQuery}`} class={HEADER_LINK}
+						>Retards détaillés →</a
+					>
+				{/if}
+			</div>
+		</div>
+	</header>
+
+	{#if sheet.situations.length > 0}
+		<section aria-label="Perturbations sur la ligne" class="mb-6 space-y-2">
+			{#each sheet.situations as situation (situation.id)}
+				<div class="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
+					<TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-700" />
+					<div class="min-w-0">
+						<p class="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold text-gray-900">
+							{situation.title || 'Perturbation'}
+							<span
+								class={[
+									'rounded-full px-2 py-0.5 text-xs font-medium',
+									situation.active ? 'bg-amber-200 text-amber-900' : 'bg-white text-gray-700',
+								]}>{situation.active ? 'En cours' : 'À venir'}</span
+							>
+						</p>
+						{#if situation.from !== null || situation.to !== null}
+							<p class="mt-0.5 text-xs text-gray-600">
+								{validity(situation.from, situation.to)}
+							</p>
+						{/if}
+						{#if situation.text}
+							<p class="mt-1 leading-relaxed whitespace-pre-line text-gray-700">
+								{situation.text}
+							</p>
+						{/if}
+					</div>
+				</div>
+			{/each}
+		</section>
+	{/if}
+
+	<div class="mb-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
+		{#if underground}
+			<TclStat
+				label="En circulation"
+				value={plural(shown.length, vehicleNoun)}
+				note="D’après les horaires : TCL ne publie pas la position des rames."
+			/>
+		{:else if live.receivedAt === null}
+			<TclStat
+				label="En circulation"
+				value="—"
+				note="Positions en direct indisponibles pour l’instant."
+			/>
+		{:else}
+			<TclStat
+				label="En circulation"
+				value={plural(shown.length, vehicleNoun)}
+				note={liveDelay === null
+					? 'Positions en direct, mises à jour toutes les 30 s.'
+					: `Écart médian à l’horaire en ce moment : ${shift(liveDelay)}.`}
+			/>
+		{/if}
+		<TclStat
+			label="Retard habituel"
+			value={formatMinutes(sheet.punctuality.overall.median)}
+			note={measured
+				? `La moitié des véhicules ont moins de retard. Réseau : ${formatMinutes(sheet.punctuality.network.median)}.`
+				: underground
+					? 'Pas de mesure : TCL ne publie pas la position des rames.'
+					: 'Pas encore de mesure sur cette ligne.'}
+		/>
+		<TclStat
+			label="Gros retards"
+			value={formatMinutes(sheet.punctuality.overall.p90)}
+			note={measured
+				? `1 véhicule sur 10 dépasse ce retard. Réseau : ${formatMinutes(sheet.punctuality.network.p90)}.`
+				: null}
+		/>
+		<TclStat
+			label="Service aujourd’hui"
+			value={service ? `${clock(service.first)} – ${clock(service.last)}` : '—'}
+			note={service
+				? `${plural(service.trips, 'course')} prévue${service.trips > 1 ? 's' : ''}${service.headway ? `, jusqu’à un départ toutes les ${service.headway} min` : ''}.`
+				: 'Aucune course prévue aujourd’hui.'}
+		/>
+	</div>
+
+	{#if direction}
+		<TclSection title="Parcours et arrêts">
+			{#snippet intro()}
+				<p>
+					Le trajet le plus fréquent de la ligne, avec le temps prévu depuis le départ, les
+					correspondances{measured ? ' et l’écart habituel à l’horaire mesuré à chaque arrêt' : ''}.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				{#if sheet.directions.length > 1}
+					<TclToggle
+						label="Sens de circulation"
+						options={sheet.directions.map((item) => ({
+							key: item.key,
+							label: `→ ${item.headsign}`,
+						}))}
+						value={direction.key}
+						onChange={(key) => {
+							directionKey = key;
+							markedStop = null;
+						}}
+					/>
+				{/if}
+			{/snippet}
+			<div class="grid gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-6">
+				<div class="order-2 lg:order-1">
+					<ol class="rounded-xl border border-gray-200 bg-white px-3 py-3 shadow-xs md:px-4">
+						{#each direction.stops as stop, index (index)}
+							{@const last = index === direction.stops.length - 1}
+							<li
+								id={`arret-${index}`}
+								class={[
+									'-mx-2 flex scroll-mt-24 gap-2 rounded-md px-2',
+									markedStop === stop.id && 'bg-blue-50',
+								]}
+								onmouseenter={() => (markedStop = stop.id)}
+								onmouseleave={() => (markedStop = null)}
+							>
+								<span class="w-14 shrink-0 pt-1 text-right text-xs text-gray-500 tabular-nums">
+									{index === 0 ? 'départ' : `+${Math.round(stop.planned / 60)} min`}
+								</span>
+								<span class="relative flex w-4 shrink-0 justify-center" aria-hidden="true">
+									<span
+										class={[
+											'absolute w-1',
+											index === 0 ? 'top-3' : 'top-0',
+											last ? 'h-3' : 'bottom-0',
+										]}
+										style:background={sheet.color}
+									></span>
+									<span
+										class={[
+											'relative mt-1.5 rounded-full border-[3px] bg-white',
+											index === 0 || last ? 'size-4' : 'size-3',
+										]}
+										style:border-color={sheet.color}
+									></span>
+								</span>
+								<div class="min-w-0 flex-1 pb-3">
+									<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+										<span
+											class={[
+												'text-sm text-gray-900',
+												index === 0 || last ? 'font-bold' : 'font-medium',
+											]}>{stop.name}</span
+										>
+										{#if stop.delay}
+											<span
+												class={[
+													'rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums',
+													shiftTone(stop.delay[1]),
+												]}
+												title={`Écart habituel à l’horaire, sur ${numberFormat.format(stop.delay[0])} passages mesurés`}
+												>{shift(stop.delay[1])}</span
+											>
+										{/if}
+									</div>
+									{#if stop.connections.length > 0}
+										<div class="mt-1 flex flex-wrap gap-1">
+											{#each stop.connections as other (other)}
+												{@const badge = sheet.badges[other]}
+												<TclLineBadge
+													line={other}
+													label={badge.label}
+													color={badge.color}
+													text={badge.text}
+													link
+													class="px-1 py-px text-[11px]"
+												/>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							</li>
+						{/each}
+					</ol>
+				</div>
+				<div class="order-1 lg:order-2">
+					<div bind:this={mapBox} class="scroll-mt-20 lg:sticky lg:top-20">
+						<div
+							class="relative isolate overflow-hidden rounded-xl border border-gray-200 shadow-xs"
+						>
+							<TclLiveMap
+								vehicles={mapVehicles}
+								shapes={mapShapes.shapes}
+								baseShapes={mapShapes.baseShapes}
+								selectedStop={marked
+									? { lat: marked.lat, lon: marked.lon, label: marked.name }
+									: null}
+								{selectedId}
+								{paths}
+								motion="estimate"
+								{clockOffset}
+								glideMs={LIVE_GLIDE_MS}
+								maxGlideMeters={3_000}
+								cooperativeGestures
+								fitShapes
+								stopsZoom={10}
+								stopNamesZoom={13.5}
+								detailZoom={11}
+								class="h-[55dvh] min-h-[340px] w-full lg:h-[calc(100dvh-9.5rem)] lg:max-h-[700px]"
+								onSelect={(id) => (selectedId = id)}
+								onStopSelect={showStop}
+							/>
+							<div
+								class="pointer-events-none absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5"
+							>
+								<span
+									class="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-sm"
+								>
+									{#if underground}
+										<span class="size-2 rounded-full bg-gray-400"></span>
+										{plural(shown.length, vehicleNoun)} · positions théoriques
+									{:else if live.receivedAt === null}
+										<span class="size-2 rounded-full bg-amber-500"></span>
+										Positions en direct indisponibles
+									{:else}
+										<span class="size-2 rounded-full bg-emerald-500"></span>
+										{plural(shown.length, vehicleNoun)} en direct
+									{/if}
+								</span>
+								{#if selected}
+									<div
+										class="pointer-events-auto w-full rounded-xl border border-gray-200 bg-white p-3 text-sm shadow-lg"
+									>
+										<div class="flex items-start justify-between gap-2">
+											<p class="min-w-0 font-semibold text-gray-900">
+												→ {selected.destinationName ??
+													(selected.direction === 'inbound' ? 'Sens retour' : 'Sens aller')}
+											</p>
+											<button
+												type="button"
+												class="-mt-1 -mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+												aria-label="Fermer"
+												onclick={() => (selectedId = null)}>×</button
+											>
+										</div>
+										{#if !selected.theoretical}
+											<span
+												class={[
+													'mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
+													shiftTone(selected.delay),
+												]}
+												>{selected.delay === null ? 'Retard inconnu' : shift(selected.delay)}</span
+											>
+										{/if}
+										<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
+											{#if selected.stopName}
+												<div class="flex justify-between gap-3">
+													<dt>Dernier arrêt</dt>
+													<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
+												</div>
+											{/if}
+											{#if selected.nextStopName}
+												<div class="flex justify-between gap-3">
+													<dt>Prochain arrêt</dt>
+													<dd class="text-right font-medium text-gray-900">
+														{selected.nextStopName}
+													</dd>
+												</div>
+											{/if}
+											{#if selected.number}
+												<div class="flex justify-between gap-3">
+													<dt>Véhicule</dt>
+													<dd class="font-medium text-gray-900 tabular-nums">
+														n° {selected.number}
+													</dd>
+												</div>
+											{/if}
+											{#if selected.age !== null}
+												<div class="flex justify-between gap-3">
+													<dt>Position reçue</dt>
+													<dd class="font-medium text-gray-900 tabular-nums">
+														il y a {ageLabel(selected.age + (now - coarseNow) / 1000)}
+													</dd>
+												</div>
+											{/if}
+										</dl>
+										{#if selected.theoretical}
+											<p class="mt-2 text-xs leading-relaxed text-gray-600">
+												Position théorique, calculée d’après les horaires.
+											</p>
+										{/if}
+									</div>
+								{/if}
+							</div>
+						</div>
+						{#if underground}
+							<p class="mt-2 text-xs text-gray-600">
+								Positions calculées d’après les horaires : TCL ne publie pas la position des rames.
+							</p>
+						{:else}
+							<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-700">
+								<span class="text-gray-500">Écart à l’horaire, en minutes :</span>
+								{#each DELAY_BINS as bin (bin.label)}
+									<span class="flex items-center gap-1.5">
+										<span class="size-2.5 rounded-full" style:background={bin.color}></span>
+										{bin.label}
+									</span>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				</div>
+			</div>
+		</TclSection>
+	{/if}
+
+	{#if shown.length > 0}
+		<TclSection title="En circulation en ce moment">
+			{#snippet intro()}
+				<p>
+					{#if underground}
+						Position de chaque rame calculée d’après les horaires.
+					{:else}
+						Dernière position connue de chaque {vehicleNoun}, avec son écart à l’horaire.
+					{/if}
+					Cliquez sur une ligne pour la repérer sur la carte.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				<a href={`${resolve('/suivi-retard-tcl/direct')}${lineQuery}`} class={TEXT_LINK}
+					>Carte en direct plein écran →</a
+				>
+			{/snippet}
+			<div class="grid gap-4 md:grid-cols-2">
+				{#each liveGroups as group (group.label)}
+					<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+						<h3 class="text-sm font-semibold text-gray-900">
+							→ {group.label}
+							<span class="font-normal text-gray-500">
+								· {plural(group.vehicles.length, vehicleNoun)}
+							</span>
+						</h3>
+						<ul class="mt-2 divide-y divide-gray-100 text-sm">
+							{#each group.vehicles as vehicle (vehicle.id)}
+								<li>
+									<button
+										type="button"
+										class={[
+											'-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none',
+											selectedId === vehicle.id && 'bg-blue-50',
+										]}
+										onclick={() => locate(vehicle.id)}
+									>
+										<span class="min-w-0 truncate text-gray-700">
+											{vehicle.nextStopName
+												? `Prochain arrêt : ${vehicle.nextStopName}`
+												: 'Prochain arrêt inconnu'}
+										</span>
+										{#if !vehicle.theoretical}
+											<span
+												class={[
+													'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
+													shiftTone(vehicle.delay),
+												]}>{vehicle.delay === null ? 'retard inconnu' : shift(vehicle.delay)}</span
+											>
+										{/if}
+									</button>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/each}
+			</div>
+		</TclSection>
+	{/if}
+
+	{#if service}
+		<TclSection title="Horaires prévus aujourd’hui">
+			{#snippet intro()}
+				<p>
+					Départs prévus par heure le {longDayFormat.format(noonOf(sheet.today))}, d’après les
+					horaires théoriques.
+				</p>
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Les horaires viennent du fichier GTFS que SYTRAL Mobilités publie sur data.gouv.fr,
+					rechargé chaque jour. Toutes les courses du jour sont comptées à leur heure de départ, y
+					compris celles qui ne font qu’une partie du parcours. Les départs après minuit sont
+					rattachés à la fin de la journée.
+				</p>
+				<p>
+					Le temps de terminus à terminus est le temps prévu médian des courses qui suivent le
+					trajet le plus fréquent.
+				</p>
+			{/snippet}
+			<div class="grid gap-4 md:grid-cols-2 md:gap-6">
+				{#each sheet.directions as item (item.key)}
+					{@const byHour = new Map(item.service.hourly.map((hour) => [hour.hour, hour.departures]))}
+					<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+						<h3 class="font-semibold text-gray-900">→ {item.headsign}</h3>
+						<p class="text-xs text-gray-500">Depuis {item.origin}</p>
+						{#if item.service.trips === 0}
+							<p class="mt-3 text-sm text-gray-500">Aucune course prévue aujourd’hui.</p>
+						{:else}
+							<dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+								<div>
+									<dt class="text-xs text-gray-500">Premier départ</dt>
+									<dd class="font-semibold text-gray-900 tabular-nums">
+										{clock(item.service.first)}
+									</dd>
+								</div>
+								<div>
+									<dt class="text-xs text-gray-500">Dernier départ</dt>
+									<dd class="font-semibold text-gray-900 tabular-nums">
+										{clock(item.service.last)}
+									</dd>
+								</div>
+								<div>
+									<dt class="text-xs text-gray-500">Courses</dt>
+									<dd class="font-semibold text-gray-900 tabular-nums">
+										{numberFormat.format(item.service.trips)}
+									</dd>
+								</div>
+								<div>
+									<dt class="text-xs text-gray-500">Temps de parcours</dt>
+									<dd class="font-semibold text-gray-900 tabular-nums">
+										{formatDuration(item.service.duration)}
+									</dd>
+								</div>
+							</dl>
+							<div
+								class="mt-4 flex h-24 items-end gap-[3px]"
+								role="img"
+								aria-label={`Départs par heure vers ${item.headsign}`}
+							>
+								{#each serviceHours as hour (hour)}
+									{@const departures = byHour.get(hour) ?? 0}
+									<div
+										class="flex h-full min-w-0 flex-1 flex-col items-center justify-end"
+										title={`${formatHourRange(hour)} : ${plural(departures, 'départ')}`}
+									>
+										<span class="text-[10px] leading-none text-gray-600 tabular-nums">
+											{departures > 0 ? departures : ''}
+										</span>
+										<span
+											class="mt-0.5 w-full rounded-t-[2px]"
+											style:height={`${(departures / busiestHour) * 80}%`}
+											style:background={sheet.color}
+										></span>
+									</div>
+								{/each}
+							</div>
+							<div class="mt-1 flex gap-[3px] border-t border-gray-200 pt-1">
+								{#each serviceHours as hour (hour)}
+									<span class="min-w-0 flex-1 text-center text-[10px] text-gray-500 tabular-nums">
+										{hour % 2 === 0 ? hour % 24 : ''}
+									</span>
+								{/each}
+							</div>
+							<p class="mt-1 text-[11px] text-gray-500">Nombre de départs par heure.</p>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		</TclSection>
+	{/if}
+
+	<TclSection title="Ponctualité mesurée">
+		{#snippet intro()}
+			{#if measured}
+				<p>
+					Retards relevés sur {plural(sheet.punctuality.days, 'jour')} depuis le {dayFormat.format(
+						noonOf(sheet.punctuality.since),
+					)}, à partir des positions en temps réel des véhicules.
+				</p>
+			{:else if underground}
+				<p>
+					TCL ne publie pas la position des rames de métro et de funiculaire : aucun retard n’est
+					mesuré sur cette ligne.
+				</p>
+			{:else}
+				<p>Aucun retard n’a encore été mesuré sur cette ligne ces 30 derniers jours.</p>
+			{/if}
+		{/snippet}
+		{#snippet actions()}
+			{#if measured}
+				<a href={`${resolve('/suivi-retard-tcl')}${lineQuery}`} class={TEXT_LINK}
+					>Analyse détaillée →</a
+				>
+			{/if}
+		{/snippet}
+		{#snippet explain()}
+			<p>
+				Le retard est celui que TCL annonce pour chaque véhicule dans son flux temps réel,
+				c’est-à-dire son écart à l’horaire publié, relevé toutes les 30 secondes. Le retard habituel
+				est la médiane : la moitié des véhicules ont moins de retard. Les gros retards sont le 90<sup
+					>e</sup
+				> centile : 1 véhicule sur 10 fait pire.
+			</p>
+			<p>
+				À chaque arrêt du parcours, l’écart affiché est la médiane de la différence entre l’heure de
+				passage mesurée par GPS et l’heure prévue.
+			</p>
+		{/snippet}
+		{#if measured}
+			<div class="grid gap-4 lg:grid-cols-2 lg:gap-6">
+				<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+					<h3 class="mb-2 text-sm font-semibold text-gray-900">Retard habituel, jour par jour</h3>
+					<TclLineChart
+						data={daily}
+						x="date"
+						series={[
+							{ key: 'line', label: `Ligne ${sheet.label}`, color: NAVY },
+							{ key: 'network', label: 'Tout le réseau', color: NETWORK },
+						]}
+						yFormat={(value) => formatMinutes(value)}
+						xFormat={formatDay}
+						labelFormat={formatLongDay}
+						xTicks={5}
+					/>
+				</div>
+				<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+					<h3 class="mb-2 text-sm font-semibold text-gray-900">Selon l’heure de la journée</h3>
+					<TclLineChart
+						data={hourly}
+						x="hour"
+						series={[
+							{ key: 'median', label: 'Retard habituel', color: NAVY },
+							{ key: 'p90', label: '1 véhicule sur 10 au-delà', color: 'var(--chart-1)' },
+						]}
+						yFormat={(value) => formatMinutes(value)}
+						xFormat={formatHour}
+						labelFormat={formatHourRange}
+					/>
+				</div>
+			</div>
+			{#if sheet.directions.length > 1}
+				<div class="mt-4 grid gap-3 sm:grid-cols-2">
+					{#each sheet.directions as item (item.key)}
+						{@const quantiles = sheet.punctuality.directions[item.key]}
+						<div class="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm shadow-xs">
+							<p class="font-semibold text-gray-900">→ {item.headsign}</p>
+							<p class="mt-1 text-gray-700">
+								Retard habituel
+								<span class="font-semibold text-gray-900 tabular-nums"
+									>{formatMinutes(quantiles.median)}</span
+								>, 1 véhicule sur 10 au-delà de
+								<span class="font-semibold text-gray-900 tabular-nums"
+									>{formatMinutes(quantiles.p90)}</span
+								>.
+							</p>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		{/if}
+	</TclSection>
+
+	<p class="max-w-3xl text-xs leading-relaxed text-gray-500">
+		Sources : horaires théoriques (GTFS) de SYTRAL Mobilités, tracés, arrêts et données temps réel
+		du réseau TCL publiés sur data.grandlyon.com.
+	</p>
+</div>
