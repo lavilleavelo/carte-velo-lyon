@@ -48,9 +48,13 @@ export function situations(data: unknown): Json[] {
 		.map(object);
 }
 
+export function lineOfRef(ref: string): string {
+	return lineOfRoute((ref.match(/::([^:]+):/)?.[1] ?? ref).toUpperCase());
+}
+
 export function lineCode(item: Json): string | null {
 	const ref = text(object(item.MonitoredVehicleJourney ?? item).LineRef);
-	return ref ? lineOfRoute((ref.match(/::([^:]+):/)?.[1] ?? ref).toUpperCase()) : null;
+	return ref ? lineOfRef(ref) : null;
 }
 
 export function lineRef(code: string): string {
