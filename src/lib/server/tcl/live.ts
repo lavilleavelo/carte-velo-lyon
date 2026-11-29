@@ -1,4 +1,5 @@
 import { getTclDb } from './db';
+import { nextStop } from './nextStops';
 import { getLatestVehicles, type TrackedVehicle } from './vehicles';
 
 const NAMES_TTL_MS = 60 * 60 * 1000;
@@ -27,6 +28,7 @@ function stopNames(): Map<number, string> {
 export type LiveVehicleView = Omit<TrackedVehicle, 'journey'> & {
 	destinationName: string | null;
 	stopName: string | null;
+	nextStopName: string | null;
 };
 
 export function liveVehicles(): { receivedAt: string | null; vehicles: LiveVehicleView[] } {
@@ -37,21 +39,26 @@ export function liveVehicles(): { receivedAt: string | null; vehicles: LiveVehic
 	const map = stopNames();
 	return {
 		receivedAt: snapshot.receivedAt,
-		vehicles: snapshot.vehicles.map((vehicle) => ({
-			id: vehicle.id,
-			line: vehicle.line,
-			direction: vehicle.direction,
-			lat: vehicle.lat,
-			lon: vehicle.lon,
-			bearing: vehicle.bearing,
-			speed: vehicle.speed,
-			delay: vehicle.delay,
-			status: vehicle.status,
-			recordedAt: vehicle.recordedAt,
-			destination: vehicle.destination,
-			stop: vehicle.stop,
-			destinationName: vehicle.destination === null ? null : (map.get(vehicle.destination) ?? null),
-			stopName: vehicle.stop === null ? null : (map.get(vehicle.stop) ?? null),
-		})),
+		vehicles: snapshot.vehicles.map((vehicle) => {
+			const next = nextStop(vehicle.line, vehicle.direction, vehicle.stop);
+			return {
+				id: vehicle.id,
+				line: vehicle.line,
+				direction: vehicle.direction,
+				lat: vehicle.lat,
+				lon: vehicle.lon,
+				bearing: vehicle.bearing,
+				speed: vehicle.speed,
+				delay: vehicle.delay,
+				status: vehicle.status,
+				recordedAt: vehicle.recordedAt,
+				destination: vehicle.destination,
+				stop: vehicle.stop,
+				destinationName:
+					vehicle.destination === null ? null : (map.get(vehicle.destination) ?? null),
+				stopName: vehicle.stop === null ? null : (map.get(vehicle.stop) ?? null),
+				nextStopName: next === null ? null : (map.get(next) ?? null),
+			};
+		}),
 	};
 }

@@ -20,7 +20,7 @@ export type UndergroundTrip = {
 	line: string;
 	direction: string;
 	destination: string;
-	stops: [lat: number, lon: number, at: number][];
+	stops: [lat: number, lon: number, at: number, name: string][];
 };
 
 const parisDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
@@ -100,6 +100,7 @@ export function undergroundTrips(now = Date.now()): UndergroundTrip[] {
 					Math.round(stop.lat * 1e5) / 1e5,
 					Math.round(stop.lon * 1e5) / 1e5,
 					base + stop.arrival,
+					stop.name,
 				]),
 			});
 		}
