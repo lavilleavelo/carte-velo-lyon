@@ -2,6 +2,7 @@ import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
 import { mainPatterns, routeProfiles } from './profiles';
+import { ridgeProfiles } from './ridges';
 import { getTclRoutes, type RouteCollection } from './routes';
 import {
 	CELL,
@@ -1106,6 +1107,28 @@ export async function buildTclReport(params: URLSearchParams) {
 					counted,
 					windows: perWindow(windows, (list) => list),
 					routes,
+				})
+			: [],
+		ridges: showRoutes
+			? ridgeProfiles({
+					cacheKey: [
+						selection.key,
+						selection.sens,
+						dayType,
+						ranges.before.from,
+						ranges.before.to,
+						ranges.after.from,
+						ranges.after.to,
+						stamp,
+						minJourneys,
+					].join('|'),
+					lines: selection.lines ?? [],
+					directions: selection.directions,
+					ranges,
+					weekdays,
+					routes,
+					cell: CELL,
+					minJourneys,
 				})
 			: [],
 		stops: mapStops(selection),

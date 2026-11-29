@@ -107,7 +107,7 @@ function median(values: number[]): number {
 	return Math.round((sorted[Math.floor(middle)] + sorted[Math.ceil(middle)]) / 2);
 }
 
-function project([lon, lat]: Position): Point {
+export function project([lon, lat]: Position): Point {
 	return { x: lon * METERS_PER_DEGREE * LON_SCALE, y: lat * METERS_PER_DEGREE };
 }
 
@@ -135,7 +135,7 @@ function locate(line: Point[], lengths: number[], point: Point): { at: number; d
 	return best;
 }
 
-function pointAt(line: Position[], lengths: number[], at: number): Position {
+export function pointAt(line: Position[], lengths: number[], at: number): Position {
 	let index = 0;
 	while (index < lengths.length - 2 && lengths[index + 1] < at) {
 		index++;
@@ -159,7 +159,7 @@ function slice(line: Position[], lengths: number[], from: number, to: number): P
 	return from <= to ? path : path.reverse();
 }
 
-function segmentPaths(
+export function segmentPaths(
 	routes: RouteCollection,
 	line: string,
 	direction: TravelDirection,
@@ -242,6 +242,16 @@ function segmentPaths(
 
 function placeholders(values: unknown[]): string {
 	return values.map(() => '?').join(',');
+}
+
+export function patternStops(stopIds: number[]): Map<number, ProfileStop> {
+	const rows = getTclDb()
+		.prepare(
+			`SELECT g.id, COALESCE(s.name, g.name) AS name, COALESCE(s.lat, g.lat) AS lat, COALESCE(s.lon, g.lon) AS lon
+			 FROM gtfs_stops g LEFT JOIN stops s ON s.id = g.id WHERE g.id IN (${placeholders(stopIds)})`,
+		)
+		.all(...stopIds) as ProfileStop[];
+	return new Map(rows.map((stop) => [stop.id, stop]));
 }
 
 export function routeProfiles<Window extends string>(options: {
@@ -379,14 +389,9 @@ export function routeProfiles<Window extends string>(options: {
 		}
 	}
 
-	const stopIds = [...new Set([...collectors.values()].flatMap((item) => item.stopIds))];
-	const stopRows = db
-		.prepare(
-			`SELECT g.id, COALESCE(s.name, g.name) AS name, COALESCE(s.lat, g.lat) AS lat, COALESCE(s.lon, g.lon) AS lon
-			 FROM gtfs_stops g LEFT JOIN stops s ON s.id = g.id WHERE g.id IN (${placeholders(stopIds)})`,
-		)
-		.all(...stopIds) as ProfileStop[];
-	const stopsById = new Map(stopRows.map((stop) => [stop.id, stop]));
+	const stopsById = patternStops([
+		...new Set([...collectors.values()].flatMap((item) => item.stopIds)),
+	]);
 
 	const byWindow = <T>(pick: (window: number) => Record<Period, T[]>) =>
 		Object.fromEntries(windowKeys.map((key, index) => [key, pick(index)])) as Record<

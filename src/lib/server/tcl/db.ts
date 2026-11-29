@@ -66,6 +66,26 @@ const SCHEMA = `
 	) WITHOUT ROWID;
 	CREATE INDEX IF NOT EXISTS cells_day ON cells (day);
 
+	CREATE TABLE IF NOT EXISTS ridge_paths (
+		id INTEGER PRIMARY KEY,
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		points TEXT NOT NULL,
+		UNIQUE (line, direction, points)
+	);
+
+	CREATE TABLE IF NOT EXISTS ridges (
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		day TEXT NOT NULL,
+		path INTEGER NOT NULL,
+		passes TEXT NOT NULL,
+		lost TEXT NOT NULL,
+		spent TEXT NOT NULL,
+		PRIMARY KEY (line, direction, day)
+	) WITHOUT ROWID;
+	CREATE INDEX IF NOT EXISTS ridges_day ON ridges (day);
+
 	CREATE TABLE IF NOT EXISTS stops (
 		id INTEGER PRIMARY KEY,
 		name TEXT NOT NULL,

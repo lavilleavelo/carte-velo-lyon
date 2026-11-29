@@ -8,10 +8,17 @@ import { readRecords, tclDataDir } from './files';
 import { refreshGtfs } from './gtfs';
 import { createPassageDetector, refreshStops, type Passage } from './passages';
 import { createReplayWriter } from './replay';
+import {
+	createRidgeCollector,
+	ridgeTracks,
+	storeRidges,
+	type RidgeRow,
+	type RidgeTrack,
+} from './ridges';
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters } from './vehicles';
 
-export const SUMMARY_VERSION = 10;
+export const SUMMARY_VERSION = 11;
 
 export const GRENETTE = {
 	westLon: 4.8327,
@@ -43,7 +50,15 @@ type Point = { t: number; lat: number; lon: number };
 
 type Track = {
 	last: Point | null;
-	route: (Point & { delay: number | null; journey: string; cell: string | null }) | null;
+	route:
+		| (Point & {
+				delay: number | null;
+				journey: string;
+				cell: string | null;
+				lineKey: string;
+				at: number | null;
+		  })
+		| null;
 	west: number | null;
 	east: number | null;
 	counted: number;
@@ -71,6 +86,7 @@ type DaySummary = {
 	delays: Map<string, HourDelays[]>;
 	ignored: Map<string, HourIgnored[]>;
 	cells: Map<string, Map<string, CellTotals>>;
+	ridges: RidgeRow[];
 	passages: Passage[];
 };
 
@@ -184,7 +200,7 @@ function addCell(cells: DaySummary['cells'], line: string, lat: number, lon: num
 	return totals;
 }
 
-async function summarizeDay(day: string): Promise<DaySummary> {
+async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): Promise<DaySummary> {
 	const vmPath = join(tclDataDir(), 'vm', `${day}.jsonl.gz`);
 	const tracks = new Map<string, Track>();
 	const summary: DaySummary = {
@@ -202,8 +218,10 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 		delays: new Map(),
 		ignored: new Map(),
 		cells: new Map(),
+		ridges: [],
 		passages: [],
 	};
+	const ridges = createRidgeCollector(ridgePaths);
 	const detector = createPassageDetector();
 	const staleJourneys = createStaleJourneyTracker();
 	const replay = createReplayWriter(day);
@@ -280,6 +298,8 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 			detector.add(vehicle, journey, line, t, lat, lon);
 
 			const before = track.route;
+			const followed = before?.journey === journeyId && before.lineKey === lineKey;
+			const at = ridges.locate(lineKey, lat, lon, followed ? before.at : null);
 			let cell: string | null = before?.journey === journeyId ? before.cell : null;
 			if (
 				before &&
@@ -299,8 +319,11 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 				}
 				totals.lost += delay - before.delay;
 				totals.seconds += t - before.t;
+				if (followed) {
+					ridges.add(lineKey, before.at, at, delay - before.delay, t - before.t);
+				}
 			}
-			track.route = { ...point, delay, journey: journeyId, cell };
+			track.route = { ...point, delay, journey: journeyId, cell, lineKey, at };
 
 			if (!inBox(lat, lon)) {
 				track.last = null;
@@ -339,6 +362,7 @@ async function summarizeDay(day: string): Promise<DaySummary> {
 	}
 	await replay.finish();
 	summary.passages = detector.passages();
+	summary.ridges = ridges.rows();
 	return summary;
 }
 
@@ -360,7 +384,15 @@ function store(summary: DaySummary): void {
 		'INSERT INTO passages (day, line, direction, journey, stop_id, stop_order, aimed, actual) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 	);
 	transaction(db, () => {
-		for (const table of ['crossings', 'delays', 'ignored_delays', 'cells', 'passages', 'days']) {
+		for (const table of [
+			'crossings',
+			'delays',
+			'ignored_delays',
+			'cells',
+			'ridges',
+			'passages',
+			'days',
+		]) {
 			db.prepare(`DELETE FROM ${table} WHERE day = ?`).run(summary.day);
 		}
 		db.prepare(
@@ -429,6 +461,7 @@ function store(summary: DaySummary): void {
 				}
 			}
 		}
+		storeRidges(summary.day, summary.ridges);
 		for (const passage of summary.passages) {
 			insertPassage.run(
 				summary.day,
@@ -481,6 +514,7 @@ export async function refreshTclSummaries(): Promise<void> {
 			).map((row) => [row.day, row]),
 		);
 		const today = todayInParis();
+		let ridgePaths: Map<string, RidgeTrack> | null = null;
 		for (const day of await days()) {
 			const row = known.get(day);
 			const stale =
@@ -488,7 +522,8 @@ export async function refreshTclSummaries(): Promise<void> {
 				row.version !== SUMMARY_VERSION ||
 				(!row.complete && (day < today || Date.now() - Date.parse(row.computed_at) >= REFRESH_MS));
 			if (stale) {
-				store(await summarizeDay(day));
+				ridgePaths ??= await ridgeTracks();
+				store(await summarizeDay(day, ridgePaths));
 			}
 		}
 		state.lastError = null;
