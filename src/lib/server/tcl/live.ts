@@ -28,6 +28,7 @@ function stopNames(): Map<number, string> {
 export type LiveVehicleView = Omit<TrackedVehicle, 'journey'> & {
 	destinationName: string | null;
 	stopName: string | null;
+	nextStop: number | null;
 	nextStopName: string | null;
 };
 
@@ -57,6 +58,7 @@ export function liveVehicles(): { receivedAt: string | null; vehicles: LiveVehic
 				destinationName:
 					vehicle.destination === null ? null : (map.get(vehicle.destination) ?? null),
 				stopName: vehicle.stop === null ? null : (map.get(vehicle.stop) ?? null),
+				nextStop: next,
 				nextStopName: next === null ? null : (map.get(next) ?? null),
 			};
 		}),

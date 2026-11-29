@@ -20,7 +20,7 @@ export type UndergroundTrip = {
 	line: string;
 	direction: string;
 	destination: string;
-	stops: [lat: number, lon: number, at: number, name: string][];
+	stops: [lat: number, lon: number, at: number, name: string, id: number][];
 };
 
 const parisDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
@@ -68,7 +68,7 @@ export function undergroundTrips(now = Date.now()): UndergroundTrip[] {
 	if (running.length > 0) {
 		const rows = getTclDb()
 			.prepare(
-				`SELECT st.trip, st.arrival, s.name, s.lat, s.lon
+				`SELECT st.trip, st.arrival, st.stop_id AS id, s.name, s.lat, s.lon
 				 FROM gtfs_stop_times st JOIN gtfs_stops s ON s.id = st.stop_id
 				 WHERE st.trip IN (${running.map(() => '?').join(',')})
 				 ORDER BY st.trip, st.seq`,
@@ -76,6 +76,7 @@ export function undergroundTrips(now = Date.now()): UndergroundTrip[] {
 			.all(...running.map((item) => item.trip.id)) as {
 			trip: number;
 			arrival: number;
+			id: number;
 			name: string;
 			lat: number;
 			lon: number;
@@ -101,6 +102,7 @@ export function undergroundTrips(now = Date.now()): UndergroundTrip[] {
 					Math.round(stop.lon * 1e5) / 1e5,
 					base + stop.arrival,
 					stop.name,
+					stop.id,
 				]),
 			});
 		}
