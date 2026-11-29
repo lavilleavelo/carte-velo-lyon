@@ -25,6 +25,7 @@ const MAX_CALL_DIFF_S = 120;
 const IMPORT_VERSION = '2';
 const FERRY_ROUTE_TYPE = '4';
 const FERRY_PREFIX = 'NAVI';
+const SCHOOL_AGENCY = 'TCL_JD';
 
 export type TripStop = { seq: number; stopId: number; arrival: number; lat: number; lon: number };
 
@@ -590,35 +591,50 @@ export function createTripMatcher(day: string) {
 	};
 }
 
-let colorCache: {
-	archive: string;
-	colors: Record<string, { color: string; text: string }>;
-} | null = null;
+export type LineInfo = {
+	name: string;
+	type: string;
+	school: boolean;
+	color: string | null;
+	text: string;
+};
 
-export async function lineColors(): Promise<Record<string, { color: string; text: string }>> {
+let catalogCache: { archive: string; lines: Record<string, LineInfo> } | null = null;
+
+export async function lineCatalog(): Promise<Record<string, LineInfo>> {
 	const archive = latestArchive(getTclDb());
 	if (!archive) {
 		return {};
 	}
-	if (colorCache?.archive === archive) {
-		return colorCache.colors;
+	if (catalogCache?.archive === archive) {
+		return catalogCache.lines;
 	}
-	const colors: Record<string, { color: string; text: string }> = {};
+	const lines: Record<string, LineInfo> = {};
 	try {
 		for await (const route of readZipCsv(archive, 'routes.txt')) {
-			const line = routeLine(route);
-			if (/^[0-9A-Fa-f]{6}$/.test(route.route_color ?? '')) {
-				colors[line] = {
-					color: `#${route.route_color}`,
-					text: /^[0-9A-Fa-f]{6}$/.test(route.route_text_color ?? '')
-						? `#${route.route_text_color}`
-						: '#FFFFFF',
-				};
-			}
+			lines[routeLine(route)] = {
+				name: route.route_long_name ?? '',
+				type: route.route_type ?? '',
+				school: route.agency_id === SCHOOL_AGENCY,
+				color: /^[0-9A-Fa-f]{6}$/.test(route.route_color ?? '') ? `#${route.route_color}` : null,
+				text: /^[0-9A-Fa-f]{6}$/.test(route.route_text_color ?? '')
+					? `#${route.route_text_color}`
+					: '#FFFFFF',
+			};
 		}
 	} catch {
 		return {};
 	}
-	colorCache = { archive, colors };
+	catalogCache = { archive, lines };
+	return lines;
+}
+
+export async function lineColors(): Promise<Record<string, { color: string; text: string }>> {
+	const colors: Record<string, { color: string; text: string }> = {};
+	for (const [line, info] of Object.entries(await lineCatalog())) {
+		if (info.color) {
+			colors[line] = { color: info.color, text: info.text };
+		}
+	}
 	return colors;
 }
