@@ -104,29 +104,38 @@ export function setLatestVehicles(receivedAt: string, activities: Record<string,
 	const scope = globalThis as Record<string, unknown>;
 	const previous = (scope[SPEEDS_KEY] as Map<string, SpeedTrack> | undefined) ?? new Map();
 	const tracks = new Map<string, SpeedTrack>();
-	const vehicles = activities
-		.map(compactVehicle)
-		.filter((vehicle): vehicle is LiveVehicle => vehicle !== null)
-		.map((vehicle): TrackedVehicle => {
-			const key = `${vehicle.id}|${vehicle.line}`;
-			const at = Date.parse(vehicle.recordedAt) / 1000;
-			const known = previous.get(key);
-			let track: SpeedTrack = { lat: vehicle.lat, lon: vehicle.lon, at, speed: null };
-			if (known) {
-				const gap = at - known.at;
-				if (gap < MIN_SPEED_GAP_S) {
-					track = known;
-				} else if (gap <= MAX_SPEED_GAP_S) {
-					const measured = Math.min(MAX_SPEED_MS, distanceMeters(known, vehicle) / gap);
-					track.speed = known.speed === null ? measured : (measured + known.speed) / 2;
-				}
+	const latest = new Map<string, LiveVehicle>();
+	for (const activity of activities) {
+		const vehicle = compactVehicle(activity);
+		if (!vehicle) {
+			continue;
+		}
+		const key = `${vehicle.id}|${vehicle.line}`;
+		const known = latest.get(key);
+		if (!known || Date.parse(vehicle.recordedAt) > Date.parse(known.recordedAt)) {
+			latest.set(key, vehicle);
+		}
+	}
+	const vehicles = [...latest.values()].map((vehicle): TrackedVehicle => {
+		const key = `${vehicle.id}|${vehicle.line}`;
+		const at = Date.parse(vehicle.recordedAt) / 1000;
+		const known = previous.get(key);
+		let track: SpeedTrack = { lat: vehicle.lat, lon: vehicle.lon, at, speed: null };
+		if (known) {
+			const gap = at - known.at;
+			if (gap < MIN_SPEED_GAP_S) {
+				track = known;
+			} else if (gap <= MAX_SPEED_GAP_S) {
+				const measured = Math.min(MAX_SPEED_MS, distanceMeters(known, vehicle) / gap);
+				track.speed = known.speed === null ? measured : (measured + known.speed) / 2;
 			}
-			tracks.set(key, track);
-			return {
-				...vehicle,
-				speed: track.speed === null ? null : Math.round(track.speed * 10) / 10,
-			};
-		});
+		}
+		tracks.set(key, track);
+		return {
+			...vehicle,
+			speed: track.speed === null ? null : Math.round(track.speed * 10) / 10,
+		};
+	});
 	scope[SPEEDS_KEY] = tracks;
 	scope[LATEST_KEY] = { receivedAt, vehicles };
 }
