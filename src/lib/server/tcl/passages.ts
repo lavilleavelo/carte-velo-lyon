@@ -14,7 +14,6 @@ const RESYNC_DISTANCE_M = 300;
 const RETRY_MATCH_S = 600;
 const MAX_PASSAGE_DELAY_S = 60 * 60;
 const MAX_HOLD_S = 600;
-const MAX_HOLD_M = 500;
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((45.76 * Math.PI) / 180);
 
@@ -206,7 +205,7 @@ export function createPassageDetector() {
 			track.last = point;
 			const gap = last ? t - last.t : Infinity;
 			const length = last ? Math.hypot(point.x - last.x, point.y - last.y) : 0;
-			if (last && gap > 0 && gap <= MAX_HOLD_S && length <= MAX_HOLD_M) {
+			if (last && gap > 0 && gap <= MAX_HOLD_S && length <= MAX_SEGMENT_M) {
 				const held = heldAt(track, last);
 				if (held && held.near !== null) {
 					held.near += gap;
