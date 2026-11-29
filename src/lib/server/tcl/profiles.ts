@@ -249,6 +249,7 @@ export function routeProfiles<Window extends string>(options: {
 	lines: string[];
 	directions: Record<string, TravelDirection> | null;
 	ranges: Ranges;
+	counted?: Set<string>;
 	windows: Record<Window, readonly number[] | null>;
 	routes: RouteCollection;
 }): RouteProfile<Window>[] {
@@ -256,7 +257,7 @@ export function routeProfiles<Window extends string>(options: {
 	if (cached) {
 		return cached as RouteProfile<Window>[];
 	}
-	const { lines, directions, ranges, routes } = options;
+	const { lines, directions, ranges, counted, routes } = options;
 	const windowKeys = Object.keys(options.windows) as Window[];
 	const db = getTclDb();
 
@@ -293,11 +294,13 @@ export function routeProfiles<Window extends string>(options: {
 	const from = ranges.before.from < ranges.after.from ? ranges.before.from : ranges.after.from;
 	const to = ranges.before.to > ranges.after.to ? ranges.before.to : ranges.after.to;
 	const periodOf = (day: string): Period | null =>
-		day >= ranges.before.from && day <= ranges.before.to
-			? 'before'
-			: day >= ranges.after.from && day <= ranges.after.to
-				? 'after'
-				: null;
+		counted && !counted.has(day)
+			? null
+			: day >= ranges.before.from && day <= ranges.before.to
+				? 'before'
+				: day >= ranges.after.from && day <= ranges.after.to
+					? 'after'
+					: null;
 	const hours = new Map<number, number[]>();
 	const windowsAt = (epoch: number): number[] => {
 		const slot = Math.floor(epoch / 3600);

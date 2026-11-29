@@ -24,7 +24,7 @@
 
 	const report = $derived(data.report);
 
-	type WindowKey = 'day' | 'morning' | 'evening';
+	type WindowKey = 'day' | 'morning' | 'evening' | 'custom';
 	type Metric = 'median' | 'p90';
 	type Period = 'before' | 'after';
 	type Delta = { text: string; tone: 'worse' | 'better' | 'same' };
@@ -42,6 +42,11 @@
 		{ key: 'morning', label: '7–9 h' },
 		{ key: 'evening', label: '16–19 h' },
 	];
+
+	const DEFAULT_HOURS = { from: 9, to: 16 };
+	const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+	const SELECT =
+		'h-9 max-w-full appearance-none rounded-md border border-gray-300 bg-white bg-none py-0 pr-9 pl-3 text-sm text-gray-900';
 
 	const METRIC_OPTIONS: { key: Metric; label: string }[] = [
 		{ key: 'median', label: 'Retard habituel' },
@@ -165,7 +170,19 @@
 		maximumFractionDigits: 1,
 	});
 
-	let timeWindow = $state<WindowKey>('day');
+	let windowChoice = $state<WindowKey>(page.url.searchParams.has('h_de') ? 'custom' : 'day');
+	const timeWindow = $derived<WindowKey>(
+		windowChoice === 'custom' && !report.hours ? 'day' : windowChoice,
+	);
+	const windowOptions = $derived([
+		...WINDOW_OPTIONS,
+		{
+			key: 'custom' as const,
+			label: report.hours ? `${report.hours.from}–${report.hours.to} h` : 'Autre',
+		},
+	]);
+	let hoursFrom = $derived(report.hours?.from ?? DEFAULT_HOURS.from);
+	let hoursTo = $derived(report.hours?.to ?? DEFAULT_HOURS.to);
 	let metric = $state<Metric>('median');
 	let mapPeriod = $state<'before' | 'after'>('before');
 	let mapMetric = $state<'spent' | 'lost'>('spent');
@@ -571,6 +588,19 @@
 		submitFilters();
 	}
 
+	function chooseWindow(key: WindowKey) {
+		windowChoice = key;
+		if (key === 'custom' && !report.hours) {
+			submitFilters();
+		}
+	}
+
+	function chooseHours(from: number, to: number) {
+		hoursFrom = from;
+		hoursTo = to;
+		submitFilters();
+	}
+
 	function chooseStop(id: number) {
 		if (fromStop === null || toStop !== null) {
 			fromStop = id;
@@ -720,8 +750,12 @@
 				>
 					<SlidersHorizontal class="size-4 shrink-0 text-gray-500" />
 					<span class="truncate">
-						{report.selection.label} · {WINDOW_OPTIONS.find((item) => item.key === timeWindow)
-							?.label}
+						{report.selection.label} · {windowOptions.find((item) => item.key === timeWindow)
+							?.label}{report.dayType === 'semaine'
+							? ' · lun.–ven.'
+							: report.dayType === 'weekend'
+								? ' · week-end'
+								: ''}
 					</span>
 					<ChevronDown
 						class={[
@@ -762,7 +796,7 @@
 						<select
 							name="sens"
 							aria-label="Sens de circulation"
-							class="h-9 max-w-full appearance-none rounded-md border border-gray-300 bg-white bg-none py-0 pr-9 pl-3 text-sm text-gray-900"
+							class={SELECT}
 							value={directionParam}
 							onchange={(event) => event.currentTarget.form?.requestSubmit()}
 						>
@@ -779,13 +813,73 @@
 					<input type="hidden" name="sens" value={directionParam} />
 				{/if}
 				<TclPeriodSelect {ranges} pinned={pinnedDates} {hasAfter} colors={PERIOD_COLORS} />
+				<span class="relative inline-flex max-w-full">
+					<select
+						name="jours"
+						aria-label="Jours pris en compte"
+						class={SELECT}
+						value={report.dayType ?? ''}
+						onchange={(event) => event.currentTarget.form?.requestSubmit()}
+					>
+						<option value="">Tous les jours</option>
+						<option value="semaine">Lundi au vendredi</option>
+						<option value="weekend">Week-end</option>
+					</select>
+					<ChevronDown
+						class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
+					/>
+				</span>
 				{@render pendingNotice('hidden sm:inline-flex')}
 				<TclToggle
 					label="Plage horaire"
-					options={WINDOW_OPTIONS}
-					value={timeWindow}
-					onChange={(key) => (timeWindow = key as WindowKey)}
+					options={windowOptions}
+					value={windowChoice}
+					onChange={(key) => chooseWindow(key as WindowKey)}
 				/>
+				{#if windowChoice === 'custom'}
+					<span class="inline-flex items-center gap-1.5 text-sm text-gray-700">
+						de
+						<span class="relative inline-flex">
+							<select
+								name="h_de"
+								aria-label="Heure de début"
+								class={SELECT}
+								value={hoursFrom}
+								onchange={(event) => {
+									const from = Number(event.currentTarget.value);
+									chooseHours(from, Math.max(hoursTo, from + 1));
+								}}
+							>
+								{#each HOURS as hour (hour)}
+									<option value={hour}>{hour} h</option>
+								{/each}
+							</select>
+							<ChevronDown
+								class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
+							/>
+						</span>
+						à
+						<span class="relative inline-flex">
+							<select
+								name="h_a"
+								aria-label="Heure de fin"
+								class={SELECT}
+								value={hoursTo}
+								onchange={(event) => {
+									const to = Number(event.currentTarget.value);
+									chooseHours(Math.min(hoursFrom, to - 1), to);
+								}}
+							>
+								{#each HOURS as hour (hour)}
+									<option value={hour + 1}>{hour + 1} h</option>
+								{/each}
+							</select>
+							<ChevronDown
+								class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-gray-500"
+							/>
+						</span>
+					</span>
+				{/if}
 				<noscript><button type="submit" class="text-sm underline">Afficher</button></noscript>
 			</form>
 		</div>
@@ -1077,7 +1171,9 @@
 					intervalle entre deux positions est attribué au carré situé à mi-chemin, avec sa durée et
 					la variation du retard annoncé. Toutes les heures de la période
 					{hasAfter ? (mapPeriod === 'before' ? '« avant »' : '« après »') : '« avant »'}
-					({rangeLabels[hasAfter ? mapPeriod : 'before']}) sont additionnées.
+					({rangeLabels[hasAfter ? mapPeriod : 'before']}) sont additionnées : la plage horaire des
+					filtres ne s'applique pas aux carrés, seulement aux graphiques. Le choix des jours, lui,
+					s'applique aux deux.
 				</p>
 				<p>
 					Le temps passé dépend aussi de la longueur du trajet dans le carré : un bus qui en coupe

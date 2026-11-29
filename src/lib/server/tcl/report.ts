@@ -20,9 +20,17 @@ export const WINDOWS = {
 	evening: { label: 'Pointe du soir (16 h à 19 h)', hours: [16, 17, 18] },
 } as const;
 
-export type WindowKey = keyof typeof WINDOWS;
+export type WindowKey = keyof typeof WINDOWS | 'custom';
 
-const WINDOW_KEYS = Object.keys(WINDOWS) as WindowKey[];
+type Windows = Partial<Record<WindowKey, { label: string; hours: readonly number[] | null }>>;
+
+const DAY_TYPES = {
+	semaine: [1, 2, 3, 4, 5],
+	weekend: [0, 6],
+} as const;
+
+export type DayType = keyof typeof DAY_TYPES;
+
 const DIRECTIONS: Direction[] = ['east', 'west'];
 const MIN_HOURLY_SAMPLES = 3;
 const CROSSING_SLOT_MINUTES = [15, 30, 60];
@@ -73,12 +81,53 @@ type CellRow = [latIndex: number, lonIndex: number, journeys: number, lost: numb
 
 const cellCache = new Map<string, CellRow[]>();
 
-function inWindow(hour: number, window: WindowKey): boolean {
-	const hours = WINDOWS[window].hours as readonly number[] | null;
+function inHours(hour: number, hours: readonly number[] | null): boolean {
 	return hours === null || hours.includes(hour);
 }
 
+function perWindow<T>(windows: Windows, build: (hours: readonly number[] | null) => T) {
+	return Object.fromEntries(
+		Object.entries(windows).map(([key, window]) => [key, build(window.hours)]),
+	) as Record<WindowKey, T>;
+}
+
+function parseWindows(params: URLSearchParams) {
+	const [from, to] = ['h_de', 'h_a'].map((name) => {
+		const value = params.get(name) ?? '';
+		return /^\d{1,2}$/.test(value) ? Number(value) : NaN;
+	});
+	const hours = from < to && to <= 24 ? { from, to } : null;
+	const windows: Windows = {
+		...WINDOWS,
+		...(hours
+			? {
+					custom: {
+						label: `De ${from} h à ${to} h`,
+						hours: Array.from({ length: to - from }, (_, index) => from + index),
+					},
+				}
+			: {}),
+	};
+	return { hours, windows };
+}
+
+function parseDayType(value: string | null): DayType | null {
+	return value !== null && Object.hasOwn(DAY_TYPES, value) ? (value as DayType) : null;
+}
+
+function weekdayOf(day: string): number {
+	return new Date(`${day}T12:00:00Z`).getUTCDay();
+}
+
 export type Ranges = Record<Period, { from: string; to: string }>;
+
+type Scope = {
+	selection: Selection;
+	days: string[];
+	counted: Set<string>;
+	ranges: Ranges;
+	windows: Windows;
+};
 
 function periodOf(day: string, ranges: Ranges): Period | null {
 	if (day >= ranges.before.from && day <= ranges.before.to) {
@@ -260,7 +309,7 @@ function directionFilter(
 	};
 }
 
-function delayData(selection: Selection, days: string[], ranges: Ranges) {
+function delayData({ selection, days, counted, ranges, windows }: Scope) {
 	const series = [
 		{
 			key: 'selection',
@@ -301,6 +350,9 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 
 	const byDayHour = new Map<string, Map<string, number[]>>();
 	for (const row of rows) {
+		if (!counted.has(row.day)) {
+			continue;
+		}
 		const histogram = JSON.parse(row.histogram) as number[];
 		for (const key of seriesOf.get(row.line) ?? []) {
 			const slotKey = `${row.day}|${row.hour}`;
@@ -324,19 +376,16 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 		return histogramQuantiles(total);
 	};
 
-	const daily = Object.fromEntries(
-		WINDOW_KEYS.map((window) => [
-			window,
-			days.map((day) => ({
-				day,
-				...Object.fromEntries(
-					series.map((item) => [
-						item.key,
-						sumWhere(item.key, (d, hour) => d === day && inWindow(hour, window)),
-					]),
-				),
-			})),
-		]),
+	const daily = perWindow(windows, (hours) =>
+		days.map((day) => ({
+			day,
+			...Object.fromEntries(
+				series.map((item) => [
+					item.key,
+					sumWhere(item.key, (d, hour) => d === day && inHours(hour, hours)),
+				]),
+			),
+		})),
 	) as Record<WindowKey, ({ day: string } & Record<string, Quantiles>)[]>;
 
 	const heatmap = days.map((day) => ({
@@ -353,21 +402,16 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 		after: sumWhere('selection', (day, h) => h === hour && periodOf(day, ranges) === 'after'),
 	})).filter((row) => row.before.n > 0 || row.after.n > 0);
 
-	const periods = Object.fromEntries(
-		WINDOW_KEYS.map((window) => [
-			window,
-			{
-				before: sumWhere(
-					'selection',
-					(day, hour) => periodOf(day, ranges) === 'before' && inWindow(hour, window),
-				),
-				after: sumWhere(
-					'selection',
-					(day, hour) => periodOf(day, ranges) === 'after' && inWindow(hour, window),
-				),
-			},
-		]),
-	) as Record<WindowKey, Record<Period, Quantiles>>;
+	const periods = perWindow(windows, (hours) => ({
+		before: sumWhere(
+			'selection',
+			(day, hour) => periodOf(day, ranges) === 'before' && inHours(hour, hours),
+		),
+		after: sumWhere(
+			'selection',
+			(day, hour) => periodOf(day, ranges) === 'after' && inHours(hour, hours),
+		),
+	}));
 
 	return {
 		series: series.map(({ key, label }) => ({ key, label })),
@@ -378,7 +422,7 @@ function delayData(selection: Selection, days: string[], ranges: Ranges) {
 	};
 }
 
-function ignoredData(selection: Selection, days: string[], grenette: string[]) {
+function ignoredData({ selection, days, counted, windows }: Scope, grenette: string[]) {
 	const db = getTclDb();
 	const lines = selection.lines;
 	const filter = directionFilter(selection);
@@ -404,23 +448,20 @@ function ignoredData(selection: Selection, days: string[], grenette: string[]) {
 		)
 		.all(...filters) as { day: string; hour: number; stale: number; offRoute: number }[];
 
-	const daily = Object.fromEntries(
-		WINDOW_KEYS.map((window) => [
-			window,
-			days.map((day) => {
-				const inDay = <T extends { day: string; hour: number }>(rows: T[]) =>
-					rows.filter((row) => row.day === day && inWindow(row.hour, window));
-				const stale = inDay(ignored).reduce((sum, row) => sum + row.stale, 0);
-				const offRoute = inDay(ignored).reduce((sum, row) => sum + row.offRoute, 0);
-				return {
-					day,
-					records: inDay(kept).reduce((sum, row) => sum + row.n, 0) + stale + offRoute,
-					stale,
-					offRoute,
-				};
-			}),
-		]),
-	) as Record<WindowKey, { day: string; records: number; stale: number; offRoute: number }[]>;
+	const daily = perWindow(windows, (hours) =>
+		days.map((day) => {
+			const inDay = <T extends { day: string; hour: number }>(rows: T[]) =>
+				rows.filter((row) => row.day === day && counted.has(day) && inHours(row.hour, hours));
+			const stale = inDay(ignored).reduce((sum, row) => sum + row.stale, 0);
+			const offRoute = inDay(ignored).reduce((sum, row) => sum + row.offRoute, 0);
+			return {
+				day,
+				records: inDay(kept).reduce((sum, row) => sum + row.n, 0) + stale + offRoute,
+				stale,
+				offRoute,
+			};
+		}),
+	);
 
 	const byLine = new Map<string, { records: number; stale: number; offRoute: number }>();
 	const lineTotals = (line: string) => {
@@ -465,9 +506,9 @@ function ignoredData(selection: Selection, days: string[], grenette: string[]) {
 	};
 }
 
-function crossingData(selection: Selection, days: string[], ranges: Ranges) {
+function crossingData({ selection, days, counted, ranges, windows }: Scope) {
 	const lines = selection.lines;
-	const rows = getTclDb()
+	const all = getTclDb()
 		.prepare(
 			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
 		)
@@ -478,6 +519,7 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 		hour: number;
 		seconds: number;
 	}[];
+	const rows = all.filter((row) => counted.has(row.day));
 
 	const pick = (predicate: (row: (typeof rows)[number]) => boolean, source: typeof rows = rows) =>
 		quantiles(source.filter(predicate).map((row) => row.seconds));
@@ -514,25 +556,24 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 	};
 
 	return {
-		total: rows.length,
+		total: all.length,
 		slotMinutes,
-		daily: Object.fromEntries(
-			WINDOW_KEYS.map((window) => [
-				window,
+		daily: perWindow(
+			windows,
+			(hours) =>
 				Object.fromEntries(
 					DIRECTIONS.map((direction) => [
 						direction,
 						days.map((day) => ({
 							day,
 							...pick(
-								(row) => row.direction === direction && inWindow(row.hour, window),
+								(row) => row.direction === direction && inHours(row.hour, hours),
 								byDay.get(day) ?? [],
 							),
 						})),
 					]),
-				),
-			]),
-		) as Record<WindowKey, Record<Direction, ({ day: string } & Quantiles)[]>>,
+				) as Record<Direction, ({ day: string } & Quantiles)[]>,
+		),
 		slots: Object.fromEntries(
 			DIRECTIONS.map((direction) => [
 				direction,
@@ -546,9 +587,9 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 				}).filter((row) => row.before !== null || row.after !== null),
 			]),
 		) as Record<Direction, { hour: number; before: number | null; after: number | null }[]>,
-		periods: Object.fromEntries(
-			WINDOW_KEYS.map((window) => [
-				window,
+		periods: perWindow(
+			windows,
+			(hours) =>
 				Object.fromEntries(
 					DIRECTIONS.map((direction) => [
 						direction,
@@ -557,19 +598,18 @@ function crossingData(selection: Selection, days: string[], ranges: Ranges) {
 								(row) =>
 									row.direction === direction &&
 									periodOf(row.day, ranges) === 'before' &&
-									inWindow(row.hour, window),
+									inHours(row.hour, hours),
 							),
 							after: pick(
 								(row) =>
 									row.direction === direction &&
 									periodOf(row.day, ranges) === 'after' &&
-									inWindow(row.hour, window),
+									inHours(row.hour, hours),
 							),
 						},
 					]),
-				),
-			]),
-		) as Record<WindowKey, Record<Direction, Record<Period, Quantiles>>>,
+				) as Record<Direction, Record<Period, Quantiles>>,
+		),
 	};
 }
 
@@ -640,11 +680,9 @@ function stopOptions(selection: Selection) {
 }
 
 function segment(
-	selection: Selection,
+	{ selection, days, counted, ranges, windows }: Scope,
 	fromParam: string | null,
 	toParam: string | null,
-	days: string[],
-	ranges: Ranges,
 ) {
 	const from = Number(fromParam);
 	const to = Number(toParam);
@@ -686,7 +724,9 @@ function segment(
 			delayFrom: row.a_actual - row.a_aimed,
 			delayTo: row.b_actual - row.b_aimed,
 		}))
-		.filter((trip) => trip.actual > 0 && trip.actual < trip.planned * 3 + 600);
+		.filter(
+			(trip) => counted.has(trip.day) && trip.actual > 0 && trip.actual < trip.planned * 3 + 600,
+		);
 
 	const summarize = (list: typeof trips) => ({
 		n: list.length,
@@ -710,30 +750,26 @@ function segment(
 		from: { id: from, name: names.get(from) ?? String(from) },
 		to: { id: to, name: names.get(to) ?? String(to) },
 		lines: [...new Set(trips.map((trip) => trip.line))].sort(compareLines),
-		periods: Object.fromEntries(
-			WINDOW_KEYS.map((window) => [
-				window,
+		periods: perWindow(
+			windows,
+			(hours) =>
 				Object.fromEntries(
 					(['before', 'after'] as Period[]).map((which) => [
 						which,
 						summarize(
 							trips.filter(
-								(trip) => periodOf(trip.day, ranges) === which && inWindow(trip.hour, window),
+								(trip) => periodOf(trip.day, ranges) === which && inHours(trip.hour, hours),
 							),
 						),
 					]),
-				),
-			]),
-		) as Record<WindowKey, Record<Period, ReturnType<typeof summarize>>>,
-		daily: Object.fromEntries(
-			WINDOW_KEYS.map((window) => [
-				window,
-				days.map((day) => ({
-					day,
-					...summarize((byDay.get(day) ?? []).filter((trip) => inWindow(trip.hour, window))),
-				})),
-			]),
-		) as Record<WindowKey, ({ day: string } & ReturnType<typeof summarize>)[]>,
+				) as Record<Period, ReturnType<typeof summarize>>,
+		),
+		daily: perWindow(windows, (hours) =>
+			days.map((day) => ({
+				day,
+				...summarize((byDay.get(day) ?? []).filter((trip) => inHours(trip.hour, hours))),
+			})),
+		),
 		hourly: Array.from({ length: 24 }, (_, hour) => {
 			const atHour = trips.filter((trip) => trip.hour === hour);
 			const before = summarize(atHour.filter((trip) => periodOf(trip.day, ranges) === 'before'));
@@ -753,8 +789,9 @@ function cells(
 	range: { from: string; to: string },
 	minJourneys: number,
 	stamp: string,
+	dayType: DayType | null,
 ) {
-	const cacheKey = `${selection.key}|${selection.sens}|${range.from}|${range.to}|${minJourneys}|${stamp}`;
+	const cacheKey = `${selection.key}|${selection.sens}|${dayType}|${range.from}|${range.to}|${minJourneys}|${stamp}`;
 	const cached = cellCache.get(cacheKey);
 	if (cached) {
 		return cached;
@@ -763,6 +800,9 @@ function cells(
 	const filter = directionFilter(selection);
 	const conditions = [
 		'day BETWEEN ? AND ?',
+		...(dayType
+			? [`CAST(strftime('%w', day) AS INTEGER) IN (${DAY_TYPES[dayType].join(',')})`]
+			: []),
 		...(lines ? [`line IN (${placeholders(lines)})`] : []),
 		...(filter.sql ? [filter.sql] : []),
 	];
@@ -908,11 +948,18 @@ export async function buildTclReport(params: URLSearchParams) {
 	const dayRows = db.prepare('SELECT * FROM days ORDER BY day').all() as DayRow[];
 	const days = dayRows.map((row) => row.day);
 	const ranges = parseRanges(params, days);
+	const dayType = parseDayType(params.get('jours'));
+	const weekdays: readonly number[] | null = dayType ? DAY_TYPES[dayType] : null;
+	const counted = new Set(
+		weekdays ? days.filter((day) => weekdays.includes(weekdayOf(day))) : days,
+	);
+	const { hours, windows } = parseWindows(params);
+	const scope: Scope = { selection, days, counted, ranges, windows };
 	const stamp = dayRows.reduce(
 		(latest, row) => (row.computed_at > latest ? row.computed_at : latest),
 		'',
 	);
-	const minJourneys = Math.max(3, Math.min(20, days.length * 2));
+	const minJourneys = Math.max(3, Math.min(20, counted.size * 2));
 	const collector = getTclStatus();
 	const showRoutes = selection.lines !== null && selection.lines.length <= MAX_ROUTE_LINES;
 	const routes: RouteCollection = showRoutes
@@ -922,10 +969,11 @@ export async function buildTclReport(params: URLSearchParams) {
 	return {
 		reopeningDay: REOPENING_DAY,
 		ranges,
-		windows: Object.fromEntries(WINDOW_KEYS.map((key) => [key, WINDOWS[key].label])) as Record<
-			WindowKey,
-			string
-		>,
+		windows: Object.fromEntries(
+			Object.entries(windows).map(([key, window]) => [key, window.label]),
+		) as Record<WindowKey, string>,
+		hours,
+		dayType,
 		selection,
 		grenette,
 		groups: lineGroups(),
@@ -945,12 +993,12 @@ export async function buildTclReport(params: URLSearchParams) {
 			vmMaxGapS: row.vm_max_gap_s,
 			bytes: row.vm_bytes + row.et_bytes + row.sx_bytes + row.stops_bytes,
 		})),
-		delays: delayData(selection, days, ranges),
-		ignored: ignoredData(selection, days, grenette),
-		crossings: crossingData(selection, days, ranges),
+		delays: delayData(scope),
+		ignored: ignoredData(scope, grenette),
+		crossings: crossingData(scope),
 		cells: {
-			before: cells(selection, ranges.before, minJourneys, stamp),
-			after: cells(selection, ranges.after, minJourneys, stamp),
+			before: cells(selection, ranges.before, minJourneys, stamp, dayType),
+			after: cells(selection, ranges.after, minJourneys, stamp, dayType),
 		},
 		directionOptions: sensOptions,
 		routes,
@@ -960,6 +1008,9 @@ export async function buildTclReport(params: URLSearchParams) {
 					cacheKey: [
 						selection.key,
 						selection.sens,
+						dayType,
+						hours?.from,
+						hours?.to,
 						ranges.before.from,
 						ranges.before.to,
 						ranges.after.from,
@@ -969,9 +1020,8 @@ export async function buildTclReport(params: URLSearchParams) {
 					lines: selection.lines ?? [],
 					directions: selection.directions,
 					ranges,
-					windows: Object.fromEntries(
-						WINDOW_KEYS.map((key) => [key, WINDOWS[key].hours]),
-					) as Record<WindowKey, readonly number[] | null>,
+					counted,
+					windows: perWindow(windows, (list) => list),
 					routes,
 				})
 			: [],
@@ -982,7 +1032,7 @@ export async function buildTclReport(params: URLSearchParams) {
 		},
 		gtfs: getGtfsStatus(),
 		stopOptions: stopOptions(selection),
-		segment: segment(selection, params.get('de'), params.get('a'), days, ranges),
+		segment: segment(scope, params.get('de'), params.get('a')),
 	};
 }
 
