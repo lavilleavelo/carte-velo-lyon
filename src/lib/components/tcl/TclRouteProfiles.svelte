@@ -34,6 +34,7 @@
 		stickyLegend?: boolean;
 		topLimit?: () => number;
 		onFocus?: (focus: ProfileFocus | null) => void;
+		onPin?: (focus: ProfileFocus | null) => void;
 		onSelect?: (from: number, to: number) => void;
 		onLocate?: () => void;
 	}
@@ -54,6 +55,7 @@
 		stickyLegend = false,
 		topLimit,
 		onFocus,
+		onPin,
 		onSelect,
 		onLocate,
 	}: Props = $props();
@@ -480,6 +482,7 @@
 	function pin(next: ProfileFocus | null) {
 		pinned = next;
 		emit();
+		onPin?.(next);
 	}
 
 	function enterRow(key: string | null) {

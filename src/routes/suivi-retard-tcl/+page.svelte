@@ -199,6 +199,7 @@
 	let barHeight = $state(0);
 	let mapDock = $state<HTMLDivElement | null>(null);
 	let profileFocus = $state.raw<ProfileFocus | null>(null);
+	let mapReveal = $state.raw<[number, number][] | null>(null);
 	let mapStop = $state<number | null>(null);
 	let followingSegment = false;
 
@@ -410,6 +411,7 @@
 		event.preventDefault();
 		requestedTab = key;
 		profileFocus = null;
+		mapReveal = null;
 		mapStop = null;
 		replaceState(tabHref(key), page.state);
 		await tick();
@@ -559,6 +561,11 @@
 					: [route.stops[focus.index], route.stops[focus.index + 1]],
 		};
 	});
+	function revealOnMap(focus: ProfileFocus | null) {
+		const index = focus?.index ?? null;
+		const route = focus ? report.profiles.find((item) => item.key === focus.key) : undefined;
+		mapReveal = index === null ? null : (route?.paths[index] ?? null);
+	}
 	const segment = $derived(report.segment);
 	const segmentDaily = $derived(
 		segment
@@ -1382,6 +1389,7 @@
 								{fromStop}
 								{toStop}
 								focus={mapFocus}
+								reveal={mapReveal}
 								{relief}
 								ridges={mapRidges}
 								groundColor={RELIEF_GROUND}
@@ -1487,6 +1495,7 @@
 									stickyLegend={docked.current}
 									topLimit={() => barHeight + 64}
 									onFocus={(focus) => (profileFocus = focus)}
+									onPin={revealOnMap}
 									onSelect={followSegment}
 									onLocate={() => mapDock?.scrollIntoView({ behavior: 'smooth' })}
 								/>

@@ -62,6 +62,7 @@
 			segment: [number, number][] | null;
 			stops: { name: string; lat: number; lon: number }[];
 		} | null;
+		reveal?: [number, number][] | null;
 		relief?: boolean;
 		ridges?: Ridge[];
 		groundColor?: string;
@@ -82,6 +83,7 @@
 		fromStop = null,
 		toStop = null,
 		focus = null,
+		reveal = null,
 		relief = false,
 		ridges = [],
 		groundColor = '#7cc5a1',
@@ -400,30 +402,27 @@
 
 	$effect(() => {
 		const target = map;
-		const segment = focus?.segment;
+		const segment = reveal;
 		if (!target || !segment) {
 			return;
 		}
-		const timer = setTimeout(() => {
-			const { clientWidth, clientHeight } = target.getContainer();
-			const visible = segment.every((position) => {
-				const point = target.project(position);
-				return (
-					point.x >= 24 &&
-					point.x <= clientWidth - 24 &&
-					point.y >= 24 &&
-					point.y <= clientHeight - 24
-				);
-			});
-			if (!visible) {
-				const bounds = new maplibregl.LngLatBounds();
-				for (const position of segment) {
-					bounds.extend(position);
-				}
-				target.easeTo({ center: bounds.getCenter(), duration: 500 });
+		const { clientWidth, clientHeight } = target.getContainer();
+		const visible = segment.every((position) => {
+			const point = target.project(position);
+			return (
+				point.x >= 24 &&
+				point.x <= clientWidth - 24 &&
+				point.y >= 24 &&
+				point.y <= clientHeight - 24
+			);
+		});
+		if (!visible) {
+			const bounds = new maplibregl.LngLatBounds();
+			for (const position of segment) {
+				bounds.extend(position);
 			}
-		}, 220);
-		return () => clearTimeout(timer);
+			target.easeTo({ center: bounds.getCenter(), duration: 500 });
+		}
 	});
 
 	function onmousemove(event: maplibregl.MapLayerMouseEvent) {
