@@ -153,6 +153,12 @@ const SCHEMA = `
 		fetched_at INTEGER NOT NULL,
 		features TEXT NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS traces (
+		line TEXT PRIMARY KEY,
+		fetched_at INTEGER NOT NULL,
+		paths TEXT NOT NULL
+	);
 `;
 
 let db: DatabaseSync | null = null;
