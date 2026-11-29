@@ -31,10 +31,10 @@
 	type Delta = { text: string; tone: 'worse' | 'better' | 'same' };
 
 	const TABS = [
-		{ key: 'ensemble', label: 'Vue d’ensemble' },
-		{ key: 'grenette', label: 'Rue Grenette' },
-		{ key: 'carte', label: 'Carte et trajets' },
-		{ key: 'methode', label: 'Méthode et données' },
+		{ key: 'ensemble', label: 'Vue d’ensemble', short: 'Ensemble' },
+		{ key: 'grenette', label: 'Rue Grenette', short: 'Grenette' },
+		{ key: 'carte', label: 'Carte et trajets', short: 'Carte' },
+		{ key: 'methode', label: 'Méthode et données', short: 'Méthode' },
 	] as const;
 	type TabKey = (typeof TABS)[number]['key'];
 
@@ -180,7 +180,10 @@
 		...WINDOW_OPTIONS,
 		{
 			key: 'custom' as const,
-			label: report.hours ? `${report.hours.from}–${report.hours.to} h` : 'Autre',
+			label:
+				report.hours && windowChoice !== 'custom'
+					? `${report.hours.from}–${report.hours.to} h`
+					: 'Autre',
 		},
 	]);
 	let hoursFrom = $derived(report.hours?.from ?? DEFAULT_HOURS.from);
@@ -793,10 +796,18 @@
 	<header
 		class="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5"
 	>
-		<div class="min-w-0">
+		<div class="min-w-0 flex-1 basis-96">
 			<h1 class="text-2xl font-bold md:text-3xl">Suivi des retards TCL</h1>
-			<p class="mt-1 text-sm text-white/90">
+			<p class="mt-1 hidden text-sm text-white/90 sm:block">
 				Retards des bus et des trams, mesurés à partir des données temps réel du réseau.
+			</p>
+			<p class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+				<span>
+					La rue Grenette {daysToReopening > 0 ? 'rouvre' : 'a rouvert'} aux voitures le
+					{fullDayFormat.format(reopening)} : les bus {report.grenette.join(', ')}
+					{daysToReopening > 0 ? 'vont-ils perdre' : 'ont-ils perdu'} du temps ?
+				</span>
+				<span class="rounded-full bg-white/15 px-2.5 py-0.5 text-xs">{countdown}</span>
 			</p>
 			<p class="mt-2 text-xs text-white/75">
 				Relevés depuis le {firstDay ? dayFormat.format(noonOf(firstDay)) : '—'} · mis à jour le {formatTime(
@@ -847,7 +858,8 @@
 					]}
 					onclickcapture={(event) => selectTab(event, item.key)}
 				>
-					{item.label}
+					<span class="sm:hidden">{item.short}</span>
+					<span class="hidden sm:inline">{item.label}</span>
 				</a>
 			{/each}
 		</nav>
