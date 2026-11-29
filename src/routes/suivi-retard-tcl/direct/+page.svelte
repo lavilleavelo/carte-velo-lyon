@@ -40,7 +40,9 @@
 		delay: number | null;
 		destinationName: string | null;
 		stopName: string | null;
+		stopId: number | null;
 		nextStopName: string | null;
+		nextStopId: number | null;
 		age: number | null;
 		fixAt: number | null;
 		speed: number | null;
@@ -347,7 +349,9 @@
 					delay: vehicle.delay,
 					destinationName: vehicle.destinationName,
 					stopName: vehicle.stopName,
+					stopId: vehicle.stop,
 					nextStopName: vehicle.nextStopName ?? null,
+					nextStopId: vehicle.nextStop ?? null,
 					age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 					fixAt: Date.parse(vehicle.recordedAt),
 					speed: vehicle.speed ?? null,
@@ -377,7 +381,9 @@
 				delay,
 				destinationName: null,
 				stopName: null,
+				stopId: null,
 				nextStopName: null,
+				nextStopId: null,
 				age: null,
 				fixAt: null,
 				speed: null,
@@ -421,7 +427,9 @@
 			delay: null,
 			destinationName: train.destination,
 			stopName: train.stop,
+			stopId: train.stopId,
 			nextStopName: train.nextStop,
+			nextStopId: train.nextStopId,
 			age: null,
 			fixAt: null,
 			speed: null,
@@ -742,6 +750,20 @@
 		}
 	}
 </script>
+
+{#snippet stopLink(name: string | null, id: number | null)}
+	{#if id !== null}
+		<button
+			type="button"
+			class="rounded text-right font-medium text-brand-navy underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
+			onclick={() => chooseStop(id)}
+		>
+			{name}
+		</button>
+	{:else}
+		{name}
+	{/if}
+{/snippet}
 
 {#snippet primary()}
 	<div class="flex flex-wrap items-center gap-2">
@@ -1072,7 +1094,9 @@
 						<dl class="mt-2 space-y-0.5 text-xs text-gray-600">
 							<div class="flex justify-between gap-3">
 								<dt>Prochain arrêt</dt>
-								<dd class="text-right font-medium text-gray-900">{selected.nextStopName}</dd>
+								<dd class="text-right font-medium text-gray-900">
+									{@render stopLink(selected.nextStopName, selected.nextStopId)}
+								</dd>
 							</div>
 						</dl>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
@@ -1103,13 +1127,17 @@
 							{#if selected.stopName}
 								<div class="flex justify-between gap-3">
 									<dt>Dernier arrêt atteint</dt>
-									<dd class="text-right font-medium text-gray-900">{selected.stopName}</dd>
+									<dd class="text-right font-medium text-gray-900">
+										{@render stopLink(selected.stopName, selected.stopId)}
+									</dd>
 								</div>
 							{/if}
 							{#if selected.nextStopName}
 								<div class="flex justify-between gap-3">
 									<dt>Prochain arrêt</dt>
-									<dd class="text-right font-medium text-gray-900">{selected.nextStopName}</dd>
+									<dd class="text-right font-medium text-gray-900">
+										{@render stopLink(selected.nextStopName, selected.nextStopId)}
+									</dd>
 								</div>
 							{/if}
 							<div class="flex justify-between gap-3">

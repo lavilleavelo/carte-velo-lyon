@@ -7,7 +7,7 @@ export type UndergroundTrip = {
 	line: string;
 	direction: string;
 	destination: string;
-	stops: [lat: number, lon: number, at: number, name: string][];
+	stops: [lat: number, lon: number, at: number, name: string, id?: number][];
 };
 
 export type PlacedTrain = {
@@ -16,7 +16,9 @@ export type PlacedTrain = {
 	direction: string;
 	destination: string;
 	stop: string;
+	stopId: number | null;
 	nextStop: string;
+	nextStopId: number | null;
 	lat: number;
 	lon: number;
 	bearing: number | null;
@@ -95,7 +97,9 @@ export function trainsAt(
 				direction: trip.direction,
 				destination: trip.destination,
 				stop: trip.stops[index][3],
+				stopId: trip.stops[index][4] ?? null,
 				nextStop: trip.stops[index + 1][3],
+				nextStopId: trip.stops[index + 1][4] ?? null,
 				lat: located.lat,
 				lon: located.lon,
 				bearing: placement.forward ? located.bearing : (located.bearing + 180) % 360,
@@ -107,7 +111,9 @@ export function trainsAt(
 				direction: trip.direction,
 				destination: trip.destination,
 				stop: trip.stops[index][3],
+				stopId: trip.stops[index][4] ?? null,
 				nextStop: trip.stops[index + 1][3],
+				nextStopId: trip.stops[index + 1][4] ?? null,
 				lat: fromLat + (toLat - fromLat) * progress,
 				lon: fromLon + (toLon - fromLon) * progress,
 				bearing: null,

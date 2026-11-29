@@ -153,6 +153,7 @@
 	const BACK_MS = 8;
 	const TELEPORT_M = 1_500;
 	const STOP_MARGIN_M = 15;
+	const REVEAL_STOP_MS = 600;
 	const LINE_GLIDE_MS_PER_M = 100;
 	const MAX_LINE_GLIDE_MS = 20_000;
 	const RESUME_MS = 5_000;
@@ -869,6 +870,19 @@
 			})),
 		};
 	});
+	$effect(() => {
+		const stop = selectedStop;
+		if (!stop || !map) {
+			return;
+		}
+		const current = map;
+		untrack(() => {
+			if (!current.getBounds().contains([stop.lon, stop.lat])) {
+				current.easeTo({ center: [stop.lon, stop.lat], duration: REVEAL_STOP_MS });
+			}
+		});
+	});
+
 	const selectedStopData = $derived({
 		type: 'FeatureCollection' as const,
 		features: selectedStop
