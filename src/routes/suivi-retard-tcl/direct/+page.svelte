@@ -4,6 +4,7 @@
 		type MapStop,
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
+	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
 	import TclLineSelect from '$lib/components/tcl/TclLineSelect.svelte';
 	import TclStopDelayDetail from '$lib/components/tcl/TclStopDelayDetail.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
@@ -1378,11 +1379,13 @@
 					{:else}
 						<div class="mt-2 flex flex-wrap gap-1">
 							{#each sheet.lines as line (line)}
-								<span
-									class="rounded px-1.5 py-0.5 text-xs font-bold"
-									style:background={colors[line]?.color ?? '#6b7280'}
-									style:color={colors[line]?.text ?? '#ffffff'}>{lineLabel(line)}</span
-								>
+								<TclLineBadge
+									{line}
+									label={lineLabel(line)}
+									color={colors[line]?.color ?? '#6b7280'}
+									text={colors[line]?.text ?? '#ffffff'}
+									link
+								/>
 							{/each}
 						</div>
 
@@ -1397,12 +1400,14 @@
 							<ul class="space-y-1">
 								{#each sheet.next.items as item, index (index)}
 									<li class="flex items-center gap-2 text-xs">
-										<span
-											class="w-10 shrink-0 rounded px-1 py-0.5 text-center font-bold"
-											style:background={colors[item.line]?.color ?? '#6b7280'}
-											style:color={colors[item.line]?.text ?? '#ffffff'}
-											>{lineLabel(item.line)}</span
-										>
+										<TclLineBadge
+											line={item.line}
+											label={lineLabel(item.line)}
+											color={colors[item.line]?.color ?? '#6b7280'}
+											text={colors[item.line]?.text ?? '#ffffff'}
+											link
+											class="w-10 px-1 py-0.5 text-xs"
+										/>
 										<span class="min-w-0 flex-1 truncate text-gray-700">{item.destination}</span>
 										<span
 											class={[
