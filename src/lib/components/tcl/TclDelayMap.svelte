@@ -53,6 +53,12 @@
 		onStopClick,
 	}: Props = $props();
 
+	const LOCALE = {
+		'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer sur la carte',
+		'CooperativeGesturesHandler.MacHelpText': '⌘ + molette pour zoomer sur la carte',
+		'CooperativeGesturesHandler.MobileHelpText': 'Deux doigts pour déplacer la carte',
+	};
+
 	let hoveredStop = $state.raw<{ lngLat: maplibregl.LngLat; name: string } | null>(null);
 
 	const stopFeatures = $derived({
@@ -173,7 +179,9 @@
 	zoom={13}
 	minZoom={10}
 	maxZoom={18}
-	class="h-[520px] w-full rounded-lg"
+	cooperativeGestures
+	locale={LOCALE}
+	class="h-[60dvh] max-h-[620px] min-h-[360px] w-full rounded-lg"
 >
 	<GeoJSONSource id="tcl-delay-cells" data={geojson}>
 		<FillLayer
