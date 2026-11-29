@@ -9,6 +9,7 @@
 		fixAt: number | null;
 		speed: number | null;
 		color: string;
+		lineColor?: string;
 		textColor: string;
 		aging: boolean;
 		theoretical?: boolean;
@@ -50,7 +51,7 @@
 	import MapLabels from '$lib/components/map/labels/MapLabels.svelte';
 	import { STYLE_LABEL_SUPPORT } from '$lib/components/map/labels/labelLayers';
 	import { createMapStyleState } from '$lib/utils/mapStyleToggle.svelte';
-	import { locateOnPath, projectOnPath, type RoutePath } from './routePath';
+	import { locateOnPath, pathCoordinates, projectOnPath, type RoutePath } from './routePath';
 
 	interface Props {
 		vehicles: MapVehicle[];
@@ -165,6 +166,8 @@
 	];
 	const DOT_RADIUS = 7;
 	const DISC_RADIUS = 12;
+	const HOVER_ROUTE_WIDTH = 4;
+	const PATH_DIRECTIONS = ['outbound', 'inbound', 'any'];
 
 	const radius = [
 		'interpolate',
@@ -768,6 +771,28 @@
 		};
 	}
 
+	let hoveredId = $state<string | null>(null);
+	const hovered = $derived(
+		hoveredId === null ? null : (vehicles.find((vehicle) => vehicle.id === hoveredId) ?? null),
+	);
+	const hoverLine = $derived(
+		hovered && !shapes.some((shape) => shape.line === hovered.line) ? hovered.line : null,
+	);
+	const hoverColor = $derived(hovered?.lineColor ?? hovered?.color ?? '');
+	const hoverRouteData = $derived({
+		type: 'FeatureCollection' as const,
+		features:
+			hoverLine === null
+				? []
+				: PATH_DIRECTIONS.flatMap((direction) => paths.get(`${hoverLine}|${direction}`) ?? []).map(
+						(path) => ({
+							type: 'Feature' as const,
+							properties: { color: hoverColor },
+							geometry: { type: 'LineString' as const, coordinates: pathCoordinates(path) },
+						}),
+					),
+	});
+
 	const routeData = $derived(routeFeatures(shapes));
 	const stopData = $derived(stopFeatures(shapes));
 	const baseRouteData = $derived(routeFeatures(baseShapes));
@@ -1037,6 +1062,26 @@
 			}}
 		/>
 	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-hover-route" data={hoverRouteData}>
+		<LineLayer
+			id="tcl-live-hover-route-casing"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': '#ffffff',
+				'line-width': HOVER_ROUTE_WIDTH + 2.5,
+				'line-opacity': 0.9,
+			}}
+		/>
+		<LineLayer
+			id="tcl-live-hover-route-line"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{
+				'line-color': ['get', 'color'],
+				'line-width': HOVER_ROUTE_WIDTH,
+				'line-opacity': 0.9,
+			}}
+		/>
+	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-stops" data={stopData}>
 		<CircleLayer
 			id="tcl-live-stops-circle"
@@ -1133,7 +1178,14 @@
 				'circle-stroke-opacity': opacity,
 			}}
 			onmouseenter={() => setCursor('pointer')}
-			onmouseleave={() => setCursor('')}
+			onmousemove={(event) => {
+				const id = event.features?.[0]?.properties.id;
+				hoveredId = typeof id === 'string' ? id : null;
+			}}
+			onmouseleave={() => {
+				setCursor('');
+				hoveredId = null;
+			}}
 		/>
 		<SymbolLayer
 			id="tcl-live-vehicles-chevron"

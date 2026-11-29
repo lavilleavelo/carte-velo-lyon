@@ -458,6 +458,7 @@
 					colorMode === 'delay'
 						? delayColor(vehicle.delay)
 						: (colors[vehicle.line]?.color ?? '#6b7280'),
+				lineColor: colors[vehicle.line]?.color ?? '#6b7280',
 				textColor: colorMode === 'delay' ? '#111827' : (colors[vehicle.line]?.text ?? '#ffffff'),
 				aging: vehicle.age !== null && vehicle.age >= AGING_S,
 			}),
@@ -467,7 +468,7 @@
 	$effect(() => {
 		const wanted = [
 			...new Set([
-				...(motion === 'estimate' ? everyone.map((vehicle) => vehicle.line) : []),
+				...everyone.map((vehicle) => vehicle.line),
 				...(showUnderground ? UNDERGROUND_LINES : []),
 			]),
 		].filter((line) => !requestedTraces.has(line));

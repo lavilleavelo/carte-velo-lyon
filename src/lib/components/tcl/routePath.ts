@@ -48,6 +48,13 @@ export function decodePath(encoded: number[]): RoutePath | null {
 	return { x, y, cum, tangent, length: cum[count - 1] };
 }
 
+export function pathCoordinates(path: RoutePath): [number, number][] {
+	return Array.from(path.x, (x, index): [number, number] => [
+		LON0 + x / (METERS_PER_DEGREE * LON_SCALE),
+		LAT0 + path.y[index] / METERS_PER_DEGREE,
+	]);
+}
+
 export function projectOnPath(
 	path: RoutePath,
 	lon: number,
