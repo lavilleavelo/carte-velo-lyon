@@ -8,6 +8,8 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+	import Pause from '@lucide/svelte/icons/pause';
+	import Play from '@lucide/svelte/icons/play';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -119,7 +121,7 @@
 	}
 
 	function minuteLabel(minute: number): string {
-		return `${Math.floor(minute / 60)} h ${String(minute % 60).padStart(2, '0')}`;
+		return `${Math.floor(minute / 60)}\u00a0h\u00a0${String(minute % 60).padStart(2, '0')}`;
 	}
 
 	function ageLabel(seconds: number): string {
@@ -729,7 +731,7 @@
 		/>
 		{#if mode === 'replay' && data.replay.length > 0}
 			<select
-				class="h-9 min-w-0 flex-1 rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
+				class="h-9 min-w-44 flex-1 rounded-md border border-gray-300 bg-white py-0 pr-8 pl-3 text-sm text-gray-900"
 				aria-label="Jour"
 				value={day}
 				onchange={(event) => chooseDay(event.currentTarget.value)}
@@ -749,7 +751,9 @@
 			<div class="mt-2 flex items-center gap-2">
 				<button
 					type="button"
-					class="h-9 w-20 shrink-0 rounded-md bg-brand-navy px-3 text-sm font-medium text-white"
+					class="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-brand-navy text-white hover:bg-brand-navy/90 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:ring-offset-1 focus-visible:outline-none"
+					aria-label={playing ? 'Mettre en pause' : 'Lancer la lecture'}
+					title={playing ? 'Pause' : 'Lecture'}
 					onclick={() => {
 						if (minute >= maxMinute) {
 							minute = minMinute;
@@ -757,7 +761,11 @@
 						playing = !playing;
 					}}
 				>
-					{playing ? 'Pause' : 'Lecture'}
+					{#if playing}
+						<Pause size={16} fill="currentColor" />
+					{:else}
+						<Play size={16} fill="currentColor" />
+					{/if}
 				</button>
 				<input
 					type="range"
@@ -768,7 +776,8 @@
 					bind:value={minute}
 					aria-label="Heure"
 				/>
-				<span class="w-14 shrink-0 text-right font-mono text-sm text-gray-900 tabular-nums"
+				<span
+					class="w-16 shrink-0 text-right font-mono text-sm whitespace-nowrap text-gray-900 tabular-nums"
 					>{minuteLabel(minute)}</span
 				>
 			</div>
