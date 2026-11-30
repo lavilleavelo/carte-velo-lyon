@@ -10,6 +10,7 @@ import {
 	ATTRIBUTION_ORTHO,
 	attributionMetropoleOrtho,
 } from '$lib/config/mapAttribution';
+import { GLYPHS_URL } from '$lib/config/mapGlyphs';
 
 export const MAP_STYLE_IDS = [
 	'cyclopolis',
@@ -42,7 +43,7 @@ const cyclosmStyle = {
 		},
 	},
 	sprite: 'https://tiles.openfreemap.org/sprites/ofm_f384/ofm',
-	glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+	glyphs: GLYPHS_URL,
 	layers: [
 		{
 			id: 'simple-tiles',
@@ -76,7 +77,7 @@ const satelliteStyle = {
 		},
 	},
 	sprite: 'https://openmaptiles.github.io/osm-bright-gl-style/sprite',
-	glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+	glyphs: GLYPHS_URL,
 	layers: [
 		{
 			id: 'ortho',

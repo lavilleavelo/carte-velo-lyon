@@ -1,3 +1,5 @@
+import { GLYPHS_URL } from '$lib/config/mapGlyphs';
+
 const osmAttribution =
 	'<a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
 
@@ -28,7 +30,7 @@ const osmEuStyle = {
 			url: 'https://tiles.openfreemap.org/planet',
 		},
 	},
-	glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+	glyphs: GLYPHS_URL,
 	layers: [
 		{
 			id: 'simple-tiles',
