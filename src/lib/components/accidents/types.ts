@@ -64,12 +64,12 @@ export const AGE_BUCKETS = [
 // https://cyclopolis.fr/compteurs/velo
 export const VELO_INTENSITY: Record<number, number> = {
 	2019: 100.0,
-	2020: 104.6,
-	2021: 130.3,
-	2022: 147.5,
-	2023: 160.8,
-	2024: 167.0,
-	2025: 180.2,
+	2020: 104.0,
+	2021: 129.5,
+	2022: 147.1,
+	2023: 160.1,
+	2024: 165.3,
+	2025: 180.6,
 };
 export const VELO_INTENSITY_AXIS_MAX = 190;
 
