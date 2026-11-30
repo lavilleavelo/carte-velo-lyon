@@ -1379,7 +1379,7 @@
 						de chaque nouveau relevé. Il attend à l'arrêt suivant tant qu'aucun relevé ne confirme
 						qu'il l'a quitté. Le tracé est choisi d'après le cap transmis ; un véhicule à plus de 80
 						m du tracé reste à sa position transmise. À la sélection d'un véhicule, un losange
-						marque sa dernière position reçue.
+						marque sa dernière position reçue, estompé tant que le véhicule ne l'a pas rejointe.
 					</p>
 					<p>
 						La position théorique des rames de métro et de funiculaire ne tient compte ni des

@@ -293,6 +293,7 @@
 		15 / DISC_RADIUS,
 	] as maplibregl.ExpressionSpecification;
 	const opacity = ['match', ['get', 'aging'], 1, 0.5, 1] as maplibregl.ExpressionSpecification;
+	const fixOpacity = ['match', ['get', 'ahead'], 1, 0.5, 1] as maplibregl.ExpressionSpecification;
 
 	const isNamed = ['==', ['get', 'named'], 1] as maplibregl.ExpressionSpecification;
 	const linesStyle: { 'text-font': maplibregl.ExpressionSpecification; 'text-color': string } = {
@@ -782,6 +783,7 @@
 				const pause = now - track.stepAt;
 				const from = track.s ?? target;
 				let along = target;
+				let drift = 0;
 				if (pause <= RESUME_MS) {
 					const lag = track.fixS - from;
 					const hurry =
@@ -799,6 +801,7 @@
 							(held ? 0 : cruise(track.speed, elapsed)) + (hurry * (target - from)) / FOLLOW_S,
 						),
 					);
+					drift = rate;
 					along = from + (rate * pause) / 1000;
 					if (from <= track.cap) {
 						along = Math.min(along, track.cap);
@@ -822,7 +825,10 @@
 					mark = [
 						{
 							type: 'Feature',
-							properties: { icon: `tcl-live-fix-${colorKey(vehicle.color)}` },
+							properties: {
+								icon: `tcl-live-fix-${colorKey(vehicle.color)}`,
+								ahead: (track.fixS - along) * drift > 0 ? 1 : 0,
+							},
 							geometry: { type: 'Point', coordinates: [track.rawLon, track.rawLat] },
 						},
 					];
@@ -1653,7 +1659,13 @@
 				'text-allow-overlap': true,
 				'text-ignore-placement': true,
 			}}
-			paint={{ 'text-color': '#374151', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
+			paint={{
+				'icon-opacity': fixOpacity,
+				'text-opacity': fixOpacity,
+				'text-color': '#374151',
+				'text-halo-color': '#ffffff',
+				'text-halo-width': 2,
+			}}
 		/>
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-vehicles" data={geojson}>
