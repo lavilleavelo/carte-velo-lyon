@@ -118,7 +118,7 @@ export const availableLayers: readonly LayerCatalogEntry[] = [
 	},
 	{
 		id: 'local-atelier',
-		label: "Atelier d'autoréparation",
+		label: 'Station de réparation',
 		color: '#1e5a8a',
 		category: 'Local',
 		shape: 'square',

@@ -140,7 +140,7 @@
 			label: 'VÉ',
 			shape: 'square',
 		},
-		{ type: 'atelier', layerId: 'local-atelier', color: LOCAL_COLOR, label: 'At', shape: 'square' },
+		{ type: 'atelier', layerId: 'local-atelier', color: LOCAL_COLOR, label: 'St', shape: 'square' },
 		{
 			type: 'revendeur',
 			layerId: 'local-revendeur',

@@ -193,7 +193,7 @@ export const layerInfo: Record<string, LayerInfoEntry> = {
 	},
 	Local: {
 		description:
-			"Les commerces et services autour du vélo : ateliers vélo participatifs et solidaires de la CLAVette Lyonnaise, véloécoles, ateliers d'autoréparation, revendeurs, loueurs, taxivélos, cafés vélo et artisans.",
+			'Les commerces et services autour du vélo : ateliers vélo participatifs et solidaires de la CLAVette Lyonnaise, véloécoles, stations de réparation en libre-service, revendeurs, loueurs, taxivélos, cafés vélo et artisans.',
 		source: 'CLAVette Lyonnaise / OpenStreetMap contributors (Overpass API)',
 		sourceUrl: 'https://wiki.openstreetmap.org/wiki/FR:Tag:shop%3Dbicycle',
 		links: [

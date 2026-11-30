@@ -623,7 +623,7 @@ export const layerConfigs: LayerConfig[] = [
 	},
 	{
 		id: 'local-atelier',
-		label: "Atelier d'autoréparation",
+		label: 'Station de réparation',
 		category: 'local',
 		interactableLayerIds: ['local-atelier-hitarea'],
 		featureType: 'local',
@@ -632,7 +632,7 @@ export const layerConfigs: LayerConfig[] = [
 				<div class="flex items-start gap-2">
 					<div class="mt-0.5 shrink-0">${Icons.wrench('#1e5a8a')}</div>
 					<div class="flex flex-col">
-						<span class="font-bold text-sm">${p.name || "Atelier d'autoréparation"}</span>
+						<span class="font-bold text-sm">${p.name || 'Station de réparation'}</span>
 						${p.operator ? `<span class="text-xs">${p.operator}</span>` : ''}
 					</div>
 				</div>`;
