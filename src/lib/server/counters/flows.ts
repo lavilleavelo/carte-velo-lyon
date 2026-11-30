@@ -19,6 +19,58 @@ export type CounterFlows = {
 	flows: CounterFlow[];
 };
 
+// values: one entry per day from `start`, null when the flow counted nothing that day
+export type CounterFlowDays = {
+	idPdc: number;
+	start: string | null;
+	flows: { id: number; values: (number | null)[] }[];
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function daysBetween(from: string, to: string): number {
+	return Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
+}
+
+export function getCounterFlowDays(idPdc: number, from = ''): CounterFlowDays | null {
+	const db = getCountersDb();
+	const flowIds = (
+		db
+			.prepare(
+				'SELECT flow_id AS id FROM counter_flows WHERE id_pdc = ? ORDER BY practice, flow_id',
+			)
+			.all(idPdc) as { id: number }[]
+	).map((flow) => flow.id);
+	if (flowIds.length === 0) {
+		return null;
+	}
+
+	// Days at 0 are flow outages, not days without any bike
+	const rows = db
+		.prepare(
+			`SELECT flow_id AS id, day, total FROM counter_flow_days
+			WHERE id_pdc = ? AND day >= ? AND total > 0 ORDER BY day`,
+		)
+		.all(idPdc, from) as { id: number; day: string; total: number }[];
+	const start = rows[0]?.day ?? null;
+	const length = start ? daysBetween(start, rows[rows.length - 1].day) + 1 : 0;
+	const valuesByFlow = new Map(
+		flowIds.map((id) => [id, Array<number | null>(length).fill(null)] as const),
+	);
+	for (const row of rows) {
+		const values = valuesByFlow.get(row.id);
+		if (values && start) {
+			values[daysBetween(start, row.day)] = row.total;
+		}
+	}
+
+	return {
+		idPdc,
+		start,
+		flows: flowIds.map((id) => ({ id, values: valuesByFlow.get(id) ?? [] })),
+	};
+}
+
 export function getCounterFlows(idPdc: number): CounterFlows | null {
 	const db = getCountersDb();
 	const flows = db
