@@ -73,6 +73,7 @@ const shortLabels: Record<string, string> = {
 	'bus-other': 'Autres bus',
 	pumps: 'Pompes',
 	'water-fountains': 'Fontaines',
+	ateliers: 'Ateliers',
 	communes: 'Communes',
 	'target-network': 'Réseau 2040',
 	'project-vl': 'VL projet',

@@ -4,6 +4,7 @@ import { isPavedSurface, surfaceLabel } from '$lib/utils/osmCycleway';
 import { osmCyclewayTitle, osmFeatureToLegendId } from '$lib/utils/cyclewayLegend';
 import { CHAUCIDOU_COLOR, GREENWAY_COLOR } from '$lib/components/map/layers/cyclewayStyles';
 import { SPEED_BUCKET_COLORS, bucketForSpeed } from '$lib/utils/speedLimits';
+import { ATELIER_COLOR } from '$lib/utils/atelierIcon';
 import {
 	getItineraires,
 	getItineraireColor,
@@ -585,6 +586,24 @@ export const layerConfigs: LayerConfig[] = [
 	},
 
 	// Local — bike commerce & services
+	{
+		id: 'ateliers',
+		label: 'Ateliers vélo participatifs',
+		category: 'local',
+		interactableLayerIds: ['ateliers-layer-hitarea'],
+		featureType: 'atelier',
+		formatPopup: (p) => {
+			return `
+				<div class="flex items-start gap-2">
+					<div class="mt-0.5 shrink-0">${Icons.wrench(ATELIER_COLOR)}</div>
+					<div class="flex flex-col">
+						<span class="font-bold text-sm">${p.name}</span>
+						<span class="text-xs text-gray-500">Atelier vélo participatif</span>
+						${p.address ? `<span class="text-xs">${p.address}</span>` : ''}
+					</div>
+				</div>`;
+		},
+	},
 	{
 		id: 'local-veloecole',
 		label: 'Véloécole',

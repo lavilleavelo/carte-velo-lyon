@@ -13,6 +13,7 @@
 	import ToiletLayer from '$lib/components/map/layers/ToiletLayer.svelte';
 	import SchoolLayer from '$lib/components/map/layers/SchoolLayer.svelte';
 	import AdditionalPOILayer from '$lib/components/map/layers/AdditionalPOILayer.svelte';
+	import AteliersLayer from '$lib/components/map/layers/AteliersLayer.svelte';
 	import CountersLayer from '$lib/components/map/layers/CountersLayer.svelte';
 	import TargetNetworkLayer from '$lib/components/map/layers/TargetNetworkLayer.svelte';
 	import AccidentsVeloLayer from '$lib/components/map/layers/AccidentsVeloLayer.svelte';
@@ -80,6 +81,7 @@
 	{map}
 	{boundary}
 />
+<AteliersLayer {isLayerVisible} handleMouseEnter={noop} handleMouseLeave={noop} {map} {boundary} />
 <CountersLayer {isLayerVisible} handleMouseEnter={noop} handleMouseLeave={noop} {boundary} />
 <TargetNetworkLayer {isLayerVisible} {targetNetworkHorizons} {boundary} />
 <AccidentsVeloLayer

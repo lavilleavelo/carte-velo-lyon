@@ -15,6 +15,7 @@ import pumpIcon from '$lib/assets/icons/pump.png';
 import fountainIcon from '$lib/assets/icons/fontaine.png';
 import { velovPinLegendIcon } from '$lib/utils/velovPinIcon';
 import { velovPalettePreference } from '$lib/utils/mapPreferences.svelte';
+import { ATELIER_COLOR, atelierLegendIcon } from '$lib/utils/atelierIcon';
 
 export interface LayerCatalogEntry {
 	id: string;
@@ -101,6 +102,13 @@ export const availableLayers: readonly LayerCatalogEntry[] = [
 		color: getItineraireColor(i),
 		category: ITINERAIRES_CATEGORY,
 	})),
+	{
+		id: 'ateliers',
+		label: 'Ateliers vélo participatifs',
+		color: ATELIER_COLOR,
+		icon: atelierLegendIcon,
+		category: 'Local',
+	},
 	{
 		id: 'local-veloecole',
 		label: 'Véloécole',

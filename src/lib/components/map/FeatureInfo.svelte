@@ -9,6 +9,7 @@
 	import PumpDetails from './details/PumpDetails.svelte';
 	import WaterFountainDetails from './details/WaterFountainDetails.svelte';
 	import ToiletDetails from './details/ToiletDetails.svelte';
+	import AtelierDetails from './details/AtelierDetails.svelte';
 	import CounterDetails from './details/CounterDetails.svelte';
 	import AccidentDetails from './details/AccidentDetails.svelte';
 	import ItineraireDetails from './details/ItineraireDetails.svelte';
@@ -66,6 +67,7 @@
 		if (type === 'navigone') return NavigoneDetails;
 		if (type === 'water-fountain') return WaterFountainDetails;
 		if (type === 'toilet') return ToiletDetails;
+		if (type === 'atelier') return AtelierDetails;
 		if (type === 'accident') return AccidentDetails;
 		if (type === 'itineraire') return ItineraireDetails;
 		if (type && type.startsWith('vl-')) return VoieLyonnaiseDetails;

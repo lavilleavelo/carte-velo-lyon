@@ -103,6 +103,7 @@
 	import TreesLayer from '$lib/components/map/layers/TreesLayer.svelte';
 	import Buildings3DLayer from '$lib/components/map/layers/Buildings3DLayer.svelte';
 	import AdditionalPOILayer from '$lib/components/map/layers/AdditionalPOILayer.svelte';
+	import AteliersLayer from '$lib/components/map/layers/AteliersLayer.svelte';
 	import CyclewayFilters from '$lib/components/map/filters/CyclewayFilters.svelte';
 	import TargetNetworkLayer from '$lib/components/map/layers/TargetNetworkLayer.svelte';
 	import ItinerairesLayer from '$lib/components/map/layers/ItinerairesLayer.svelte';
@@ -1452,6 +1453,8 @@
 			<SchoolLayer {isLayerVisible} {handleMouseEnter} {handleMouseLeave} {map} />
 
 			<AdditionalPOILayer {isLayerVisible} {handleMouseEnter} {handleMouseLeave} {map} />
+
+			<AteliersLayer {isLayerVisible} {handleMouseEnter} {handleMouseLeave} {map} />
 
 			<VelovLayer {isLayerVisible} {handleMouseEnter} {handleMouseLeave} {map} />
 
