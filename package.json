@@ -13,7 +13,8 @@
 		"format": "prettier --write .",
 		"lint": "prettier --check .",
 		"og:communes": "node scripts/generate-commune-og.mjs",
-		"accidents:build": "node scripts/build-accidents-velo.mjs"
+		"accidents:build": "node scripts/build-accidents-velo.mjs",
+		"ateliers:build": "node scripts/build-ateliers-velo.mjs"
 	},
 	"devDependencies": {
 		"@internationalized/date": "^3.10.0",

@@ -1,0 +1,577 @@
+{
+	"type": "FeatureCollection",
+	"features": [
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.876885,
+					45.723946
+				]
+			},
+			"properties": {
+				"id": "8e-roue",
+				"name": "8e roue",
+				"address": "22 rue Hugues Guérin, Lyon 8",
+				"hours": "Lundi : 13H30 – 17H, Mercredi : 13H30 – 17H, Vendredi : 8H – 12H30",
+				"phone": "09 87 30 57 31",
+				"email": "contact@sp-actions.fr",
+				"website": "https://www.sp-actions.fr",
+				"clavetteUrl": null,
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.862459,
+					45.737241
+				]
+			},
+			"properties": {
+				"id": "atelier-8ovelo-janus",
+				"name": "Atelier 8Ôvélo – Janus",
+				"address": "95 rue Villon, 69008 Lyon",
+				"hours": "Mardi : 14H – 19H\nMercredi : 14H – 18H\nJeudi : 14H – 19H\nSamedi : 10H – 13H // 14H – 17H",
+				"phone": "06 95 06 37 35",
+				"email": "8ovelo@janus-france.org",
+				"website": "http://www.janus-france.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/atelier-8ovelo-janus/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle : tarif \"actif\" 30€, tarif \"solidaire\" 15€, tarif \"famille\" 40€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.863596,
+					45.746264
+				]
+			},
+			"properties": {
+				"id": "atelier-velooo",
+				"name": "Atelier Vélooo",
+				"address": "MJC Monplaisir, 25 Avenue des Frères Lumières, Lyon 8",
+				"hours": "Jeudi : 18H30 – 20H (sur rdv)",
+				"phone": null,
+				"email": "velooo@mjcmonplaisir.net",
+				"website": "https://www.mjcmonplaisir.net/",
+				"clavetteUrl": "https://clavettelyonnaise.org/atelier-velooo/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.752402,
+					45.74875
+				]
+			},
+			"properties": {
+				"id": "cafe-reparation-craponne",
+				"name": "Café Réparation Craponne",
+				"address": "Grandes voisines, 40 avenue table de pierre, Francheville",
+				"hours": "Samedi 10h-12h : une fois pas mois",
+				"phone": null,
+				"email": "caferepar.craponne@laposte.net",
+				"website": "https://www.facebook.com/CafeRepar69290/",
+				"clavetteUrl": "https://clavettelyonnaise.org/cafe-reparation-craponne/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.791634,
+					45.786833
+				]
+			},
+			"properties": {
+				"id": "centre-social-sauvegarde",
+				"name": "Centre Social Sauvegarde",
+				"address": "26 avenue Rosa Parks, Lyon 9",
+				"hours": "Mercredi : 14H – 17H (1ere semaine du mois)",
+				"phone": null,
+				"email": "accueil@centresocialsauvegarde.com",
+				"website": "https://www.centresocialsauvegarde.fr/transition-ecologique",
+				"clavetteUrl": "https://clavettelyonnaise.org/centre-social-sauvegarde/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.805725,
+					45.781494
+				]
+			},
+			"properties": {
+				"id": "change-de-chaine",
+				"name": "Change de chaine",
+				"address": "2 rue du 24 mars 1852 (derrière le Crédit Mutuel), 69009 Lyon",
+				"hours": "du mardi au vendredi : 16h-19h\nsamedi : 14h-19h\npermanence réservée aux femmes : 1er lundi de chaque mois 17h-20h",
+				"phone": "04 78 36 01 62",
+				"email": "atelierchangedechaine@gmail.com",
+				"website": "https://changedechaine.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/change-de-chaine/",
+				"mixiteChoisie": true,
+				"membership": "Adhésion prix libre"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.855142,
+					45.757808
+				]
+			},
+			"properties": {
+				"id": "coreparation-rancy",
+				"name": "Coreparation Rancy",
+				"address": "Espace Rancy Part-Dieu, 1 rue Desaix, Lyon 3",
+				"hours": "Jeudi : 12h – 14h",
+				"phone": "04 78 60 64 01",
+				"email": "coordination@salledesrancy.com",
+				"website": "https://www.salledesrancy.com/",
+				"clavetteUrl": "https://clavettelyonnaise.org/coreparation-rancy/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.861791,
+					45.710842
+				]
+			},
+			"properties": {
+				"id": "ecs-espace-createur-solidarites",
+				"name": "ECS – Espace Créateur Solidarités",
+				"address": "Bricothèque, 51 rue Emile Zola, St-Fons",
+				"hours": "Mercredi : 14H – 17H (1er et 3e mercredi du mois)",
+				"phone": "04 37 60 04 80",
+				"email": "bricotheque@asso-ecs.org",
+				"website": "https://asso-ecs.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/ecs-espace-createur-solidarites/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.871074,
+					45.761715
+				]
+			},
+			"properties": {
+				"id": "full-metal-paillettes",
+				"name": "Full Métal Paillettes",
+				"address": "Friche Lamartine, 21 rue Saint-Victorien, Lyon 3",
+				"hours": "Lundi (premier lundi du mois) : 17h – 21h",
+				"phone": null,
+				"email": "communication@lapoursuite.fr",
+				"website": "https://lapoursuite.fr/",
+				"clavetteUrl": "https://clavettelyonnaise.org/full-metal-paillettes/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.882951,
+					45.716698
+				]
+			},
+			"properties": {
+				"id": "janus-coblod",
+				"name": "Janus Coblod",
+				"address": "47 boulevard du Docteur Coblod, Vénissieux",
+				"hours": "Mercredi 14h-19h\nJeudi 14h-19h\nSamedi 10h-13h / 14h-16h",
+				"phone": "07 49 43 74 78",
+				"email": "ateliercoblod@janus-france.org",
+				"website": "http://www.janusfrance.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/janus-coblod/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle : tarif \"actif\" 30€, tarif \"solidaire\" 15€, tarif \"famille\" 40€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.814222,
+					45.717761
+				]
+			},
+			"properties": {
+				"id": "janus-saulaie",
+				"name": "Janus Saulaie",
+				"address": "25 avenue Jaurès, Oullins",
+				"hours": "Mardi : 14H – 19H\nMercredi : 14H – 17H30\nJeudi : 14H – 19H\nVendredi : 14H – 17H30\nSamedi : 10H – 13H // 14H – 17H",
+				"phone": "07 49 93 89 06",
+				"email": "atelieroullins@janus-france.org",
+				"website": "http://www.janusfrance.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/janus-saulaie/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle : tarif \"actif\" 30€, tarif \"solidaire\" 15€, tarif \"famille\" 40€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.812527,
+					45.757505
+				]
+			},
+			"properties": {
+				"id": "justun-velo",
+				"name": "Just’un vélo",
+				"address": "MJC St Just, 6 rue des Fossés-de-Trion, Lyon 5",
+				"hours": "Samedi (2 x par mois) : 10H – 12H30",
+				"phone": "04 72 32 16 33",
+				"email": "mjc@mjcstjust.org",
+				"website": "https://mjcstjust.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/justun-velo/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.832268,
+					45.874473
+				]
+			},
+			"properties": {
+				"id": "la-chaine-en-or",
+				"name": "La Chaîne en Or",
+				"address": "2 place de la Gare, 69250 Albigny sur Saone",
+				"hours": "Lundi de 17h30 à 19h30\nMercredi de 17h30 à 19h30\nJeudi de 17h30 à 19h30",
+				"phone": null,
+				"email": "atelierlachaineenor@gmail.com",
+				"website": "https://www.facebook.com/p/Coop%C3%A9rative-de-la-transition-Val-de-Sa%C3%B4ne-Mont-dOr-100064972590287/?locale=fr_FR",
+				"clavetteUrl": "https://clavettelyonnaise.org/la-chaine-en-or/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.972901,
+					45.7711
+				]
+			},
+			"properties": {
+				"id": "la-fabrik-a-velos",
+				"name": "La Fabrik’ à vélos",
+				"address": "15 avenue S.Allende, Décines-Charpieu",
+				"hours": "Mardi : 16h – 19h\nMercredi : 14h – 17h\nVendredi : 16h – 19h\nSamedi : 9h – 13h",
+				"phone": "04 26 78 71 30",
+				"email": "lafabrikavelo@gmail.com",
+				"website": "https://www.espace-berthaudiere.fr/la-fabrik-a-velo.html",
+				"clavetteUrl": "https://clavettelyonnaise.org/la-fabrik-a-velos/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle 12€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.915502,
+					45.722945
+				]
+			},
+			"properties": {
+				"id": "la-ptite-rustine",
+				"name": "La P’tite Rustine",
+				"address": "Avenue Mendès France, Bron",
+				"hours": "Lundi : 9h – 12h\nMardi : 9h – 12h\nMercredi : 9h – 12h\nJeudi : 9h – 12h / 14h – 17h\nSamedi : 10h – 17h",
+				"phone": "07 49 08 36 50",
+				"email": "contact@laptiterustine.fr",
+				"website": "http://www.laptiterustine.fr",
+				"clavetteUrl": "https://clavettelyonnaise.org/la-ptite-rustine/",
+				"mixiteChoisie": false,
+				"membership": "adhésion annuelle: 20 euros demi-tarif; 30 euros plein tarif"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.82994,
+					45.732508
+				]
+			},
+			"properties": {
+				"id": "le-chat-perche",
+				"name": "Atelier du Chat Perché",
+				"address": "207 rue Marcel Mérieux, 69007 Lyon",
+				"hours": "Mardi 15h – 19h\nMercredi 16h – 20h\nVendredi 15h – 19h\nSamedi 15h – 19h\nHeures Félines – apprendre et réparer ta bicyclette entre meufs, personnes trans, intersexes et minorités de genre : 2ème et 4ème jeudi du mois 18h – 20h30",
+				"phone": null,
+				"email": "contact@chatperche.org",
+				"website": "https://www.chatperche.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/le-chat-perche/",
+				"mixiteChoisie": true,
+				"membership": "Adhésion annuelle: 20€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.889946,
+					45.755308
+				]
+			},
+			"properties": {
+				"id": "le-cyclub",
+				"name": "Le Cyclub",
+				"address": "1 rue de l’amitié, 69100 Villeurbanne",
+				"hours": "Mardi et Samedi de 10h15 à 17h30\nMercredi et Vendredi de 13h30 à 18h30\n2e mardi du mois permanence 18H30 -20H30 pour et par les femmes / FLINT",
+				"phone": "07 61 05 20 66",
+				"email": "lecyclub@lecyclub.org",
+				"website": "https://lecyclub.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/le-cyclub/",
+				"mixiteChoisie": true,
+				"membership": "Adhésion annuelle de 25€ à 50€ en fonction de tes moyens"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.874153,
+					45.784524
+				]
+			},
+			"properties": {
+				"id": "les-bikers-de-linsa",
+				"name": "Les Bikers de l’INSA",
+				"address": "18 avenue des arts, Villeurbanne",
+				"hours": "du lundi au vendredi : 12h15 – 13h45\ndu mercredi au vendredi : 19h – 20h",
+				"phone": null,
+				"email": "bikers.insalyon@gmail.com",
+				"website": "https://lesbikersinsalyon.wordpress.com/",
+				"clavetteUrl": "https://clavettelyonnaise.org/les-bikers-de-linsa/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle : 4€ avec la carte VA, sinon 7€"
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.770888,
+					45.591264
+				]
+			},
+			"properties": {
+				"id": "les-maillons-du-rhone",
+				"name": "Les Maillons du Rhône",
+				"address": "8 rue Ligonnet, Givors",
+				"hours": "Mercredi : 15H à 18H\nSamedi : 14h à 17h",
+				"phone": null,
+				"email": "maillonsdurhone@gmail.com",
+				"website": "https://maillonsdurhone.fr/",
+				"clavetteUrl": "https://clavettelyonnaise.org/les-maillons-du-rhone/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					5.012716,
+					45.77015
+				]
+			},
+			"properties": {
+				"id": "les-ptits-velos",
+				"name": "Les P’tits vélos",
+				"address": "29 rue Jean Jaurès, Meyzieu",
+				"hours": "Mercredi : 14h-18h\nVendredi : 14h-18h\nCertains samedis et dimanches de 10h à 12h30 (voir agenda sur le site internet)",
+				"phone": "06 31 05 44 24",
+				"email": "contact@lesptitsvelos.fr",
+				"website": "https://lesptitsvelos.fr/",
+				"clavetteUrl": "https://clavettelyonnaise.org/les-ptits-velos/",
+				"mixiteChoisie": false,
+				"membership": "Adhésion annuelle par famille : 15€ \"standard\", 20€ \"soutien\""
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.84378,
+					45.764745
+				]
+			},
+			"properties": {
+				"id": "letablicyclette",
+				"name": "L’Etablicyclette",
+				"address": "57 rue Pierre Corneille, Lyon 6",
+				"hours": "Lundi : 14H – 19H\nMardi : 11H – 19H\nMercredi : 11H – 19H\nJeudi : 14H – 19H\nVendredi : 11H – 19H\nSamedi : 10H30 – 18H",
+				"phone": "04 78 26 89 72",
+				"email": "contact@etablicyclette.fr",
+				"website": "https://www.etablicyclette.fr/",
+				"clavetteUrl": "https://clavettelyonnaise.org/letablicyclette/",
+				"mixiteChoisie": true,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.775405,
+					45.75399
+				]
+			},
+			"properties": {
+				"id": "mjc-tassin",
+				"name": "MJC Tassin",
+				"address": "142 rue Joliot Curie, à Tassin-la-Demi-Lune",
+				"hours": null,
+				"phone": "04 78 34 28 78",
+				"email": "pedale_repare@mjc-tassin.org",
+				"website": "https://mjc-tassin.org/atelier-autoreparation-velo/",
+				"clavetteUrl": "https://clavettelyonnaise.org/mjc-tassin/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.794774,
+					45.785361
+				]
+			},
+			"properties": {
+				"id": "recyclerie-sportive-duchere",
+				"name": "Recyclerie Sportive Duchère",
+				"address": "6 avenue du plateau, Lyon 9",
+				"hours": "Mercredi : 15H – 19H\nSamedi : 14H – 18H",
+				"phone": "06 63 94 89 55",
+				"email": "lyon@recyclerie-sportive.org",
+				"website": "https://recyclerie-sportive.org/",
+				"clavetteUrl": "https://clavettelyonnaise.org/recyclerie-sportive-duchere/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.887993,
+					45.749633
+				]
+			},
+			"properties": {
+				"id": "repare-ton-velo",
+				"name": "Répare ton vélo",
+				"address": "Conciergerie Montchat, 46 rue Charles Richard, Lyon 3",
+				"hours": "Vendredi : 18h - 20h",
+				"phone": null,
+				"email": "velo@conciergeriemontchat.fr",
+				"website": "https://www.facebook.com/p/Atelier-Repare-ton-v%C3%A9lo--100083099362504/",
+				"clavetteUrl": null,
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.823835,
+					45.741098
+				]
+			},
+			"properties": {
+				"id": "roue-libre",
+				"name": "Roue libre",
+				"address": "36 quai Perrache, Lyon 2",
+				"hours": "Mercredi : 15H – 18H\nSamedi : 15H – 18H",
+				"phone": "04 78 38 49 69",
+				"email": "contact@mjc-confluence.fr",
+				"website": "http://www.mjc-confluence.fr/VIE-ASSOCIATIVE/ROUE-LIBRE",
+				"clavetteUrl": "https://clavettelyonnaise.org/roue-libre/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		},
+		{
+			"type": "Feature",
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					4.82361,
+					45.704021
+				]
+			},
+			"properties": {
+				"id": "tricycles",
+				"name": "Tricycles",
+				"address": "9 place Jaurès, Pierre-Bénite",
+				"hours": "(hors vacances scolaires et hiver)\nMercredi : 18H – 20H\nDimanche : 10h – 12h",
+				"phone": "06 67 85 63 94",
+				"email": "ateliervelopierrebenite@gmail.com",
+				"website": "https://www.facebook.com/people/Atelier-V%C3%A9lo-de-Pierre-B%C3%A9nite/100082136922856/",
+				"clavetteUrl": "https://clavettelyonnaise.org/tricycles/",
+				"mixiteChoisie": false,
+				"membership": null
+			}
+		}
+	]
+}
