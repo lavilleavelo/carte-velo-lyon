@@ -7,7 +7,7 @@
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
-	import TclLineSelect from '$lib/components/tcl/TclLineSelect.svelte';
+	import TclLinePicker from '$lib/components/tcl/TclLinePicker.svelte';
 	import TclStopDelayDetail from '$lib/components/tcl/TclStopDelayDetail.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
@@ -20,7 +20,7 @@
 	import Play from '@lucide/svelte/icons/play';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { browser } from '$app/environment';
-	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
@@ -229,6 +229,15 @@
 		return BOAT_LINES.includes(line) ? 'Navigône' : line;
 	}
 
+	function lineParams(current: URLSearchParams, wanted: string[] | null): URLSearchParams {
+		const params = new URLSearchParams(current);
+		params.delete('ligne');
+		for (const line of wanted ?? []) {
+			params.append('ligne', line);
+		}
+		return params;
+	}
+
 	const requested = readLiveSearch(page.url.searchParams);
 
 	function dayOf(state: LiveUrlState): string | null {
@@ -259,6 +268,7 @@
 	let selection = $state<{ id: string; line: string } | null>(requested.vehicle);
 	let hoverId = $state<string | null>(null);
 	let hoverShapeLine = $state<string | null>(null);
+	let lines = $state<string[] | null>(untrack(() => (data.lines ? [...data.lines] : null)));
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
 	let metroTraces = $state(requested.metroTraces);
@@ -302,11 +312,11 @@
 	const hour = $derived(Math.floor(minute / 60));
 	const hourKey = $derived(day ? `${day}|${hour}` : null);
 	const hourEntry = $derived(hourKey ? frames.get(hourKey) : undefined);
-	const lineFilter = $derived(data.lines ? new Set(data.lines) : null);
+	const lineFilter = $derived(lines ? new Set(lines) : null);
 	const coarseNow = $derived(Math.floor(now / 5_000) * 5_000);
 	const address = $derived(
 		page.url.pathname +
-			liveSearch(page.url.searchParams, {
+			liveSearch(lineParams(page.url.searchParams, lines), {
 				stop: stopId,
 				delay: openDelay,
 				vehicle: selection,
@@ -734,11 +744,7 @@
 	});
 
 	const shapeLines = $derived(
-		selection
-			? [selection.line]
-			: data.lines && data.lines.length <= MAX_SHAPE_LINES
-				? data.lines
-				: [],
+		selection ? [selection.line] : lines && lines.length <= MAX_SHAPE_LINES ? lines : [],
 	);
 
 	$effect(() => {
@@ -949,6 +955,7 @@
 		minute = minuteOf(state);
 		colorMode = state.colorMode;
 		motion = state.motion;
+		lines = data.lines ? [...data.lines] : null;
 		hiddenKinds = kindsOf(state);
 		tracedKinds = tracesOf(state);
 		metroTraces = state.metroTraces;
@@ -1030,34 +1037,24 @@
 			: [...tracedKinds, key];
 	}
 
-	function filteredTo(lines: string[]): boolean {
+	function filteredTo(wanted: string[]): boolean {
 		return (
-			data.lines !== null &&
-			data.lines.length === new Set(lines).size &&
-			lines.every((line) => data.lines?.includes(line))
+			lines !== null &&
+			lines.length === new Set(wanted).size &&
+			wanted.every((line) => lines?.includes(line))
 		);
 	}
 
-	function filterLines(lines: string[] | null) {
-		if (selection && lines && !lines.includes(selection.line)) {
+	function filterLines(next: string[] | null) {
+		if (selection && next && !next.includes(selection.line)) {
 			selection = null;
 		}
-		const url = new URL(address, location.origin);
-		url.searchParams.delete('ligne');
-		for (const line of lines ?? []) {
-			url.searchParams.append('ligne', line);
-		}
-		goto(`${resolve('/suivi-retard-tcl/direct')}${url.search}${url.hash}`, {
-			noScroll: true,
-			keepFocus: true,
-		});
+		lines = next && next.length > 0 ? next : null;
 	}
 
 	function showEverything() {
 		hiddenKinds = [];
-		if (data.lines) {
-			goto(resolve('/suivi-retard-tcl/direct'), { noScroll: true });
-		}
+		lines = null;
 	}
 </script>
 
@@ -1138,13 +1135,13 @@
 		</p>
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">Lignes</h2>
-			<form method="get" data-sveltekit-noscroll data-sveltekit-keepfocus>
-				<TclLineSelect
-					groups={data.groups}
-					grenette={data.grenette}
-					selected={data.lines === null ? null : [...data.lines]}
-				/>
-			</form>
+			<TclLinePicker
+				groups={data.groups}
+				grenette={data.grenette}
+				selected={lines}
+				{colors}
+				onChange={filterLines}
+			/>
 			{#if kinds.length > 1}
 				<div
 					class="mt-2 flex flex-wrap items-center gap-1.5"
@@ -1383,7 +1380,7 @@
 				{network}
 				stops={allStops}
 				trafficControls={signage ? trafficControls : null}
-				trafficLines={selection ? [selection.line] : data.lines}
+				trafficLines={selection ? [selection.line] : lines}
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}
 				nextStop={nextStopMark}
