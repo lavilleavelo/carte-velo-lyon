@@ -186,6 +186,8 @@
 	const FOLLOW_S = 12;
 	const MIN_FOLLOW_MS = 16;
 	const MAX_FOLLOW_MS = 45;
+	const LAG_BOOST = 0.5;
+	const LAG_BOOST_M = 40;
 	const BACK_MS = 8;
 	const TELEPORT_M = 1_500;
 	const STOP_MARGIN_M = 15;
@@ -781,12 +783,20 @@
 				const from = track.s ?? target;
 				let along = target;
 				if (pause <= RESUME_MS) {
-					const fastest = Math.min(MAX_FOLLOW_MS, Math.max(MIN_FOLLOW_MS, 1.5 * track.speed + 4));
+					const lag = track.fixS - from;
+					const hurry =
+						lag * (target - from) > 0
+							? 1 + LAG_BOOST * Math.min(1, Math.abs(lag) / LAG_BOOST_M)
+							: 1;
+					const fastest = Math.min(
+						MAX_FOLLOW_MS,
+						hurry * Math.max(MIN_FOLLOW_MS, 1.5 * track.speed + 4),
+					);
 					const rate = Math.max(
-						track.speed > 0 ? 0 : -BACK_MS,
+						track.speed > 0 ? 0 : -BACK_MS * hurry,
 						Math.min(
 							fastest,
-							(held ? 0 : cruise(track.speed, elapsed)) + (target - from) / FOLLOW_S,
+							(held ? 0 : cruise(track.speed, elapsed)) + (hurry * (target - from)) / FOLLOW_S,
 						),
 					);
 					along = from + (rate * pause) / 1000;
