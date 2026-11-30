@@ -315,7 +315,7 @@
 		],
 	] as maplibregl.ExpressionSpecification;
 
-	const mapStyleState = createMapStyleState('positron');
+	const mapStyleState = createMapStyleState('cyclopolis');
 	const baseLabels = $derived.by(() => {
 		const supported = STYLE_LABEL_SUPPORT[mapStyleState.mapStyle];
 		return {
