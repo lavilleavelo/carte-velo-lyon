@@ -932,6 +932,7 @@
 					groups={report.groups}
 					grenette={report.grenette}
 					selected={report.selection.lines === null ? null : [...report.selection.lines]}
+					colors={data.colors}
 					grenetteOnly={view === 'grenette'}
 				/>
 				{#if report.selection.lines !== null && view !== 'grenette'}
