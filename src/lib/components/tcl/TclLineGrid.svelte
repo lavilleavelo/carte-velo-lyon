@@ -22,6 +22,7 @@
 		input?: HTMLInputElement | null;
 		top?: Snippet;
 		scroll?: boolean;
+		onSearchFocus?: () => void;
 	}
 
 	let {
@@ -32,6 +33,7 @@
 		input = $bindable(null),
 		top,
 		scroll = false,
+		onSearchFocus,
 	}: Props = $props();
 
 	const FALLBACK = { color: '#6b7280', text: '#ffffff' };
@@ -56,7 +58,9 @@
 		const matches = visibleGroups.flatMap((group) => group.lines);
 		const target = matches.find((line) => line === needle) ?? matches[0];
 		if (needle && target) {
-			onToggle(target);
+			if (!selected?.includes(target)) {
+				onToggle(target);
+			}
 			query = '';
 		}
 	}
@@ -75,6 +79,7 @@
 			autocomplete="off"
 			enterkeyhint="done"
 			onkeydown={onSearchKey}
+			onfocus={onSearchFocus}
 		/>
 	</label>
 	<div class={['space-y-3 p-2.5', scroll && 'min-h-0 flex-1 overflow-y-auto overscroll-contain']}>

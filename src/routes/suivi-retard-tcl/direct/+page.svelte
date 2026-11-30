@@ -230,6 +230,23 @@
 		return BOAT_LINES.includes(line) ? 'Navigône' : line;
 	}
 
+	function readLines(params: URLSearchParams): string[] | null {
+		const codes = [
+			...new Set(
+				params
+					.getAll('ligne')
+					.flatMap((value) => value.split(','))
+					.map((value) => value.trim().toUpperCase())
+					.filter((value) => /^[A-Z0-9]+$/.test(value)),
+			),
+		];
+		if (codes.length === 0 || codes.includes('RESEAU')) {
+			return null;
+		}
+		const picked = codes.filter((code) => code !== 'GRENETTE');
+		return picked.length > 0 ? picked : [...data.grenette];
+	}
+
 	function lineParams(current: URLSearchParams, wanted: string[] | null): URLSearchParams {
 		const params = new URLSearchParams(current);
 		params.delete('ligne');
@@ -269,6 +286,7 @@
 	let selection = $state<{ id: string; line: string } | null>(requested.vehicle);
 	let hoverId = $state<string | null>(null);
 	let hoverShapeLine = $state<string | null>(null);
+	let drawer = $state<MobileDrawer | null>(null);
 	let lines = $state<string[] | null>(untrack(() => (data.lines ? [...data.lines] : null)));
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
@@ -584,8 +602,15 @@
 			? lines.map(lineLabel).join(', ')
 			: `${lines.slice(0, 2).map(lineLabel).join(', ')} +${lines.length - 2}`;
 	});
-	const hiddenLabels = $derived(
-		KINDS.filter((kind) => hiddenKinds.includes(kind.key)).map((kind) => kind.label),
+	const filterParts = $derived([
+		...(lineSummary === null ? [] : [{ text: lineSummary, struck: false }]),
+		...KINDS.filter((kind) => hiddenKinds.includes(kind.key)).map((kind) => ({
+			text: kind.label,
+			struck: true,
+		})),
+	]);
+	const filterLabel = $derived(
+		filterParts.map((part) => (part.struck ? `sans ${part.text}` : part.text)).join(', '),
 	);
 
 	const selected = $derived(
@@ -963,7 +988,8 @@
 	}
 
 	function restore() {
-		const state = readLiveSearch(new URLSearchParams(location.search));
+		const params = new URLSearchParams(location.search);
+		const state = readLiveSearch(params);
 		mode = dayOf(state) === null ? 'live' : 'replay';
 		replaySeen ||= mode === 'replay';
 		playing = false;
@@ -971,7 +997,7 @@
 		minute = minuteOf(state);
 		colorMode = state.colorMode;
 		motion = state.motion;
-		lines = data.lines ? [...data.lines] : null;
+		lines = readLines(params);
 		hiddenKinds = kindsOf(state);
 		tracedKinds = tracesOf(state);
 		metroTraces = state.metroTraces;
@@ -1065,6 +1091,8 @@
 		if (selection && next && !next.includes(selection.line)) {
 			selection = null;
 		}
+		const added = (next ?? []).filter((line) => !lines?.includes(line));
+		hiddenKinds = hiddenKinds.filter((key) => !added.some((line) => kindOf(line) === key));
 		lines = next && next.length > 0 ? next : null;
 	}
 
@@ -1141,7 +1169,7 @@
 	{/if}
 {/snippet}
 
-{#snippet filters()}
+{#snippet filters(inDrawer: boolean)}
 	<div class="space-y-5">
 		<p class="text-sm">
 			<a
@@ -1157,12 +1185,14 @@
 				selected={lines}
 				{colors}
 				onChange={filterLines}
+				onSearchFocus={inDrawer ? () => drawer?.snapTo(Number.MAX_SAFE_INTEGER) : undefined}
 			/>
 			{#if kinds.length > 1}
+				<h3 class="mt-3 mb-1.5 text-xs font-medium text-gray-500">Types de véhicules</h3>
 				<div
-					class="mt-2 flex flex-wrap items-center gap-1.5"
+					class="flex flex-wrap items-center gap-1.5"
 					role="group"
-					aria-label="Types de lignes"
+					aria-label="Types de véhicules"
 				>
 					{#each kinds as kind (kind.key)}
 						{@const active = !hiddenKinds.includes(kind.key)}
@@ -1436,26 +1466,31 @@
 									: 'bg-amber-500',
 							]}
 						></span>
-						{liveCount} véhicule{liveCount > 1 ? 's' : ''} en direct
+						<span>
+							{liveCount}
+							<span class={filterParts.length > 0 ? 'max-sm:hidden' : undefined}
+								>véhicule{liveCount > 1 ? 's' : ''}</span
+							>
+							en direct
+						</span>
 					{:else}
 						{replayStatus ??
 							`${shown.length} véhicule${shown.length > 1 ? 's' : ''} à ${minuteLabel(minute)}`}
 					{/if}
 				</div>
-				{#if lineSummary !== null || hiddenLabels.length > 0}
+				{#if filterParts.length > 0}
 					<button
 						type="button"
 						class="pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/95 py-1.5 pr-2 pl-2.5 text-xs font-medium text-brand-navy shadow ring-1 ring-brand-navy/25 hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none pointer-coarse:py-2"
 						title="Retirer les filtres et afficher tous les véhicules"
-						aria-label="Retirer les filtres et afficher tous les véhicules"
+						aria-label={`Filtre : ${filterLabel}. Tout afficher`}
 						onclick={showEverything}
 					>
 						<Funnel class="size-3.5 shrink-0" />
 						<span class="truncate">
-							{#if lineSummary !== null}{lineSummary}{/if}
-							{#each hiddenLabels as label, index (label)}
-								{#if lineSummary !== null || index > 0},{/if}
-								<span class="line-through opacity-70">{label}</span>
+							{#each filterParts as part, index (part.text)}
+								<span class={part.struck ? 'line-through opacity-70' : undefined}>{part.text}</span
+								>{index < filterParts.length - 1 ? ', ' : ''}
 							{/each}
 						</span>
 						<X class="size-3.5 shrink-0" />
@@ -1824,13 +1859,14 @@
 				{@render primary()}
 			</div>
 			<div class="min-h-0 flex-1 overflow-y-auto p-3">
-				{@render filters()}
+				{@render filters(false)}
 			</div>
 		</aside>
 	{/if}
 
 	<div class="md:hidden">
 		<MobileDrawer
+			bind:this={drawer}
 			open={true}
 			peek
 			dismissible={false}
@@ -1845,7 +1881,7 @@
 				</div>
 			{/snippet}
 			<div class="px-2 pt-1">
-				{@render filters()}
+				{@render filters(true)}
 			</div>
 		</MobileDrawer>
 	</div>

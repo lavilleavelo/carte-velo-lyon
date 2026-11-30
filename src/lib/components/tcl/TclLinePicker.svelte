@@ -10,9 +10,10 @@
 		selected: string[] | null;
 		colors: Record<string, { color: string; text: string } | undefined>;
 		onChange: (lines: string[] | null) => void;
+		onSearchFocus?: () => void;
 	}
 
-	let { groups, grenette, selected, colors, onChange }: Props = $props();
+	let { groups, grenette, selected, colors, onChange, onSearchFocus }: Props = $props();
 
 	const FALLBACK = { color: '#6b7280', text: '#ffffff' };
 	const pickerId = $props.id();
@@ -78,6 +79,12 @@
 			onclick={toggleOpen}
 		>
 			Choisir des lignes
+			{#if custom}
+				<span
+					class="rounded-full bg-brand-navy px-1.5 text-xs leading-5 font-semibold text-white tabular-nums"
+					>{selected?.length}</span
+				>
+			{/if}
 			<ChevronDown class={`size-4 transition-transform ${open ? 'rotate-180' : ''}`} />
 		</button>
 	</div>
@@ -106,7 +113,7 @@
 
 	{#if open}
 		<div id={pickerId} class="rounded-lg border border-gray-200 bg-white">
-			<TclLineGrid {groups} {selected} {colors} onToggle={toggle} bind:input />
+			<TclLineGrid {groups} {selected} {colors} onToggle={toggle} {onSearchFocus} bind:input />
 		</div>
 	{/if}
 </div>
