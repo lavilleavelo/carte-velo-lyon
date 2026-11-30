@@ -1,4 +1,5 @@
 import { getTclDb } from './db';
+import { getGtfsStatus } from './gtfs';
 import { lineName } from './lineNames';
 
 const WFS_URL = 'https://data.grandlyon.com/geoserver/sytral/ows';
@@ -17,6 +18,7 @@ const MAX_LINES = 300;
 const KNOWN_TTL_MS = 60 * 60 * 1000;
 const JOIN_M = 30;
 const TOLERANCE_M = 3;
+const STOP_REACH_M = 60;
 const LAT0 = 45.76;
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((LAT0 * Math.PI) / 180);
@@ -27,7 +29,14 @@ export type TracePath = { d: 'outbound' | 'inbound' | 'any'; p: number[] };
 
 export type LineStops = { outbound: number[]; inbound: number[] };
 
+type Side = 'outbound' | 'inbound';
+
+const SIDES: Side[] = ['outbound', 'inbound'];
+const OPPOSITE: Record<Side, Side> = { outbound: 'inbound', inbound: 'outbound' };
+
 let lastFailureAt = 0;
+let sampleTrips: { version: string; byLine: Map<string, Record<Side, number[]>> } | null = null;
+const orientedCache = new Map<string, { key: string; paths: TracePath[] }>();
 let known: { at: number; lines: Set<string>; stops: Map<string, LineStops> } | null = null;
 let queue: Promise<void> = Promise.resolve();
 
@@ -122,6 +131,159 @@ function encode(points: Position[]): number[] {
 		previousLat = scaledLat;
 	}
 	return encoded;
+}
+
+function decode(encoded: number[]): Position[] {
+	const points: Position[] = [];
+	let lon = 0;
+	let lat = 0;
+	for (let index = 0; index + 1 < encoded.length; index += 2) {
+		lon += encoded[index];
+		lat += encoded[index + 1];
+		points.push([lon / 1e5, lat / 1e5]);
+	}
+	return points;
+}
+
+function stopSequences(line: string): Record<Side, Position[][]> {
+	const db = getTclDb();
+	const version = getGtfsStatus().importedAt ?? '';
+	if (!sampleTrips || sampleTrips.version !== version) {
+		const byLine = new Map<string, Record<Side, number[]>>();
+		const rows = db
+			.prepare(
+				'SELECT line, direction, MIN(id) AS low, MAX(id) AS high FROM gtfs_trips GROUP BY line, direction',
+			)
+			.all() as { line: string; direction: string; low: number; high: number }[];
+		for (const row of rows) {
+			if (row.direction !== 'outbound' && row.direction !== 'inbound') {
+				continue;
+			}
+			const trips = byLine.get(row.line) ?? { outbound: [], inbound: [] };
+			trips[row.direction] = [...new Set([row.low, row.high])];
+			byLine.set(row.line, trips);
+		}
+		sampleTrips = { version, byLine };
+	}
+	const trips = sampleTrips.byLine.get(line) ?? sampleTrips.byLine.get(lineName(line));
+	const stops = db.prepare(
+		`SELECT s.lon, s.lat FROM gtfs_stop_times st JOIN gtfs_stops s ON s.id = st.stop_id
+		 WHERE st.trip = ? ORDER BY st.seq`,
+	);
+	const read = (side: Side) =>
+		(trips?.[side] ?? []).map((trip) =>
+			(stops.all(trip) as { lon: number; lat: number }[]).map(
+				(row): Position => [row.lon, row.lat],
+			),
+		);
+	return { outbound: read('outbound'), inbound: read('inbound') };
+}
+
+function fit(points: Position[], sequences: Position[][]): { score: number; gap: number } {
+	const x = points.map(([lon]) => lon * METERS_PER_DEGREE * LON_SCALE);
+	const y = points.map(([, lat]) => lat * METERS_PER_DEGREE);
+	const cum = [0];
+	for (let index = 1; index < points.length; index++) {
+		cum.push(cum[index - 1] + Math.hypot(x[index] - x[index - 1], y[index] - y[index - 1]));
+	}
+	let score = 0;
+	let total = 0;
+	let count = 0;
+	for (const sequence of sequences) {
+		let previous: number | null = null;
+		for (const [lon, lat] of sequence) {
+			const px = lon * METERS_PER_DEGREE * LON_SCALE;
+			const py = lat * METERS_PER_DEGREE;
+			let along = 0;
+			let nearest = Infinity;
+			for (let index = 1; index < points.length; index++) {
+				const dx = x[index] - x[index - 1];
+				const dy = y[index] - y[index - 1];
+				const span = dx * dx + dy * dy;
+				const ratio =
+					span === 0
+						? 0
+						: Math.min(
+								1,
+								Math.max(0, ((px - x[index - 1]) * dx + (py - y[index - 1]) * dy) / span),
+							);
+				const distance = Math.hypot(
+					px - (x[index - 1] + dx * ratio),
+					py - (y[index - 1] + dy * ratio),
+				);
+				if (distance < nearest) {
+					nearest = distance;
+					along = cum[index - 1] + Math.sqrt(span) * ratio;
+				}
+			}
+			if (nearest > STOP_REACH_M) {
+				continue;
+			}
+			if (previous !== null) {
+				score += Math.sign(along - previous);
+			}
+			previous = along;
+			total += nearest;
+			count += 1;
+		}
+	}
+	return { score, gap: count > 0 ? total / count : Infinity };
+}
+
+function orient(line: string, paths: TracePath[]): TracePath[] {
+	const sequences = stopSequences(line);
+	if (sequences.outbound.length + sequences.inbound.length === 0) {
+		return paths;
+	}
+	const traces = paths.map((path) => {
+		const points = decode(path.p);
+		const fits = {
+			outbound: fit(points, sequences.outbound),
+			inbound: fit(points, sequences.inbound),
+		};
+		const score = fits.outbound.score - fits.inbound.score;
+		const runs: Side | null = score > 0 ? 'outbound' : score < 0 ? 'inbound' : null;
+		const backward = path.d !== 'any' && runs === OPPOSITE[path.d];
+		const mislabelled = backward && fits[path.d as Side].gap > fits[OPPOSITE[path.d as Side]].gap;
+		return { path, points, runs, backward, mislabelled };
+	});
+	const backward = traces.filter((trace) => trace.backward);
+	const swapped =
+		backward.every((trace) => trace.mislabelled) &&
+		SIDES.every((side) => backward.some((trace) => trace.path.d === side));
+	const oriented = traces.map(
+		({ path, points, runs, backward }): TracePath & { runs: Side | null } =>
+			backward && !swapped
+				? { d: path.d, p: encode(points.reverse()), runs: OPPOSITE[runs as Side] }
+				: { ...path, runs },
+	);
+	for (const side of SIDES) {
+		if (oriented.some((trace) => trace.runs === side)) {
+			continue;
+		}
+		for (const trace of [...oriented]) {
+			if (trace.d === 'any' && trace.runs === OPPOSITE[side]) {
+				oriented.push({ d: 'any', p: encode(decode(trace.p).reverse()), runs: side });
+			}
+		}
+	}
+	return oriented.map(({ d, p }) => ({ d, p }));
+}
+
+function orientedPaths(row: { line: string; fetched_at: number; paths: string }): TracePath[] {
+	const key = `${row.fetched_at}|${getGtfsStatus().importedAt ?? ''}`;
+	const cached = orientedCache.get(row.line);
+	if (cached?.key === key) {
+		return cached.paths;
+	}
+	let paths = JSON.parse(row.paths) as TracePath[];
+	try {
+		paths = orient(row.line, paths);
+	} catch (error) {
+		console.error('[tcl] traces orientation failed:', error);
+	}
+	orientedCache.set(row.line, { key, paths });
+	return paths;
 }
 
 async function download(layer: string, lines: string[]): Promise<Map<string, TracePath[]>> {
@@ -278,5 +440,5 @@ export async function lineTraces(lines: string[]): Promise<Record<string, TraceP
 		await queue;
 		rows = read();
 	}
-	return Object.fromEntries(rows.map((row) => [row.line, JSON.parse(row.paths) as TracePath[]]));
+	return Object.fromEntries(rows.map((row) => [row.line, orientedPaths(row)]));
 }
