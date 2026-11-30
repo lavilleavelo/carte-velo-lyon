@@ -25,6 +25,14 @@ type SiteItem = { site_name: string; lat: number | null; lon: number | null };
 
 type ChannelItem = { channel_id: string; mobility_type: string; started_at: string | null };
 
+type ChannelLabelItem = {
+	channel_id: string;
+	provider_direction_name: string | null;
+	provider_direction_code: string | null;
+};
+
+export type FlowLabel = { name: string | null; direction: string | null };
+
 type MeasureItem = { channel_id: string; start_datetime: string; count: number | null };
 
 function fetchSiteRows<T>(layer: string, siteId: number): Promise<Rows<T>> {
@@ -67,6 +75,23 @@ export async function fetchGrandLyonCounter(siteId: number): Promise<GrandLyonCo
 				.flatMap((channel) => (channel.started_at ? [channel.started_at.slice(0, 10)] : []))
 				.sort()[0] ?? null,
 	};
+}
+
+// The Eco-Counter flows are published as channels by the Grand Lyon, under the same ids
+export async function fetchGrandLyonFlowLabels(): Promise<Map<number, FlowLabel>> {
+	const params = new URLSearchParams({ maxfeatures: '-1', start: '1' });
+	const { values } = await fetchJson<Rows<ChannelLabelItem>>(
+		`${RDATA_URL}.pvocomptagechannel/all.json?${params}`,
+	);
+	return new Map(
+		values.map((channel) => [
+			Number(channel.channel_id),
+			{
+				name: channel.provider_direction_name?.trim() || null,
+				direction: channel.provider_direction_code?.trim() || null,
+			},
+		]),
+	);
 }
 
 export async function fetchGrandLyonMeasures(

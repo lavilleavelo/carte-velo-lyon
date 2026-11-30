@@ -26,11 +26,23 @@ const SCHEMA = `
 	) WITHOUT ROWID;
 
 	-- Eco-Counter flows of each counter. practice: 2 for bikes, 13 for e-scooters
+	-- name, direction: label and direction code (IN, OUT) of the Grand Lyon channel of the flow
 	CREATE TABLE IF NOT EXISTS counter_flows (
 		id_pdc INTEGER NOT NULL,
 		flow_id INTEGER NOT NULL,
 		practice INTEGER NOT NULL,
+		name TEXT,
+		direction TEXT,
 		PRIMARY KEY (id_pdc, flow_id)
+	) WITHOUT ROWID;
+
+	-- Daily counts of each flow, their sum is counter_days.total
+	CREATE TABLE IF NOT EXISTS counter_flow_days (
+		id_pdc INTEGER NOT NULL,
+		flow_id INTEGER NOT NULL,
+		day TEXT NOT NULL,
+		total INTEGER NOT NULL,
+		PRIMARY KEY (id_pdc, flow_id, day)
 	) WITHOUT ROWID;
 
 	-- Daily counts of the e-scooter flows, already included in counter_days.total
@@ -93,6 +105,11 @@ export function getCountersDb(): DatabaseSync {
 		const columns = db.prepare('PRAGMA table_info(counters)').all() as { name: string }[];
 		if (!columns.some((column) => column.name === 'source')) {
 			db.exec(`ALTER TABLE counters ADD COLUMN source TEXT NOT NULL DEFAULT 'eco-counter'`);
+		}
+		const flowColumns = db.prepare('PRAGMA table_info(counter_flows)').all() as { name: string }[];
+		if (!flowColumns.some((column) => column.name === 'name')) {
+			db.exec('ALTER TABLE counter_flows ADD COLUMN name TEXT');
+			db.exec('ALTER TABLE counter_flows ADD COLUMN direction TEXT');
 		}
 	}
 	return db;

@@ -5,8 +5,10 @@ import { getCountersDb, transaction } from './db';
 import { fetchEcoCounters, fetchEcoCounts, SCOOTER_PRACTICE, type EcoCounter } from './ecoCounter';
 import {
 	fetchGrandLyonCounter,
+	fetchGrandLyonFlowLabels,
 	fetchGrandLyonMeasures,
 	groupHours,
+	type FlowLabel,
 	type GrandLyonCounter,
 } from './grandLyon';
 import { syncCounterPhotos } from './photos';
@@ -81,6 +83,7 @@ async function syncCounter(counter: EcoCounter, today: string): Promise<void> {
 	});
 
 	await syncScooterDays(counter, today);
+	await syncFlowDays(counter, today);
 
 	const { lastHourlyDay, firstDay } = db
 		.prepare(
@@ -155,6 +158,34 @@ async function syncScooterDays(counter: EcoCounter, today: string): Promise<void
 	});
 }
 
+const UPSERT_FLOW_DAY = `
+	INSERT INTO counter_flow_days (id_pdc, flow_id, day, total) VALUES (?, ?, ?, ?)
+	ON CONFLICT (id_pdc, flow_id, day) DO UPDATE SET total = excluded.total
+`;
+
+// Tells which sensors of a counter stopped transmitting
+async function syncFlowDays(counter: EcoCounter, today: string): Promise<void> {
+	const db = getCountersDb();
+	const selectLastDay = db.prepare(
+		'SELECT MAX(day) AS lastDay FROM counter_flow_days WHERE id_pdc = ? AND flow_id = ?',
+	);
+	const upsert = db.prepare(UPSERT_FLOW_DAY);
+	for (const flow of counter.flows) {
+		const { lastDay } = selectLastDay.get(counter.idPdc, flow.id) as { lastDay: string | null };
+		const rows = await fetchEcoCounts(
+			{ idPdc: counter.idPdc, flowIds: String(flow.id) },
+			'day',
+			lastDay ? addDays(lastDay, -OVERLAP_DAYS) : HISTORY_START,
+			today,
+		);
+		transaction(db, () => {
+			for (const [day, count] of rows) {
+				upsert.run(counter.idPdc, flow.id, day, count);
+			}
+		});
+	}
+}
+
 async function fetchGrandLyonCounters(ecoCounters: EcoCounter[]): Promise<GrandLyonCounter[]> {
 	const { velo } = await getCachedCountersData();
 	const ecoIds = new Set(ecoCounters.map((counter) => counter.idPdc));
@@ -182,8 +213,14 @@ async function syncGrandLyonCounter(counter: GrandLyonCounter, today: string): P
 		INSERT INTO counter_scooter_days (id_pdc, day, total) VALUES (?, ?, ?)
 		ON CONFLICT (id_pdc, day) DO UPDATE SET total = excluded.total
 	`);
+	const upsertFlowDay = db.prepare(UPSERT_FLOW_DAY);
 
-	const start = lastDay ? addDays(lastDay, -OVERLAP_DAYS) : (counter.firstDay ?? HISTORY_START);
+	// Counters synced before the flows were stored get their whole history again
+	const { flowDays } = db
+		.prepare('SELECT COUNT(*) AS flowDays FROM counter_flow_days WHERE id_pdc = ?')
+		.get(counter.idPdc) as { flowDays: number };
+	const start =
+		lastDay && flowDays > 0 ? addDays(lastDay, -OVERLAP_DAYS) : (counter.firstDay ?? HISTORY_START);
 	for (let from = start; from < today; from = addDays(from, HOURLY_CHUNK_DAYS)) {
 		const chunkEnd = addDays(from, HOURLY_CHUNK_DAYS);
 		const measures = await fetchGrandLyonMeasures(
@@ -203,6 +240,11 @@ async function syncGrandLyonCounter(counter: GrandLyonCounter, today: string): P
 			}
 			for (const [day, hours] of scooterDays) {
 				upsertScooterDay.run(counter.idPdc, day, sumHours(hours));
+			}
+			for (const [channelId, channelMeasures] of Map.groupBy(measures, (m) => m.channelId)) {
+				for (const [day, hours] of groupHours(channelMeasures)) {
+					upsertFlowDay.run(counter.idPdc, channelId, day, sumHours(hours));
+				}
 			}
 		});
 	}
@@ -244,6 +286,19 @@ async function syncSchoolHolidays(): Promise<void> {
 	});
 }
 
+// Keeps the previous labels when the Grand Lyon API is unavailable
+async function fetchFlowLabels(): Promise<Map<number, FlowLabel>> {
+	try {
+		return await fetchGrandLyonFlowLabels();
+	} catch (error) {
+		console.error('[counters] flow labels fetch failed:', error);
+		const rows = getCountersDb()
+			.prepare('SELECT flow_id, name, direction FROM counter_flows')
+			.all() as { flow_id: number; name: string | null; direction: string | null }[];
+		return new Map(rows.map((row) => [row.flow_id, { name: row.name, direction: row.direction }]));
+	}
+}
+
 async function runSync(): Promise<void> {
 	const startedAt = Date.now();
 	const db = getCountersDb();
@@ -279,9 +334,10 @@ async function runSync(): Promise<void> {
 			name = excluded.name, flow_ids = excluded.flow_ids, lat = excluded.lat, lon = excluded.lon,
 			source = excluded.source
 	`);
+	const flowLabels = await fetchFlowLabels();
 	const deleteFlows = db.prepare('DELETE FROM counter_flows WHERE id_pdc = ?');
 	const insertFlow = db.prepare(
-		'INSERT INTO counter_flows (id_pdc, flow_id, practice) VALUES (?, ?, ?)',
+		'INSERT INTO counter_flows (id_pdc, flow_id, practice, name, direction) VALUES (?, ?, ?, ?, ?)',
 	);
 	transaction(db, () => {
 		for (const counter of counters) {
@@ -295,7 +351,14 @@ async function runSync(): Promise<void> {
 			);
 			deleteFlows.run(counter.idPdc);
 			for (const flow of counter.flows) {
-				insertFlow.run(counter.idPdc, flow.id, flow.practice);
+				const label = flowLabels.get(flow.id);
+				insertFlow.run(
+					counter.idPdc,
+					flow.id,
+					flow.practice,
+					label?.name ?? null,
+					label?.direction ?? null,
+				);
 			}
 		}
 	});
