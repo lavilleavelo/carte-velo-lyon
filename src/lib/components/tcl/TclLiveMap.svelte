@@ -198,6 +198,7 @@
 	const THEORETICAL_GLIDE_MS = 1_000;
 	const THEORETICAL_MAX_M = 2_000;
 	const RAW_MARK_M = 12;
+	const RAW_LABEL_ZOOM = 16;
 	const DETAIL_ZOOM = untrack(() => detailZoom);
 	const OVERVIEW_ZOOM = Math.min(10, DETAIL_ZOOM - 1);
 	const STOPS_ZOOM = 14.5;
@@ -385,6 +386,22 @@
 		});
 	}
 
+	function fixImage(color: string) {
+		return canvasImage(48, (context) => {
+			context.beginPath();
+			context.moveTo(24, 7);
+			context.lineTo(41, 24);
+			context.lineTo(24, 41);
+			context.lineTo(7, 24);
+			context.closePath();
+			context.lineWidth = 7;
+			context.strokeStyle = '#ffffff';
+			context.stroke();
+			context.fillStyle = color;
+			context.fill();
+		});
+	}
+
 	function colorKey(color: string): string {
 		return color.replace(/[^0-9a-zA-Z]/g, '').toLowerCase();
 	}
@@ -510,6 +527,12 @@
 			}
 		}
 		return [...images].map(([id, image]) => ({ id, image }));
+	});
+
+	const fixImages = $derived.by(() => {
+		const color = browser && vehicles.find((vehicle) => vehicle.id === selectedId)?.color;
+		const image = color ? fixImage(color) : null;
+		return color && image ? [{ id: `tcl-live-fix-${colorKey(color)}`, image }] : [];
 	});
 
 	function ease(track: Track, now: number): number {
@@ -789,7 +812,7 @@
 					mark = [
 						{
 							type: 'Feature',
-							properties: { color: vehicle.color },
+							properties: { icon: `tcl-live-fix-${colorKey(vehicle.color)}` },
 							geometry: { type: 'Point', coordinates: [track.rawLon, track.rawLat] },
 						},
 					];
@@ -1279,6 +1302,9 @@
 	{#each orbitImages as item (item.id)}
 		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
 	{/each}
+	{#each fixImages as item (item.id)}
+		<Image id={item.id} image={item.image} options={{ pixelRatio: 2 }} />
+	{/each}
 	<GeoJSONSource id="tcl-live-network" data={networkData}>
 		<LineLayer
 			id="tcl-live-network-casing"
@@ -1603,15 +1629,21 @@
 		/>
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-raw-fix" data={rawFix}>
-		<CircleLayer
-			id="tcl-live-raw-fix-circle"
-			paint={{
-				'circle-radius': 5,
-				'circle-color': '#ffffff',
-				'circle-opacity': 0.9,
-				'circle-stroke-color': ['get', 'color'],
-				'circle-stroke-width': 2,
+		<SymbolLayer
+			id="tcl-live-raw-fix-icon"
+			layout={{
+				'icon-image': ['get', 'icon'],
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+				'text-field': ['step', ['zoom'], '', RAW_LABEL_ZOOM, 'Dernière position reçue'],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 11.5,
+				'text-anchor': 'top',
+				'text-offset': [0, 0.9],
+				'text-allow-overlap': true,
+				'text-ignore-placement': true,
 			}}
+			paint={{ 'text-color': '#374151', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-vehicles" data={geojson}>

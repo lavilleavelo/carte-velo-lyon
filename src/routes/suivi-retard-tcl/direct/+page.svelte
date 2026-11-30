@@ -1378,7 +1378,7 @@
 						sa ligne, à la vitesse mesurée entre ses derniers relevés, puis le rapproche sans à-coup
 						de chaque nouveau relevé. Il attend à l'arrêt suivant tant qu'aucun relevé ne confirme
 						qu'il l'a quitté. Le tracé est choisi d'après le cap transmis ; un véhicule à plus de 80
-						m du tracé reste à sa position transmise. À la sélection d'un véhicule, un cercle blanc
+						m du tracé reste à sa position transmise. À la sélection d'un véhicule, un losange
 						marque sa dernière position reçue.
 					</p>
 					<p>
@@ -1586,10 +1586,7 @@
 								{@const age = selected.age + (now - coarseNow) / 1000}
 								<span class="inline-flex items-center gap-1.5 text-xs text-gray-600">
 									<span
-										class={[
-											'size-2 rounded-full',
-											age < AGING_S ? 'bg-emerald-500' : 'bg-amber-500',
-										]}
+										class={['size-2 rotate-45', age < AGING_S ? 'bg-emerald-500' : 'bg-amber-500']}
 									></span>
 									Dernière position reçue il y a {ageLabel(age)}
 								</span>
