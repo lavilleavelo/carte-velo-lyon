@@ -18,6 +18,7 @@
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
+	import X from '@lucide/svelte/icons/x';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { browser } from '$app/environment';
 	import { afterNavigate, replaceState } from '$app/navigation';
@@ -571,6 +572,21 @@
 	);
 
 	const liveCount = $derived(shown.filter((vehicle) => !vehicle.theoretical).length);
+
+	const lineSummary = $derived.by(() => {
+		if (lines === null) {
+			return null;
+		}
+		if (lines.length === data.grenette.length && filteredTo(data.grenette)) {
+			return 'Rue Grenette';
+		}
+		return lines.length <= 3
+			? lines.map(lineLabel).join(', ')
+			: `${lines.slice(0, 2).map(lineLabel).join(', ')} +${lines.length - 2}`;
+	});
+	const hiddenLabels = $derived(
+		KINDS.filter((kind) => hiddenKinds.includes(kind.key)).map((kind) => kind.label),
+	);
 
 	const selected = $derived(
 		selection ? (shown.find((vehicle) => vehicle.id === selection?.id) ?? null) : null,
@@ -1404,25 +1420,46 @@
 		<div
 			class="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-1.5"
 		>
-			<div
-				class={[
-					'items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-gray-800 shadow',
-					mode === 'live' && (unreachable || feedAge === null) ? 'hidden' : 'inline-flex',
-				]}
-			>
-				{#if mode === 'live'}
-					<span
-						class={[
-							'size-2 rounded-full',
-							feedAge !== null && feedAge < FEED_LATE_S && !unreachable
-								? 'bg-emerald-500'
-								: 'bg-amber-500',
-						]}
-					></span>
-					{liveCount} véhicule{liveCount > 1 ? 's' : ''} en direct
-				{:else}
-					{replayStatus ??
-						`${shown.length} véhicule${shown.length > 1 ? 's' : ''} à ${minuteLabel(minute)}`}
+			<div class="flex max-w-full items-center gap-1.5">
+				<div
+					class={[
+						'shrink-0 items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-gray-800 shadow',
+						mode === 'live' && (unreachable || feedAge === null) ? 'hidden' : 'inline-flex',
+					]}
+				>
+					{#if mode === 'live'}
+						<span
+							class={[
+								'size-2 rounded-full',
+								feedAge !== null && feedAge < FEED_LATE_S && !unreachable
+									? 'bg-emerald-500'
+									: 'bg-amber-500',
+							]}
+						></span>
+						{liveCount} véhicule{liveCount > 1 ? 's' : ''} en direct
+					{:else}
+						{replayStatus ??
+							`${shown.length} véhicule${shown.length > 1 ? 's' : ''} à ${minuteLabel(minute)}`}
+					{/if}
+				</div>
+				{#if lineSummary !== null || hiddenLabels.length > 0}
+					<button
+						type="button"
+						class="pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/95 py-1.5 pr-2 pl-2.5 text-xs font-medium text-brand-navy shadow ring-1 ring-brand-navy/25 hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none pointer-coarse:py-2"
+						title="Retirer les filtres et afficher tous les véhicules"
+						aria-label="Retirer les filtres et afficher tous les véhicules"
+						onclick={showEverything}
+					>
+						<Funnel class="size-3.5 shrink-0" />
+						<span class="truncate">
+							{#if lineSummary !== null}{lineSummary}{/if}
+							{#each hiddenLabels as label, index (label)}
+								{#if lineSummary !== null || index > 0},{/if}
+								<span class="line-through opacity-70">{label}</span>
+							{/each}
+						</span>
+						<X class="size-3.5 shrink-0" />
+					</button>
 				{/if}
 			</div>
 			{#if mode === 'live'}
