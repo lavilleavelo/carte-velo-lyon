@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import X from '@lucide/svelte/icons/x';
 	import { afterNavigate } from '$app/navigation';
 	import { tick } from 'svelte';
 	import TclLineGrid, { shortcutClass } from './TclLineGrid.svelte';
@@ -15,7 +16,7 @@
 
 	let { groups, grenette, selected, colors, grenetteOnly = false }: Props = $props();
 
-	const SUBMIT_DELAY_MS = 300;
+	const SUBMIT_DELAY_MS = 500;
 
 	let open = $state(false);
 	let chosen = $state<{ lines: string[] | null } | null>(null);
@@ -24,13 +25,15 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const current = $derived(chosen ? chosen.lines : selected);
+	const empty = $derived(current !== null && current.length === 0);
+	const submitted = $derived(empty ? selected : current);
 	const shownGroups = $derived(
 		grenetteOnly ? [{ label: 'Lignes de la rue Grenette', lines: grenette }] : groups,
 	);
 	const order = $derived(shownGroups.flatMap((group) => group.lines));
 
 	afterNavigate(() => {
-		if (timer === undefined) {
+		if (timer === undefined && !empty) {
 			chosen = null;
 		}
 	});
@@ -49,6 +52,9 @@
 		if (sameLines(current, grenette)) {
 			return `Rue Grenette (${grenette.join(', ')})`;
 		}
+		if (current.length === 0) {
+			return 'Aucune ligne';
+		}
 		return current.length <= 4
 			? current.join(', ')
 			: `${current.slice(0, 3).join(', ')} et ${current.length - 3} autres`;
@@ -57,11 +63,15 @@
 	function choose(lines: string[] | null) {
 		const wanted = new Set(lines ?? []);
 		const next = lines === null ? null : order.filter((line) => wanted.has(line));
-		chosen = {
-			lines: next !== null && next.length === 0 ? (grenetteOnly ? [...grenette] : null) : next,
-		};
+		chosen = { lines: next };
 		clearTimeout(timer);
-		timer = setTimeout(submit, SUBMIT_DELAY_MS);
+		timer = next !== null && next.length === 0 ? undefined : setTimeout(submit, SUBMIT_DELAY_MS);
+	}
+
+	function onOpenChange(value: boolean) {
+		if (!value && empty) {
+			chosen = null;
+		}
 	}
 
 	function submit() {
@@ -88,16 +98,16 @@
 </script>
 
 <span bind:this={anchor} class="contents">
-	{#if current === null}
+	{#if submitted === null}
 		<input type="hidden" name="ligne" value="reseau" />
 	{:else}
-		{#each current as line (line)}
+		{#each submitted as line (line)}
 			<input type="hidden" name="ligne" value={line} />
 		{/each}
 	{/if}
 </span>
 
-<Popover.Root bind:open>
+<Popover.Root bind:open {onOpenChange}>
 	<Popover.Trigger
 		class="inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-left text-sm text-gray-900 hover:bg-gray-50 sm:max-w-[22rem]"
 	>
@@ -140,6 +150,21 @@
 								onclick={() => choose(null)}
 							>
 								Tout le réseau
+							</button>
+						{/if}
+						{#if empty}
+							<span class="inline-flex h-8 items-center px-1 text-xs text-gray-600">
+								Choisissez une ou plusieurs lignes.
+							</span>
+						{:else}
+							<button
+								type="button"
+								class={[shortcutClass(false), 'disabled:pointer-events-none disabled:opacity-40']}
+								disabled={current === null}
+								onclick={() => choose([])}
+							>
+								<X class="size-3.5" />
+								Tout désélectionner
 							</button>
 						{/if}
 					</div>

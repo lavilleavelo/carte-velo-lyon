@@ -26,7 +26,7 @@
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -850,8 +850,10 @@
 	<div bind:this={tabsTop} class="scroll-mt-11 md:scroll-mt-16"></div>
 	<div
 		bind:clientHeight={barHeight}
+		data-loading={navigating.to?.url.pathname === page.url.pathname ? '' : undefined}
 		class={[
 			'sticky top-11 z-20 -mx-4 mb-6 border-y border-gray-200 bg-white/95 backdrop-blur sm:-mx-6 md:top-16 lg:mx-0 lg:rounded-xl lg:border lg:shadow-sm',
+			'filters-bar',
 			view === 'carte' && 'band',
 		]}
 	>
@@ -2020,6 +2022,14 @@
 </div>
 
 <style>
+	.filters-bar ~ :global(*) {
+		transition: opacity 150ms;
+	}
+
+	.filters-bar[data-loading] ~ :global(*) {
+		opacity: 0.5;
+	}
+
 	.dock:fullscreen,
 	.dock:global(.maplibregl-pseudo-fullscreen) {
 		display: flex;
