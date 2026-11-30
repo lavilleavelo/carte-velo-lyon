@@ -4,11 +4,11 @@
 	"metadata": {
 		"license": "https://creativecommons.org/publicdomain/zero/1.0/"
 	},
-	"glyphs": "https://tiles.versatiles.org/assets/glyphs/{fontstack}/{range}.pbf",
+	"glyphs": "https://openmaptiles.geo.data.gouv.fr/fonts/{fontstack}/{range}.pbf",
 	"sprite": [
 		{
 			"id": "basics",
-			"url": "https://tiles.versatiles.org/assets/sprites/basics/sprites"
+			"url": "https://tiles.versatiles.org/assets/sprites/base"
 		}
 	],
 	"sources": {
