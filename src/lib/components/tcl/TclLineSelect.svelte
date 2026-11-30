@@ -111,7 +111,14 @@
 		collisionPadding={8}
 		onOpenAutoFocus={focusSearch}
 	>
-		<TclLineGrid groups={shownGroups} selected={current} {colors} onToggle={toggle} bind:input>
+		<TclLineGrid
+			groups={shownGroups}
+			selected={current}
+			{colors}
+			onToggle={toggle}
+			bind:input
+			scroll
+		>
 			{#snippet top()}
 				<div>
 					<h3 class="mb-1.5 text-xs font-medium text-gray-500">Raccourcis</h3>

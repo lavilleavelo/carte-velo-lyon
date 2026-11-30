@@ -21,9 +21,18 @@
 		onToggle: (line: string) => void;
 		input?: HTMLInputElement | null;
 		top?: Snippet;
+		scroll?: boolean;
 	}
 
-	let { groups, selected, colors, onToggle, input = $bindable(null), top }: Props = $props();
+	let {
+		groups,
+		selected,
+		colors,
+		onToggle,
+		input = $bindable(null),
+		top,
+		scroll = false,
+	}: Props = $props();
 
 	const FALLBACK = { color: '#6b7280', text: '#ffffff' };
 
@@ -53,7 +62,7 @@
 	}
 </script>
 
-<div class="flex min-h-0 flex-col">
+<div class={['flex flex-col', scroll && 'min-h-0']}>
 	<label class="flex h-10 shrink-0 items-center gap-2 border-b border-gray-200 px-3">
 		<Search class="size-4 shrink-0 text-gray-400" />
 		<input
@@ -68,7 +77,7 @@
 			onkeydown={onSearchKey}
 		/>
 	</label>
-	<div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-2.5">
+	<div class={['space-y-3 p-2.5', scroll && 'min-h-0 flex-1 overflow-y-auto overscroll-contain']}>
 		{#if top && !query.trim()}
 			{@render top()}
 		{/if}
