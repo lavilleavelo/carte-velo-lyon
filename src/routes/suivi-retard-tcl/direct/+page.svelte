@@ -1616,12 +1616,12 @@
 							<a
 								class="font-medium text-brand-navy underline-offset-2 hover:underline"
 								href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: selection.line })}
-								>Sa fiche →</a
+								>Fiche →</a
 							>
 							<a
 								class="font-medium text-brand-navy underline-offset-2 hover:underline"
 								href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
-								>Ses retards →</a
+								>Retards {lineLabel(selection.line)} →</a
 							>
 						</span>
 					</div>
