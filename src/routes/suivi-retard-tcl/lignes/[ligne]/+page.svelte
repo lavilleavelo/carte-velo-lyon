@@ -2,6 +2,7 @@
 	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
 	import TclLineChart from '$lib/components/tcl/TclLineChart.svelte';
 	import TclLiveMap, {
+		type MapCourse,
 		type MapShape,
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
@@ -639,6 +640,22 @@
 		);
 	});
 
+	const course = $derived.by((): MapCourse | null => {
+		if (!selected || later.length === 0) {
+			return null;
+		}
+		const positions = new Map(
+			sheet.directions.flatMap((item) => item.stops).map((stop) => [stop.id, stop]),
+		);
+		const stops = later.flatMap((stop) => {
+			const position = stop.id === null ? undefined : positions.get(stop.id);
+			return position
+				? [{ lat: position.lat, lon: position.lon, name: stop.name, time: stop.time?.at }]
+				: [];
+		});
+		return stops.length > 0 ? { color: sheet.color, stops } : null;
+	});
+
 	const mapShapes = $derived.by(() => {
 		const all = sheet.routes.features;
 		const main = mainRoutes;
@@ -1223,6 +1240,7 @@
 									selectedStop={marked
 										? { lat: marked.lat, lon: marked.lon, label: marked.name }
 										: null}
+									{course}
 									{selectedId}
 									{paths}
 									motion="estimate"

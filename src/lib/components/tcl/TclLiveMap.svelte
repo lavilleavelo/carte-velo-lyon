@@ -33,6 +33,11 @@
 
 	export type MapLine = { line: string; color: string; width: number };
 
+	export type MapCourse = {
+		color: string;
+		stops: { lat: number; lon: number; name: string; time?: string }[];
+	};
+
 	export type MapStop = [id: number, name: string, lat: number, lon: number, lines: string];
 
 	export type MapTrafficControls = {
@@ -65,6 +70,7 @@
 		locateOnPath,
 		pathCoordinates,
 		projectOnPath,
+		slicePath,
 		stopAhead,
 		type RoutePath,
 	} from './routePath';
@@ -80,6 +86,7 @@
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		hoverShape?: MapShape | null;
 		nextStop?: { lat: number; lon: number; name: string; color: string; time?: string } | null;
+		course?: MapCourse | null;
 		selectedId: string | null;
 		view?: { zoom: number; lat: number; lon: number } | null;
 		paths?: Map<string, RoutePath[]>;
@@ -113,6 +120,7 @@
 		selectedStop = null,
 		hoverShape = null,
 		nextStop = null,
+		course = null,
 		selectedId,
 		view = null,
 		paths = new Map(),
@@ -173,6 +181,9 @@
 	};
 
 	const HIT_RADIUS = 16;
+	const COURSE_STEP_M = 10;
+	const COURSE_END_GAP_M = 150;
+	const COURSE_LABEL_ZOOM = 13.5;
 	const MIN_GLIDE_M = 1;
 	const GLIDE_FRAME_MS = 40;
 	const STUCK_FRAME_MS = 1_000;
@@ -339,6 +350,16 @@
 		type: 'FeatureCollection',
 		features: [],
 	});
+	let courseLine = $state.raw<{
+		type: 'FeatureCollection';
+		features: {
+			type: 'Feature';
+			properties: { color: string };
+			geometry: { type: 'LineString'; coordinates: [number, number][] };
+		}[];
+	}>({ type: 'FeatureCollection', features: [] });
+	let courseKey = '';
+	let courseEnd: { path: RoutePath; key: string; s: number } | null = null;
 	let rawFix = $state.raw<{ type: 'FeatureCollection'; features: PointFeature[] }>({
 		type: 'FeatureCollection',
 		features: [],
@@ -777,6 +798,7 @@
 		let gliding = false;
 		let predicting = false;
 		let mark: PointFeature[] = [];
+		let along: { path: RoutePath; s: number } | null = null;
 		const features: PointFeature[] = [];
 		for (const vehicle of vehicles) {
 			const track = tracks.get(vehicle.id);
@@ -866,6 +888,14 @@
 				track.lon = coordinates[0];
 				track.lat = coordinates[1];
 				track.bearing = bearing;
+				if (
+					vehicle.id === selectedId &&
+					track.path &&
+					track.s !== null &&
+					(track.mode === 'predict' || track.mode === 'path')
+				) {
+					along = { path: track.path, s: track.s };
+				}
 			}
 			if (vehicle.id === tipId) {
 				tipAt = coordinates;
@@ -890,6 +920,7 @@
 			features.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } });
 		}
 		geojson = { type: 'FeatureCollection', features };
+		drawCourse(along);
 		placeTip();
 		if (mark.length > 0 || rawFix.features.length > 0) {
 			rawFix = { type: 'FeatureCollection', features: mark };
@@ -898,6 +929,45 @@
 			frameMs = gliding ? GLIDE_FRAME_MS : PREDICT_FRAME_MS;
 			schedule();
 		}
+	}
+
+	function drawCourse(from: { path: RoutePath; s: number } | null) {
+		const last = course?.stops.at(-1);
+		if (!course || !last || !from) {
+			if (courseLine.features.length > 0) {
+				courseLine = { type: 'FeatureCollection', features: [] };
+			}
+			courseKey = '';
+			return;
+		}
+		const endKey = `${last.lon}|${last.lat}`;
+		if (courseEnd?.path !== from.path || courseEnd.key !== endKey) {
+			const projected = projectOnPath(from.path, last.lon, last.lat, from.s);
+			courseEnd = {
+				path: from.path,
+				key: endKey,
+				s: projected.distance <= COURSE_END_GAP_M ? projected.s : from.path.length,
+			};
+		}
+		const end = courseEnd.s;
+		const key = `${course.color}|${endKey}|${Math.round(from.s / COURSE_STEP_M)}`;
+		if (key === courseKey) {
+			return;
+		}
+		courseKey = key;
+		courseLine = {
+			type: 'FeatureCollection',
+			features:
+				end - from.s > COURSE_STEP_M
+					? [
+							{
+								type: 'Feature',
+								properties: { color: course.color },
+								geometry: { type: 'LineString', coordinates: slicePath(from.path, from.s, end) },
+							},
+						]
+					: [],
+		};
 	}
 
 	function schedule() {
@@ -1089,6 +1159,35 @@
 					]
 				: [],
 		};
+	});
+
+	const courseStopKey = $derived(
+		course
+			? `${course.color}|${course.stops.map((stop) => `${stop.lon},${stop.lat},${stop.name},${stop.time ?? ''}`).join(';')}`
+			: '',
+	);
+	const courseStopData = $derived.by(() => {
+		const current = courseStopKey === '' ? null : untrack(() => course);
+		return {
+			type: 'FeatureCollection' as const,
+			features: (current?.stops ?? []).map((stop, index, list) => ({
+				type: 'Feature' as const,
+				properties: {
+					color: current?.color ?? '#6b7280',
+					label: stop.time ? `${stop.time} · ${stop.name}` : stop.name,
+					end: index === list.length - 1 ? 1 : 0,
+				},
+				geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
+			})),
+		};
+	});
+
+	$effect(() => {
+		void courseStopKey;
+		untrack(() => {
+			courseKey = '';
+			schedule();
+		});
 	});
 
 	const routeData = $derived(routeFeatures(shapes));
@@ -1660,6 +1759,47 @@
 				'text-ignore-placement': true,
 			}}
 			paint={{ 'text-color': '#23356b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-course" data={courseLine}>
+		<LineLayer
+			id="tcl-live-course-casing"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{ 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.95 }}
+		/>
+		<LineLayer
+			id="tcl-live-course-line"
+			layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+			paint={{ 'line-color': ['get', 'color'], 'line-width': 5.5 }}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-course-stops" data={courseStopData}>
+		<CircleLayer
+			id="tcl-live-course-stop"
+			paint={{
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 14, 4, 18, 6],
+				'circle-color': '#ffffff',
+				'circle-stroke-color': ['get', 'color'],
+				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 2.5],
+			}}
+		/>
+		<SymbolLayer
+			id="tcl-live-course-label"
+			layout={{
+				'text-field': [
+					'step',
+					['zoom'],
+					['case', ['==', ['get', 'end'], 1], ['get', 'label'], ''],
+					COURSE_LABEL_ZOOM,
+					['get', 'label'],
+				],
+				'text-font': ['Noto Sans Regular'],
+				'text-size': 11.5,
+				'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+				'text-radial-offset': 0.8,
+				'text-optional': true,
+			}}
+			paint={{ 'text-color': '#111827', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }}
 		/>
 	</GeoJSONSource>
 	<GeoJSONSource id="tcl-live-next-stop" data={nextStopData}>

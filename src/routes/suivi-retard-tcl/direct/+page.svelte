@@ -1,5 +1,6 @@
 <script lang="ts">
 	import TclLiveMap, {
+		type MapCourse,
 		type MapLine,
 		type MapShape,
 		type MapStop,
@@ -1054,6 +1055,32 @@
 			: null;
 	});
 
+	const course = $derived.by((): MapCourse | null => {
+		if (!selected || later.length === 0) {
+			return null;
+		}
+		const positions = new Map<number, { lat: number; lon: number }>();
+		for (const shape of [...shapes, ...underground]) {
+			for (const stop of shape.stops) {
+				positions.set(stop.id, stop);
+			}
+		}
+		for (const stop of allStops) {
+			if (!positions.has(stop[0])) {
+				positions.set(stop[0], { lat: stop[2], lon: stop[3] });
+			}
+		}
+		const stops = later.flatMap((stop) => {
+			const position = stop.id === null ? undefined : positions.get(stop.id);
+			return position
+				? [{ lat: position.lat, lon: position.lon, name: stop.name, time: stop.time?.at }]
+				: [];
+		});
+		return stops.length > 0
+			? { color: colors[selected.line]?.color ?? FALLBACK_COLOR, stops }
+			: null;
+	});
+
 	const delayCounts = $derived(
 		DELAY_BINS.map((bin, index) => ({
 			...bin,
@@ -1593,6 +1620,7 @@
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}
 				nextStop={nextStopMark}
+				{course}
 				selectedId={selection?.id ?? null}
 				{paths}
 				{motion}

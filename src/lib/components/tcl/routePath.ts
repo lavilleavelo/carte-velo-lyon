@@ -141,3 +141,19 @@ export function stopAhead(path: RoutePath, s: number, margin: number): number {
 	}
 	return Infinity;
 }
+
+export function slicePath(path: RoutePath, from: number, to: number): [number, number][] {
+	const start = locateOnPath(path, from);
+	const end = locateOnPath(path, to);
+	const coordinates: [number, number][] = [[start.lon, start.lat]];
+	for (let index = 0; index < path.x.length; index++) {
+		if (path.cum[index] > from && path.cum[index] < to) {
+			coordinates.push([
+				LON0 + path.x[index] / (METERS_PER_DEGREE * LON_SCALE),
+				LAT0 + path.y[index] / METERS_PER_DEGREE,
+			]);
+		}
+	}
+	coordinates.push([end.lon, end.lat]);
+	return coordinates;
+}
