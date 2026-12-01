@@ -79,7 +79,7 @@
 		trafficLines?: string[] | null;
 		selectedStop?: { lat: number; lon: number; label?: string } | null;
 		hoverShape?: MapShape | null;
-		nextStop?: { lat: number; lon: number; name: string; color: string } | null;
+		nextStop?: { lat: number; lon: number; name: string; color: string; time?: string } | null;
 		selectedId: string | null;
 		view?: { zoom: number; lat: number; lon: number } | null;
 		paths?: Map<string, RoutePath[]>;
@@ -1067,7 +1067,9 @@
 		stopFeatures(hoverLine !== null && hoverShape?.line === hoverLine ? [hoverShape] : []),
 	);
 	const nextStopKey = $derived(
-		nextStop ? `${nextStop.lon}|${nextStop.lat}|${nextStop.name}|${nextStop.color}` : '',
+		nextStop
+			? `${nextStop.lon}|${nextStop.lat}|${nextStop.name}|${nextStop.color}|${nextStop.time ?? ''}`
+			: '',
 	);
 	const nextStopData = $derived.by(() => {
 		const stop = nextStopKey === '' ? null : untrack(() => nextStop);
@@ -1077,7 +1079,11 @@
 				? [
 						{
 							type: 'Feature' as const,
-							properties: { name: stop.name, color: stop.color },
+							properties: {
+								name: stop.name,
+								color: stop.color,
+								title: stop.time ? `Prochain arrêt · ${stop.time}\n` : 'Prochain arrêt\n',
+							},
 							geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
 						},
 					]
@@ -1678,7 +1684,7 @@
 			layout={{
 				'text-field': [
 					'format',
-					'Prochain arrêt\n',
+					['get', 'title'],
 					{ 'font-scale': 0.8, 'text-color': '#4b5563' },
 					['get', 'name'],
 					{ 'text-font': ['literal', ['Noto Sans Bold']] },

@@ -329,6 +329,7 @@
 	let sheet = $state.raw<StopSheet | 'loading' | 'missing' | 'error'>('loading');
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
+	let laterOpen = $state(false);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
 	const aheads = new SvelteMap<
 		string,
@@ -639,18 +640,22 @@
 				? {
 						name: selected.stopName,
 						id: selected.stopId,
-						time: passedTime(
-							selected.stopAimed,
-							delay,
-							selected.fixAt === null ? null : selected.fixAt / 1000,
-						),
+						time: drifts(selected, (coarseNow + clockOffset) / 1000)
+							? null
+							: passedTime(
+									selected.stopAimed,
+									delay,
+									selected.fixAt === null ? null : selected.fixAt / 1000,
+								),
 					}
 				: null,
 			next: selected.nextStopName
 				? {
 						name: selected.nextStopName,
 						id: selected.nextStopId,
-						time: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
+						time: drifts(selected, (coarseNow + clockOffset) / 1000)
+							? null
+							: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
 					}
 				: null,
 		};
@@ -717,6 +722,7 @@
 	}
 
 	const hoverAheadKey = $derived(aheadKey(hoverVehicle));
+	const selectedAheadKey = $derived(aheadKey(selected));
 
 	$effect(() => {
 		if (hoverAheadKey === null) {
@@ -725,6 +731,15 @@
 		const vehicle = untrack(() => hoverVehicle);
 		const timer = setTimeout(() => vehicle && loadAhead(vehicle), HOVER_SHAPE_DELAY_MS);
 		return () => clearTimeout(timer);
+	});
+
+	$effect(() => {
+		if (selectedAheadKey !== null) {
+			const vehicle = untrack(() => selected);
+			if (vehicle) {
+				loadAhead(vehicle);
+			}
+		}
 	});
 
 	function aheadOf(vehicle: Shown): Ahead {
@@ -780,6 +795,11 @@
 			time: stop.aimed === null || !timed ? null : arrivalTime(stop.aimed, delay, at),
 		}));
 	}
+
+	const selectedAhead = $derived(selected ? aheadOf(selected) : null);
+	const later = $derived(
+		selected && selectedAhead ? upcoming(selected, selectedAhead.stops.slice(1)) : [],
+	);
 
 	const tipData = $derived.by(() => {
 		const vehicle = hoverVehicle;
@@ -1075,6 +1095,14 @@
 					lon: stop.lon,
 					name: vehicle.nextStopName ?? stop.name,
 					color: colors[vehicle.line]?.color ?? '#6b7280',
+					time:
+						vehicle.nextStopAimed === null || drifts(vehicle, (coarseNow + clockOffset) / 1000)
+							? undefined
+							: arrivalTime(
+									vehicle.nextStopAimed,
+									vehicle.theoretical ? null : vehicle.delay,
+									(coarseNow + clockOffset) / 1000,
+								).at,
 				}
 			: null;
 	});
@@ -1526,7 +1554,7 @@
 		<div class="space-y-2 border-t border-gray-100 pt-4 text-xs leading-relaxed text-gray-600">
 			<p>
 				Survolez un véhicule pour voir ses prochains arrêts. Cliquez dessus pour n'afficher que sa
-				ligne, avec son tracé et ses arrêts.
+				ligne, avec son tracé, ses arrêts et l'heure de passage à chacun.
 			</p>
 			<p>
 				Métro et funiculaire : TCL ne publie pas la position des rames. Elles sont placées d'après
@@ -1745,6 +1773,9 @@
 							color={colors[selection.line]?.color ?? '#6b7280'}
 							last={rail.last}
 							next={rail.next}
+							{later}
+							end={selectedAhead?.end}
+							bind:open={laterOpen}
 							onStop={chooseStop}
 						/>
 						<p class="mt-2 text-xs leading-relaxed text-gray-600">
@@ -1772,6 +1803,9 @@
 							color={colors[selection.line]?.color ?? '#6b7280'}
 							last={rail.last}
 							next={rail.next}
+							{later}
+							end={selectedAhead?.end}
+							bind:open={laterOpen}
 							onStop={chooseStop}
 						>
 							{#snippet vehicle()}
