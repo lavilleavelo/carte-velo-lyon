@@ -205,6 +205,12 @@ export function getTclDb(): DatabaseSync {
 		if (!passages.some((column) => column.name === 'near')) {
 			db.exec('ALTER TABLE passages ADD COLUMN near INTEGER');
 		}
+		const stops = db.prepare('PRAGMA table_info(stops)').all() as { name: string }[];
+		for (const column of ['pmr', 'lift', 'escalator']) {
+			if (!stops.some((item) => item.name === column)) {
+				db.exec(`ALTER TABLE stops ADD COLUMN ${column} INTEGER`);
+			}
+		}
 	}
 	return db;
 }

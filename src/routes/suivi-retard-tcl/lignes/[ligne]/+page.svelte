@@ -9,6 +9,7 @@
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
 	import TclSituations from '$lib/components/tcl/TclSituations.svelte';
+	import Accessibility from '@lucide/svelte/icons/accessibility';
 	import TclStat from '$lib/components/tcl/TclStat.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import Ban from '@lucide/svelte/icons/ban';
@@ -789,6 +790,13 @@
 		})),
 	);
 
+	const access = $derived.by(() => {
+		const known = direction?.stops.filter((stop) => stop.pmr !== null) ?? [];
+		return known.length === 0
+			? null
+			: { known: known.length, accessible: known.filter((stop) => stop.pmr).length };
+	});
+
 	const hourly = $derived(
 		sheet.punctuality.hourly
 			.map((row) => ({
@@ -1085,6 +1093,14 @@
 					/>
 				{/if}
 			{/snippet}
+			{#if access}
+				<p class="mb-3 flex items-center gap-1.5 text-sm text-gray-700">
+					<Accessibility class="size-4 shrink-0 text-gray-500" />
+					{access.accessible === access.known
+						? `Tous les arrêts de ce sens sont accessibles en fauteuil roulant.`
+						: `${numberFormat.format(access.accessible)} arrêts sur ${numberFormat.format(access.known)} accessibles en fauteuil roulant dans ce sens.`}
+				</p>
+			{/if}
 			{#if formation}
 				<div
 					class="mb-4 max-w-3xl rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-700"
@@ -1140,6 +1156,14 @@
 											index === 0 || last ? 'font-bold' : 'font-medium',
 										]}>{stop.name}</span
 									>
+									{#if stop.pmr === false}
+										<span
+											class="ml-1 inline-flex items-center gap-0.5 align-[-1px] text-[11px] text-gray-500"
+											title="Arrêt signalé non accessible en fauteuil roulant par TCL"
+										>
+											<Accessibility class="size-3" />non accessible
+										</span>
+									{/if}
 									{#if stop.delay || stop.dwell}
 										<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
 											{#if stop.delay}

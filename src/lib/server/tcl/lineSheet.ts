@@ -364,10 +364,16 @@ export async function lineSheet(code: string) {
 			? []
 			: (db
 					.prepare(
-						`SELECT g.id, COALESCE(s.name, g.name) AS name, COALESCE(s.lat, g.lat) AS lat, COALESCE(s.lon, g.lon) AS lon
+						`SELECT g.id, COALESCE(s.name, g.name) AS name, COALESCE(s.lat, g.lat) AS lat, COALESCE(s.lon, g.lon) AS lon, s.pmr
 						 FROM gtfs_stops g LEFT JOIN stops s ON s.id = g.id WHERE g.id IN (${stopIds.map(() => '?').join(',')})`,
 					)
-					.all(...stopIds) as { id: number; name: string; lat: number; lon: number }[]);
+					.all(...stopIds) as {
+					id: number;
+					name: string;
+					lat: number;
+					lon: number;
+					pmr: number | null;
+				}[]);
 	const stopsById = new Map(stopRows.map((stop) => [stop.id, stop]));
 	const order = new Map(KINDS.map((item, index) => [item.key, index]));
 	const badges: Record<string, LineIdentity> = {};
@@ -398,6 +404,7 @@ export async function lineSheet(code: string) {
 				delay: profile?.delays.day.before[index] ?? null,
 				dwell: profile?.dwells.day.before[index] ?? null,
 				connections: connections(id),
+				pmr: stop.pmr === null ? null : stop.pmr === 1,
 			};
 		});
 		return [

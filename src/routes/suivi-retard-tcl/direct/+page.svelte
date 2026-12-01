@@ -15,6 +15,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Accessibility from '@lucide/svelte/icons/accessibility';
 	import Code from '@lucide/svelte/icons/code';
 	import Funnel from '@lucide/svelte/icons/funnel';
 	import FunnelX from '@lucide/svelte/icons/funnel-x';
@@ -95,6 +96,7 @@
 		lat: number;
 		lon: number;
 		lines: string[];
+		access?: { pmr: boolean | null; lift: boolean | null; escalator: boolean | null };
 		next: {
 			available: boolean;
 			items: { line: string; destination: string; at: number; live: boolean }[];
@@ -1916,6 +1918,25 @@
 							>
 						</div>
 					{:else}
+						{#if sheet.access && sheet.access.pmr !== null}
+							<p
+								class={[
+									'mt-1 flex items-center gap-1 text-xs',
+									sheet.access.pmr ? 'text-gray-600' : 'text-amber-800',
+								]}
+							>
+								<Accessibility class="size-3.5 shrink-0" />
+								{sheet.access.pmr
+									? 'Accessible en fauteuil roulant'
+									: 'Non accessible en fauteuil roulant'}{[
+									sheet.access.lift ? 'ascenseur' : null,
+									sheet.access.escalator ? 'escalier mécanique' : null,
+								]
+									.filter(Boolean)
+									.map((item) => ` · ${item}`)
+									.join('')}
+							</p>
+						{/if}
 						<div class="mt-2 flex flex-wrap items-center gap-1">
 							{#each sheet.lines as line (line)}
 								<TclLineBadge

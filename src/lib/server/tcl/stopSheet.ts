@@ -13,7 +13,16 @@ const LATE_S = 180;
 const MAX_NEXT = 12;
 const MAX_CACHED_STOPS = 500;
 
-type Stop = { id: number; name: string; lat: number; lon: number; lines: string[] };
+export type StopAccess = { pmr: boolean | null; lift: boolean | null; escalator: boolean | null };
+
+type Stop = {
+	id: number;
+	name: string;
+	lat: number;
+	lon: number;
+	lines: string[];
+	access: StopAccess;
+};
 
 export type CompactStop = [id: number, name: string, lat: number, lon: number, lines: string];
 
@@ -40,6 +49,7 @@ export type StopSheet = {
 	lat: number;
 	lon: number;
 	lines: string[];
+	access: StopAccess;
 	next: { available: boolean; items: NextPassage[] };
 	history: { days: number; rows: StopHistoryRow[] };
 };
@@ -49,13 +59,19 @@ const nextCache = new Map<number, { at: number; items: (NextPassage & { stopId: 
 
 function stopsById(): Map<number, Stop> {
 	if (!stopCache || Date.now() - stopCache.at > STOPS_TTL_MS) {
-		const rows = getTclDb().prepare('SELECT id, name, lat, lon, lines FROM stops').all() as {
+		const rows = getTclDb()
+			.prepare('SELECT id, name, lat, lon, lines, pmr, lift, escalator FROM stops')
+			.all() as {
 			id: number;
 			name: string;
 			lat: number;
 			lon: number;
 			lines: string;
+			pmr: number | null;
+			lift: number | null;
+			escalator: number | null;
 		}[];
+		const flag = (value: number | null) => (value === null ? null : value === 1);
 		const byId = new Map<number, Stop>();
 		for (const row of rows) {
 			byId.set(row.id, {
@@ -66,6 +82,7 @@ function stopsById(): Map<number, Stop> {
 				lines: [...new Set(row.lines.split(',').map((entry) => entry.split(':')[0]))].filter(
 					(line) => line !== '',
 				),
+				access: { pmr: flag(row.pmr), lift: flag(row.lift), escalator: flag(row.escalator) },
 			});
 		}
 		stopCache = { at: Date.now(), byId };
@@ -289,6 +306,7 @@ export async function stopSheet(id: number): Promise<StopSheet | null> {
 		lat: stop.lat,
 		lon: stop.lon,
 		lines: [...new Set(stops.flatMap((item) => item.lines))],
+		access: stop.access,
 		next: {
 			available: next.available,
 			items: next.items

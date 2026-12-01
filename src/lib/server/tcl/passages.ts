@@ -272,9 +272,11 @@ export async function refreshStops(): Promise<void> {
 	}
 	const db = getTclDb();
 	const upsert = db.prepare(
-		`INSERT INTO stops (id, name, lat, lon, lines) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, lines = excluded.lines`,
+		`INSERT INTO stops (id, name, lat, lon, lines, pmr, lift, escalator) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, lines = excluded.lines,
+		 pmr = excluded.pmr, lift = excluded.lift, escalator = excluded.escalator`,
 	);
+	const flag = (value: unknown) => (typeof value === 'boolean' ? (value ? 1 : 0) : null);
 	transaction(db, () => {
 		for (const stop of values) {
 			const id = Number(stop.id);
@@ -287,7 +289,16 @@ export async function refreshStops(): Promise<void> {
 				.split(',')
 				.map((entry) => entry.trim().toUpperCase())
 				.filter(Boolean);
-			upsert.run(id, String(stop.nom ?? id), lat, lon, [...new Set(lines)].join(','));
+			upsert.run(
+				id,
+				String(stop.nom ?? id),
+				lat,
+				lon,
+				[...new Set(lines)].join(','),
+				flag(stop.pmr),
+				flag(stop.ascenseur),
+				flag(stop.escalator),
+			);
 		}
 	});
 	stopsSignature = signature;
