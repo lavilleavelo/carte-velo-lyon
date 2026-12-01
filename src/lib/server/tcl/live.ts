@@ -1,5 +1,5 @@
 import { getTclDb } from './db';
-import { nextStop, scheduledNext } from './nextStops';
+import { nextStop, scheduledAfter, scheduledNext } from './nextStops';
 import { getLatestVehicles, type TrackedVehicle } from './vehicles';
 
 const NAMES_TTL_MS = 60 * 60 * 1000;
@@ -76,5 +76,28 @@ export function liveVehicles(line: string | null = null): {
 				nextStopAimed: scheduled?.aimed ?? null,
 			};
 		}),
+	};
+}
+
+export type VehicleStop = { id: number; name: string | null; aimed: number };
+
+export function vehicleStops(
+	id: string,
+	line: string,
+): { stop: number | null; stops: VehicleStop[] } | null {
+	const vehicle = getLatestVehicles()?.vehicles.find(
+		(item) => item.id === id && item.line === line,
+	);
+	if (!vehicle) {
+		return null;
+	}
+	const map = stopNames();
+	return {
+		stop: vehicle.stop,
+		stops: (scheduledAfter(vehicle) ?? []).map((item) => ({
+			id: item.stop,
+			name: map.get(item.stop) ?? null,
+			aimed: item.aimed,
+		})),
 	};
 }

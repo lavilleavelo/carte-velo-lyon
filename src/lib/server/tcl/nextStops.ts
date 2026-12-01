@@ -108,9 +108,7 @@ function scheduleOf(call: MonitoredCall & { journey: string; day: string }): Sch
 	return schedule;
 }
 
-export function scheduledNext(
-	call: MonitoredCall,
-): { stop: number | null; aimed: number | null } | null {
+function locate(call: MonitoredCall): { schedule: Schedule; index: number } | null {
 	refresh();
 	if (!call.journey || !call.day || call.stop === null || getGtfsStatus().trips === 0) {
 		return null;
@@ -127,13 +125,31 @@ export function scheduledNext(
 	if (index < 0) {
 		index = stops.findIndex((stop) => stop.stopId === call.stop);
 	}
-	if (!schedule || index < 0) {
+	return schedule && index >= 0 ? { schedule, index } : null;
+}
+
+export function scheduledNext(
+	call: MonitoredCall,
+): { stop: number | null; aimed: number | null } | null {
+	const found = locate(call);
+	if (!found) {
 		return null;
 	}
-	const next = stops[index + 1];
+	const next = found.schedule.stops[found.index + 1];
 	return next
-		? { stop: next.stopId, aimed: schedule.base + next.arrival }
+		? { stop: next.stopId, aimed: found.schedule.base + next.arrival }
 		: { stop: null, aimed: null };
+}
+
+export function scheduledAfter(call: MonitoredCall): { stop: number; aimed: number }[] | null {
+	const found = locate(call);
+	if (!found) {
+		return null;
+	}
+	const { base, stops } = found.schedule;
+	return stops
+		.slice(found.index + 1)
+		.map((stop) => ({ stop: stop.stopId, aimed: base + stop.arrival }));
 }
 
 export function nextStop(line: string, direction: string, stop: number | null): number | null {
