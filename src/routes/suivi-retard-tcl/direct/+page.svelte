@@ -1363,21 +1363,11 @@
 
 {#snippet filters(inDrawer: boolean)}
 	<div class="space-y-5">
-		<p class="flex flex-wrap items-center justify-between gap-2 text-sm">
+		<p class="text-sm">
 			<a
 				class="font-medium text-brand-navy underline-offset-2 hover:underline"
 				href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
 			>
-			{#if mode === 'live'}
-				<button
-					type="button"
-					class="inline-flex h-8 items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
-					onclick={() => (embedOpen = true)}
-				>
-					<Code class="size-3.5" />
-					Intégrer cette carte
-				</button>
-			{/if}
 		</p>
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">Lignes</h2>
@@ -1612,6 +1602,16 @@
 					</p>
 				</div>
 			</details>
+			{#if mode === 'live'}
+				<button
+					type="button"
+					class="inline-flex items-center gap-1 text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline"
+					onclick={() => (embedOpen = true)}
+				>
+					<Code class="size-3.5" />
+					Intégrer cette carte sur un autre site
+				</button>
+			{/if}
 		</div>
 	</div>
 {/snippet}
