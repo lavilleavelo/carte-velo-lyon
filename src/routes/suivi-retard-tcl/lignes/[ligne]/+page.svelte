@@ -7,10 +7,10 @@
 	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
+	import TclSituations from '$lib/components/tcl/TclSituations.svelte';
 	import TclStat from '$lib/components/tcl/TclStat.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import Ban from '@lucide/svelte/icons/ban';
-	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -96,13 +96,6 @@
 		day: 'numeric',
 		month: 'long',
 		year: 'numeric',
-		timeZone: 'Europe/Paris',
-	});
-	const momentFormat = new Intl.DateTimeFormat('fr-FR', {
-		day: 'numeric',
-		month: 'short',
-		hour: '2-digit',
-		minute: '2-digit',
 		timeZone: 'Europe/Paris',
 	});
 	const numberFormat = new Intl.NumberFormat('fr-FR');
@@ -405,15 +398,6 @@
 			return 'bg-blue-100 text-blue-800';
 		}
 		return seconds < 180 ? 'bg-orange-100 text-orange-800' : 'bg-orange-200 text-orange-900';
-	}
-
-	function validity(from: number | null, to: number | null): string {
-		if (from === null) {
-			return to === null ? '' : `Jusqu’au ${momentFormat.format(to)}`;
-		}
-		return to === null
-			? `Depuis le ${momentFormat.format(from)}`
-			: `Du ${momentFormat.format(from)} au ${momentFormat.format(to)}`;
 	}
 
 	function median(values: number[]): number | null {
@@ -947,33 +931,12 @@
 	{/if}
 
 	{#if sheet.situations.length > 0}
-		<section aria-label="Perturbations sur la ligne" class="mb-6 space-y-2">
-			{#each sheet.situations as situation (situation.id)}
-				<div class="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
-					<TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-700" />
-					<div class="min-w-0">
-						<p class="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold text-gray-900">
-							{situation.title || 'Perturbation'}
-							<span
-								class={[
-									'rounded-full px-2 py-0.5 text-xs font-medium',
-									situation.active ? 'bg-amber-200 text-amber-900' : 'bg-white text-gray-700',
-								]}>{situation.active ? 'En cours' : 'À venir'}</span
-							>
-						</p>
-						{#if situation.from !== null || situation.to !== null}
-							<p class="mt-0.5 text-xs text-gray-600">
-								{validity(situation.from, situation.to)}
-							</p>
-						{/if}
-						{#if situation.text}
-							<p class="mt-1 leading-relaxed whitespace-pre-line text-gray-700">
-								{situation.text}
-							</p>
-						{/if}
-					</div>
-				</div>
-			{/each}
+		<section aria-label="Perturbations sur la ligne" class="mb-6">
+			<TclSituations
+				situations={sheet.situations}
+				compact={sheet.situations.length > 2}
+				limit={3}
+			/>
 		</section>
 	{/if}
 

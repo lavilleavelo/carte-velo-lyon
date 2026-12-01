@@ -130,7 +130,9 @@ async function latest(): Promise<Situation[]> {
 	return cache.situations;
 }
 
-export async function lineSituations(line: string): Promise<LineSituation[]> {
+export type CurrentSituation = LineSituation & { lines: string[] };
+
+export async function currentSituations(): Promise<CurrentSituation[]> {
 	const now = Date.now();
 	let situations: Situation[];
 	try {
@@ -140,8 +142,8 @@ export async function lineSituations(line: string): Promise<LineSituation[]> {
 		return [];
 	}
 	return situations
-		.filter((situation) => situation.lines.has(line) && !situation.closed)
-		.flatMap((situation): LineSituation[] => {
+		.filter((situation) => !situation.closed && situation.lines.size > 0)
+		.flatMap((situation): CurrentSituation[] => {
 			const periods = situation.periods.filter((period) => period.to === null || period.to >= now);
 			if (situation.periods.length > 0 && periods.length === 0) {
 				return [];
@@ -159,9 +161,23 @@ export async function lineSituations(line: string): Promise<LineSituation[]> {
 					from,
 					to: period?.to ?? null,
 					active: from === null || from <= now,
+					lines: [...situation.lines].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })),
 				},
 			];
 		})
 		.filter((situation) => situation.title !== '' || situation.text !== '')
 		.sort((a, b) => Number(b.active) - Number(a.active) || (a.from ?? 0) - (b.from ?? 0));
+}
+
+export async function lineSituations(line: string): Promise<LineSituation[]> {
+	return (await currentSituations())
+		.filter((situation) => situation.lines.includes(line))
+		.map((situation) => ({
+			id: situation.id,
+			title: situation.title,
+			text: situation.text,
+			from: situation.from,
+			to: situation.to,
+			active: situation.active,
+		}));
 }

@@ -7,6 +7,8 @@
 		type MapVehicle,
 	} from '$lib/components/tcl/TclLiveMap.svelte';
 	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
+	import TclSituations, { type Situation } from '$lib/components/tcl/TclSituations.svelte';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import TclLinePicker from '$lib/components/tcl/TclLinePicker.svelte';
 	import TclStopDelayDetail from '$lib/components/tcl/TclStopDelayDetail.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
@@ -20,6 +22,7 @@
 	import Play from '@lucide/svelte/icons/play';
 	import X from '@lucide/svelte/icons/x';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { browser } from '$app/environment';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -138,6 +141,8 @@
 	const FALLBACK_POLL_MS = 15_000;
 	const STOP_REFRESH_MS = 30_000;
 	const UNDERGROUND_REFRESH_MS = 120_000;
+	const SITUATIONS_REFRESH_MS = 5 * 60_000;
+	const SITUATION_PREVIEW = 2;
 	const MAX_SHAPE_LINES = 4;
 	const TRACE_CHUNK = 200;
 	const URL_SYNC_MS = 250;
@@ -331,6 +336,9 @@
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
 	let laterOpen = $state(false);
+	let situations = $state.raw<(Situation & { lines: string[] })[]>([]);
+	let situationsOpen = $state(false);
+	let situationsShown = $state.raw<(Situation & { lines: string[] })[]>([]);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
 	const aheads = createAheads();
 	const lineShapes = new SvelteMap<string, LineShape | 'loading' | 'missing'>();
@@ -554,6 +562,45 @@
 		const timer = setInterval(load, UNDERGROUND_REFRESH_MS);
 		return () => clearInterval(timer);
 	});
+
+	$effect(() => {
+		if (mode !== 'live') {
+			return;
+		}
+		const load = async () => {
+			if (document.visibilityState !== 'visible') {
+				return;
+			}
+			const response = await fetch('/api/tcl/perturbations').catch(() => null);
+			if (response?.ok) {
+				situations = ((await response.json()) as { situations: typeof situations }).situations;
+			}
+		};
+		load();
+		const timer = setInterval(load, SITUATIONS_REFRESH_MS);
+		return () => clearInterval(timer);
+	});
+
+	function situationsOf(wanted: string[], activeOnly = false) {
+		return mode === 'live'
+			? situations.filter(
+					(situation) =>
+						(!activeOnly || situation.active) &&
+						situation.lines.some((line) => wanted.includes(line)),
+				)
+			: [];
+	}
+
+	const selectedSituations = $derived(selection ? situationsOf([selection.line], true) : []);
+
+	function showSituations(list: (Situation & { lines: string[] })[]) {
+		situationsShown = list;
+		situationsOpen = true;
+	}
+	const filteredSituations = $derived(lines ? situationsOf(lines) : []);
+	const stopSituations = $derived(
+		stopId === null || typeof sheet === 'string' ? [] : situationsOf(sheet.lines, true),
+	);
 
 	const trains = $derived.by((): Shown[] => {
 		if (mode !== 'live' || !showUnderground) {
@@ -1243,6 +1290,19 @@
 	{/if}
 {/snippet}
 
+{#snippet situationPreview(list: (Situation & { lines: string[] })[])}
+	{#if list.length > 0}
+		<TclSituations situations={list.slice(0, SITUATION_PREVIEW)} compact class="mt-2 space-y-1.5" />
+		{#if list.length > SITUATION_PREVIEW}
+			<button
+				type="button"
+				class="mt-1 text-xs font-medium text-amber-900 underline-offset-2 hover:underline"
+				onclick={() => showSituations(list)}>Voir les {list.length} perturbations en cours</button
+			>
+		{/if}
+	{/if}
+{/snippet}
+
 {#snippet vehicleTip(id: string)}
 	{#if tipData && tipData.vehicle.id === id}
 		{@const vehicle = tipData.vehicle}
@@ -1600,6 +1660,18 @@
 						<X class="size-3.5 shrink-0" />
 					</button>
 				{/if}
+				{#if filteredSituations.length > 0}
+					<button
+						type="button"
+						class="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-100 py-1.5 pr-2.5 pl-2 text-xs font-medium text-amber-900 shadow ring-1 ring-amber-300 hover:bg-amber-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none pointer-coarse:py-2"
+						onclick={() => showSituations(filteredSituations)}
+					>
+						<TriangleAlert class="size-3.5 shrink-0" />
+						{filteredSituations.length}
+						<span class="max-sm:hidden">perturbation{filteredSituations.length > 1 ? 's' : ''}</span
+						>
+					</button>
+				{/if}
 			</div>
 			{#if mode === 'live'}
 				{#if unreachable}
@@ -1716,6 +1788,7 @@
 					{:else}
 						<p class="mt-2 text-xs text-gray-600">Ce véhicule n'est plus suivi pour l'instant.</p>
 					{/if}
+					{@render situationPreview(selectedSituations)}
 					<div
 						class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs"
 					>
@@ -1827,6 +1900,8 @@
 								</button>
 							{/if}
 						</div>
+
+						{@render situationPreview(stopSituations)}
 
 						<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 							Prochains passages
@@ -1993,3 +2068,14 @@
 		</MobileDrawer>
 	</div>
 </div>
+
+<Dialog.Root bind:open={situationsOpen}>
+	<Dialog.Content class="flex max-h-[85dvh] flex-col sm:max-w-xl">
+		<Dialog.Header>
+			<Dialog.Title>Perturbations en cours ou à venir</Dialog.Title>
+		</Dialog.Header>
+		<div class="-mr-2 flex-1 overflow-y-auto pr-2">
+			<TclSituations situations={situationsShown} showLines />
+		</div>
+	</Dialog.Content>
+</Dialog.Root>
