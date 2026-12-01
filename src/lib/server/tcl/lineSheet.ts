@@ -2,6 +2,7 @@ import { addDays, todayInParis } from '$lib/server/counters/calendar';
 import { getTclDb } from './db';
 import { activeServices, getGtfsStatus, lineCatalog, type LineInfo } from './gtfs';
 import { lineName } from './lineNames';
+import { lineRuns } from './journeys';
 import { liveVehicles } from './live';
 import { mainPatterns, routeProfiles } from './profiles';
 import {
@@ -499,6 +500,7 @@ export async function lineSheet(code: string) {
 			dwells: profile.dwells.day,
 		})),
 		punctuality: punctuality(line, since),
+		runs: underground ? null : lineRuns(line, since),
 		now: underground ? { receivedAt: null, vehicles: [] } : liveVehicles(line),
 		trips: underground ? undergroundTrips().filter((trip) => trip.line === line) : [],
 		situations: await lineSituations(line),

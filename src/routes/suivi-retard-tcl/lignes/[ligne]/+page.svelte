@@ -790,12 +790,49 @@
 		})),
 	);
 
+	const runs = $derived(sheet.runs);
+
 	const access = $derived.by(() => {
 		const known = direction?.stops.filter((stop) => stop.pmr !== null) ?? [];
 		return known.length === 0
 			? null
 			: { known: known.length, accessible: known.filter((stop) => stop.pmr).length };
 	});
+
+	function rate(value: { planned: number; seen: number }): number | null {
+		return value.planned > 0 ? (value.seen / value.planned) * 100 : null;
+	}
+
+	function formatPercent(value: number | null | undefined): string {
+		return value === null || value === undefined
+			? '—'
+			: `${value.toLocaleString('fr-FR', { maximumFractionDigits: value >= 99.5 ? 1 : 0 })}\u00a0%`;
+	}
+
+	function percentLabel(value: { planned: number; seen: number }): string {
+		return formatPercent(rate(value));
+	}
+
+	const runDaily = $derived(
+		(runs?.daily ?? []).map((row) => ({
+			date: noonOf(row.day),
+			line: rate(row),
+			network: rate(row.network),
+		})),
+	);
+
+	const runHourly = $derived(
+		(runs?.hourly ?? [])
+			.filter((row) => row.planned >= 3)
+			.map((row) => ({ hour: row.hour < 4 ? row.hour + 24 : row.hour, rate: rate(row) }))
+			.sort((a, b) => a.hour - b.hour),
+	);
+
+	const worstHour = $derived(
+		(runs?.hourly ?? [])
+			.filter((row) => row.planned >= 10 && row.seen < row.planned)
+			.sort((a, b) => a.seen / a.planned - b.seen / b.planned)[0] ?? null,
+	);
 
 	const hourly = $derived(
 		sheet.punctuality.hourly
@@ -1667,6 +1704,92 @@
 			{/if}
 		{/if}
 	</TclSection>
+
+	{#if runs && runs.total.planned > 0}
+		{@const missing = runs.total.planned - runs.total.seen}
+		<TclSection title="Courses vues dans le flux">
+			{#snippet actions()}
+				<a
+					href={`${resolve('/suivi-retard-tcl/vehicules')}?ligne=${encodeURIComponent(sheet.line)}`}
+					class={TEXT_LINK}>Véhicules vus sur la ligne →</a
+				>
+			{/snippet}
+			{#snippet intro()}
+				<p>
+					Part des courses prévues par les horaires pour lesquelles un véhicule est apparu dans le
+					flux temps réel, sur {plural(runs.daily.length, 'jour')} depuis le {dayFormat.format(
+						noonOf(runs.since),
+					)}.
+				</p>
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Chaque course prévue par les horaires publiés est cherchée dans le flux temps réel des
+					véhicules. Elle compte comme vue dès qu’un véhicule l’a annoncée, même brièvement.
+				</p>
+				<p>
+					Une course non vue n’a pas forcément été supprimée : elle a pu circuler avec un véhicule
+					qui n’émet pas sa position. C’est donc une estimation haute des courses manquantes, à
+					comparer d’un jour ou d’une heure à l’autre plutôt qu’à lire comme un chiffre officiel.
+				</p>
+				<p>
+					Ne sont comptées que les courses entièrement couvertes par la collecte, terminées depuis
+					au moins 10 minutes et partant avant minuit. Les lignes absentes du flux toute une journée
+					sont écartées ce jour-là.
+				</p>
+			{/snippet}
+			<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+				<TclStat
+					label="Courses vues"
+					value={percentLabel(runs.total)}
+					note={`${numberFormat.format(runs.total.seen)} sur ${plural(runs.total.planned, 'course')} prévues`}
+				/>
+				<TclStat
+					label="Courses non vues"
+					value={numberFormat.format(missing)}
+					note={runs.total.cancelled > 0
+						? `dont ${numberFormat.format(runs.total.cancelled)} annoncées supprimées par TCL`
+						: null}
+				/>
+				<TclStat label="Tout le réseau" value={percentLabel(runs.network)} note="mêmes jours" />
+				{#if worstHour}
+					<TclStat
+						label="Heure la plus touchée"
+						value={`${worstHour.hour % 24} h`}
+						note={`${percentLabel(worstHour)} des courses vues`}
+					/>
+				{/if}
+			</div>
+			<div class="grid gap-4 lg:grid-cols-2 lg:gap-6">
+				<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+					<h3 class="mb-2 text-sm font-semibold text-gray-900">Jour par jour</h3>
+					<TclLineChart
+						data={runDaily}
+						x="date"
+						series={[
+							{ key: 'line', label: `Ligne ${sheet.label}`, color: NAVY },
+							{ key: 'network', label: 'Tout le réseau', color: NETWORK },
+						]}
+						yFormat={formatPercent}
+						xFormat={formatDay}
+						labelFormat={formatLongDay}
+						xTicks={5}
+					/>
+				</div>
+				<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+					<h3 class="mb-2 text-sm font-semibold text-gray-900">Selon l’heure de départ</h3>
+					<TclLineChart
+						data={runHourly}
+						x="hour"
+						series={[{ key: 'rate', label: 'Courses vues', color: NAVY }]}
+						yFormat={formatPercent}
+						xFormat={formatHour}
+						labelFormat={formatHourRange}
+					/>
+				</div>
+			</div>
+		</TclSection>
+	{/if}
 
 	<p class="max-w-3xl text-xs leading-relaxed text-gray-500">
 		Sources : horaires théoriques (GTFS) de SYTRAL Mobilités, tracés, arrêts et données temps réel
