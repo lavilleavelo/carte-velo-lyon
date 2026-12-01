@@ -17,6 +17,7 @@
 	import { DELAY_BINS } from '$lib/components/tcl/delays';
 	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
 	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
+	import TclVehicleTip from '$lib/components/tcl/TclVehicleTip.svelte';
 	import TclDelayMap from '$lib/components/tcl/TclDelayMap.svelte';
 	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
 	import TclRouteProfiles from '$lib/components/tcl/TclRouteProfiles.svelte';
@@ -32,6 +33,8 @@
 	} from '$lib/components/tcl/delayMap';
 	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
+	import { aheadKey, createAheads, tipStops, upcoming } from '$lib/components/tcl/vehicleAhead';
+	import { untrack } from 'svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -41,6 +44,7 @@
 	type Shown = {
 		id: string;
 		number: string;
+		line: string;
 		direction: string;
 		lat: number;
 		lon: number;
@@ -48,8 +52,10 @@
 		delay: number | null;
 		destinationName: string | null;
 		stopName: string | null;
+		stopId: number | null;
 		stopAimed: number | null;
 		nextStopName: string | null;
+		nextStopId: number | null;
 		nextStopAimed: number | null;
 		age: number | null;
 		fixAt: number | null;
@@ -61,6 +67,7 @@
 	const AGING_S = 90;
 	const GONE_S = 150;
 	const LIVE_GLIDE_MS = 5_000;
+	const HOVER_DELAY_MS = 120;
 	const FALLBACK_POLL_MS = 15_000;
 	const TRIPS_REFRESH_MS = 120_000;
 	const LONG_PAUSE_DAYS = 7;
@@ -142,6 +149,7 @@
 		replaceState(url, page.state);
 	}
 	let selectedId = $state<string | null>(null);
+	let hoverId = $state<string | null>(null);
 	let live = $derived(sheet.now);
 	let trips = $derived(sheet.trips);
 	let now = $state(Date.now());
@@ -447,6 +455,7 @@
 			return trainsAt(trips, paths, (now + clockOffset) / 1000).map((train) => ({
 				id: `rame|${train.id}`,
 				number: '',
+				line: sheet.line,
 				direction: train.direction,
 				lat: train.lat,
 				lon: train.lon,
@@ -454,8 +463,10 @@
 				delay: null,
 				destinationName: train.destination,
 				stopName: train.stop,
+				stopId: train.stopId,
 				stopAimed: train.stopAt,
 				nextStopName: train.nextStop,
+				nextStopId: train.nextStopId,
 				nextStopAimed: train.nextStopAt,
 				age: null,
 				fixAt: null,
@@ -467,6 +478,7 @@
 			.map((vehicle) => ({
 				id: `${vehicle.id}|${vehicle.line}`,
 				number: vehicle.id,
+				line: vehicle.line,
 				direction: vehicle.direction,
 				lat: vehicle.lat,
 				lon: vehicle.lon,
@@ -474,8 +486,10 @@
 				delay: vehicle.delay,
 				destinationName: vehicle.destinationName,
 				stopName: vehicle.stopName,
+				stopId: vehicle.stop,
 				stopAimed: vehicle.stopAimed,
 				nextStopName: vehicle.nextStopName,
+				nextStopId: vehicle.nextStop,
 				nextStopAimed: vehicle.nextStopAimed,
 				age: (coarseNow + clockOffset - Date.parse(vehicle.recordedAt)) / 1000,
 				fixAt: Date.parse(vehicle.recordedAt),
@@ -486,6 +500,43 @@
 	});
 
 	const selected = $derived(shown.find((vehicle) => vehicle.id === selectedId) ?? null);
+	const hoverVehicle = $derived(
+		hoverId === null ? null : (shown.find((vehicle) => vehicle.id === hoverId) ?? null),
+	);
+	const hoverAheadKey = $derived(aheadKey(hoverVehicle));
+	const aheads = createAheads();
+
+	$effect(() => {
+		if (hoverAheadKey === null) {
+			return;
+		}
+		const vehicle = untrack(() => hoverVehicle);
+		const timer = setTimeout(() => vehicle && aheads.load(vehicle, selectedId), HOVER_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
+
+	const tipData = $derived.by(() => {
+		const vehicle = hoverVehicle;
+		if (!vehicle) {
+			return null;
+		}
+		const at = (now + clockOffset) / 1000;
+		const ahead = aheads.of(vehicle, trips, at);
+		const age = vehicle.age === null ? null : vehicle.age + (now - coarseNow) / 1000;
+		return {
+			vehicle,
+			...tipStops(upcoming(vehicle, ahead.stops, at)),
+			end: ahead.end,
+			loading: ahead.loading,
+			status: vehicle.theoretical
+				? { label: 'Position théorique', tone: 'bg-gray-100 text-gray-700' }
+				: {
+						label: vehicle.delay === null ? 'Retard inconnu' : shift(vehicle.delay),
+						tone: shiftTone(vehicle.delay),
+					},
+			age: age === null ? null : { label: `il y a ${ageLabel(age)}`, fresh: age < AGING_S },
+		};
+	});
 
 	const rail = $derived.by(() => {
 		if (!selected) {
@@ -762,6 +813,26 @@
 		'inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20';
 	const TEXT_LINK = 'text-sm font-medium text-brand-navy underline-offset-2 hover:underline';
 </script>
+
+{#snippet vehicleTip(id: string)}
+	{#if tipData && tipData.vehicle.id === id}
+		{@const vehicle = tipData.vehicle}
+		<TclVehicleTip
+			label={sheet.label}
+			color={sheet.color}
+			text={sheet.text}
+			destination={vehicle.destinationName ??
+				(vehicle.direction === 'inbound' ? 'Sens retour' : 'Sens aller')}
+			status={tipData.status}
+			number={vehicle.number}
+			age={tipData.age}
+			stops={tipData.stops}
+			skip={tipData.skip}
+			end={tipData.end}
+			loading={tipData.loading}
+		/>
+	{/if}
+{/snippet}
 
 <div class="py-4 md:py-6">
 	<header class="mb-4 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5">
@@ -1173,7 +1244,9 @@
 									stopNamesZoom={13.5}
 									detailZoom={11}
 									class="h-[55dvh] min-h-[340px] w-full lg:h-[calc(100dvh-9.5rem)] lg:max-h-[700px]"
+									tooltip={vehicleTip}
 									onSelect={(id) => (selectedId = id)}
+									onHover={(id) => (hoverId = id)}
 									onStopSelect={showStop}
 								/>
 								<div
