@@ -6,6 +6,13 @@ import { grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { readRecords, tclDataDir } from './files';
 import { refreshGtfs } from './gtfs';
+import {
+	createCoverage,
+	createJourneyCollector,
+	tripRuns,
+	type JourneyRow,
+	type RunRow,
+} from './journeys';
 import { createPassageDetector, refreshStops, type Passage } from './passages';
 import { createReplayWriter } from './replay';
 import {
@@ -16,9 +23,9 @@ import {
 	type RidgeTrack,
 } from './ridges';
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
-import { createStaleJourneyTracker, distanceMeters } from './vehicles';
+import { createStaleJourneyTracker, distanceMeters, vehicleNumber } from './vehicles';
 
-export const SUMMARY_VERSION = 13;
+export const SUMMARY_VERSION = 14;
 
 export const GRENETTE = {
 	westLon: 4.8327,
@@ -89,6 +96,8 @@ type DaySummary = {
 	cells: Map<string, Map<string, CellTotals>>;
 	ridges: RidgeRow[];
 	passages: Passage[];
+	journeys: JourneyRow[];
+	runs: RunRow[];
 };
 
 const state = {
@@ -221,11 +230,15 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 		cells: new Map(),
 		ridges: [],
 		passages: [],
+		journeys: [],
+		runs: [],
 	};
 	const ridges = createRidgeCollector(ridgePaths);
 	const detector = createPassageDetector();
 	const staleJourneys = createStaleJourneyTracker();
 	const replay = createReplayWriter(day);
+	const observed = createJourneyCollector();
+	const coverage = createCoverage();
 	if (summary.bytes.vm === 0) {
 		return summary;
 	}
@@ -249,6 +262,9 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 			summary.vmRecords = Math.round(coveredS / VM_PERIOD_S);
 			previousReceived = at;
 			hour = parisHour(at);
+			if (Array.isArray(record.items) && record.items.length > 0) {
+				coverage.add(at / 1000);
+			}
 			await replay.add(at / 1000, Array.isArray(record.items) ? record.items : []);
 		}
 
@@ -285,6 +301,14 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 				journey.VehicleStatus !== 'CANCELLED' &&
 				journey.VehicleStatus !== 'AT_ORIGIN';
 			const delay = usable && !stale && !offRoute ? parsedDelay : null;
+			observed.add(
+				vehicleNumber(vehicle),
+				journey,
+				line,
+				t,
+				delay,
+				journey.VehicleStatus === 'CANCELLED',
+			);
 			const lineKey = `${line}|${directionOf(journey)}`;
 			const slot = hour ?? parisHour(t * 1000);
 			if (delay !== null) {
@@ -369,6 +393,8 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 	await replay.finish();
 	summary.passages = detector.passages();
 	summary.ridges = ridges.rows();
+	summary.journeys = observed.rows();
+	summary.runs = tripRuns(day, coverage, summary.journeys, parisHour);
 	return summary;
 }
 
@@ -389,6 +415,13 @@ function store(summary: DaySummary): void {
 	const insertPassage = db.prepare(
 		'INSERT INTO passages (day, line, direction, journey, stop_id, stop_order, aimed, actual, near) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
 	);
+	const insertJourney = db.prepare(
+		`INSERT INTO journeys (day, vehicle, line, direction, journey, trip, service_day, first_at, last_at, samples, delay, cancelled)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	);
+	const insertRun = db.prepare(
+		'INSERT INTO runs (line, direction, day, hour, planned, seen, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?)',
+	);
 	transaction(db, () => {
 		for (const table of [
 			'crossings',
@@ -397,6 +430,8 @@ function store(summary: DaySummary): void {
 			'cells',
 			'ridges',
 			'passages',
+			'journeys',
+			'runs',
 			'days',
 		]) {
 			db.prepare(`DELETE FROM ${table} WHERE day = ?`).run(summary.day);
@@ -479,6 +514,33 @@ function store(summary: DaySummary): void {
 				passage.aimed,
 				passage.actual,
 				passage.near === null ? null : Math.round(passage.near),
+			);
+		}
+		for (const journey of summary.journeys) {
+			insertJourney.run(
+				summary.day,
+				journey.vehicle,
+				journey.line,
+				journey.direction,
+				journey.journey,
+				journey.trip,
+				journey.serviceDay,
+				journey.first,
+				journey.last,
+				journey.samples,
+				journey.delay,
+				journey.cancelled ? 1 : 0,
+			);
+		}
+		for (const run of summary.runs) {
+			insertRun.run(
+				run.line,
+				run.direction,
+				summary.day,
+				run.hour,
+				run.planned,
+				run.seen,
+				run.cancelled,
 			);
 		}
 	});

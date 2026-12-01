@@ -53,6 +53,10 @@ function epochSeconds(value: unknown): number | null {
 	return time > 0 ? Math.round(time / 1000) : null;
 }
 
+export function vehicleNumber(key: string): string {
+	return key.replace(/^.*Vehicle:[^:]*:/, '').replace(/:[^:]*$/, '');
+}
+
 export function compactVehicle(activity: Record<string, unknown>): LiveVehicle | null {
 	const journey = (activity.MonitoredVehicleJourney ?? {}) as Record<string, unknown>;
 	const location = (journey.VehicleLocation ?? {}) as Record<string, unknown>;
@@ -69,7 +73,7 @@ export function compactVehicle(activity: Record<string, unknown>): LiveVehicle |
 	const order = Number(call.Order);
 	const destination = text(journey.DestinationRef)?.match(/SP:(\d+):/)?.[1];
 	return {
-		id: id.replace(/^.*Vehicle:[^:]*:/, '').replace(/:[^:]*$/, ''),
+		id: vehicleNumber(id),
 		line,
 		direction: directionOf(journey),
 		journey: journeyKey(journey),

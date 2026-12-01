@@ -110,6 +110,36 @@ const SCHEMA = `
 	CREATE INDEX IF NOT EXISTS passages_line ON passages (line, direction);
 	CREATE INDEX IF NOT EXISTS passages_journey ON passages (day, journey);
 
+	CREATE TABLE IF NOT EXISTS journeys (
+		day TEXT NOT NULL,
+		vehicle TEXT NOT NULL,
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		journey TEXT NOT NULL,
+		trip TEXT,
+		service_day TEXT,
+		first_at INTEGER NOT NULL,
+		last_at INTEGER NOT NULL,
+		samples INTEGER NOT NULL,
+		delay INTEGER,
+		cancelled INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS journeys_day ON journeys (day);
+	CREATE INDEX IF NOT EXISTS journeys_vehicle ON journeys (vehicle, day);
+	CREATE INDEX IF NOT EXISTS journeys_line ON journeys (line, day);
+
+	CREATE TABLE IF NOT EXISTS runs (
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		day TEXT NOT NULL,
+		hour INTEGER NOT NULL,
+		planned INTEGER NOT NULL,
+		seen INTEGER NOT NULL,
+		cancelled INTEGER NOT NULL,
+		PRIMARY KEY (line, direction, day, hour)
+	) WITHOUT ROWID;
+	CREATE INDEX IF NOT EXISTS runs_day ON runs (day);
+
 	CREATE TABLE IF NOT EXISTS gtfs_meta (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
