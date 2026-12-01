@@ -522,6 +522,12 @@ export function serviceDayStart(day: string): number {
 	return Math.round((noonUtc - (parisHour - 12) * 3_600_000) / 1000) - 12 * 3600;
 }
 
+function decodeTripId(id: string): string {
+	return id.replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) =>
+		String.fromCharCode(Number.parseInt(hex, 16)),
+	);
+}
+
 export function createTripMatcher(day: string) {
 	const db = getTclDb();
 	const services = activeServices(day);
@@ -555,7 +561,7 @@ export function createTripMatcher(day: string) {
 				return cache.get(cacheKey) ?? null;
 			}
 			let trip: number | null = null;
-			const direct = byTripId.get(tripId) as
+			const direct = byTripId.get(decodeTripId(tripId)) as
 				| { id: number; line: string; service_id: string }
 				| undefined;
 			const offset = call.aimed === null ? null : call.aimed - base;

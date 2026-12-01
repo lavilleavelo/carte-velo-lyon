@@ -25,7 +25,7 @@ import {
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters, vehicleNumber } from './vehicles';
 
-export const SUMMARY_VERSION = 14;
+export const SUMMARY_VERSION = 15;
 
 export const GRENETTE = {
 	westLon: 4.8327,
