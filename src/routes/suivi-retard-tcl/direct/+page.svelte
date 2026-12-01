@@ -1831,7 +1831,12 @@
 						>
 							{#snippet vehicle()}
 								Véhicule
-								<span class="font-medium text-gray-900 tabular-nums">n° {selected.number}</span>
+								<a
+									class="font-medium text-gray-900 tabular-nums underline decoration-gray-300 underline-offset-2 hover:decoration-gray-900"
+									href={resolve('/suivi-retard-tcl/vehicules/[numero]', {
+										numero: selected.number,
+									})}>n° {selected.number}</a
+								>
 							{/snippet}
 						</TclVehicleStops>
 					{:else}

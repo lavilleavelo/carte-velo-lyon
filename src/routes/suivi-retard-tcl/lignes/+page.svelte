@@ -66,6 +66,11 @@
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Carte en direct →</a
 			>
+			<a
+				href={resolve('/suivi-retard-tcl/vehicules')}
+				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+				>Véhicules →</a
+			>
 		</div>
 	</header>
 
