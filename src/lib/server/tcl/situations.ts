@@ -81,11 +81,15 @@ function epoch(value: unknown): number | null {
 }
 
 function parse(item: Record<string, unknown>, index: number): Situation {
+	const description = plain(texts(item.Description)[0] ?? '').replace(
+		/([a-zà-ÿ0-9)][.!?])(?=[A-ZÀ-ÖØ-Ý])/g,
+		'$1 ',
+	);
 	return {
 		id: texts(item.SituationNumber)[0] ?? String(index),
-		lines: new Set(lineRefs(item.Affects).map(lineOfRef)),
+		lines: new Set(lineRefs([item.Affects, item.Consequences]).map(lineOfRef)),
 		title: plain(texts(item.Summary)[0] ?? ''),
-		text: plain(texts(item.Description)[0] ?? ''),
+		text: description,
 		closed: item.Progress === 'CLOSED',
 		periods: list(item.ValidityPeriod).map((period) => ({
 			from: epoch((period as Record<string, unknown> | null)?.StartTime),
