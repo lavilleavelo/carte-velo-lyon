@@ -4,6 +4,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { todayInParis } from '$lib/server/counters/calendar';
+import { batchStamp, createBatchSync } from './batchSync';
 import { setLatestVehicles } from './vehicles';
 import {
 	estimatedJourneys,
@@ -25,6 +26,7 @@ export const DEFAULT_GRENETTE_LINES = 'TB11,C13,C14,C18';
 const AUTH_RETRY_MS = 60 * 60 * 1000;
 const RATE_LIMIT_RETRY_MS = 10 * 60 * 1000;
 const MAX_BACKOFF_MS = 2 * 60 * 1000;
+const MIN_PACE_MS = 3_000;
 const SCHEDULER_KEY = '__carteVeloLyonTclCollector';
 
 type FeedName = 'vm' | 'et' | 'sx' | 'stops';
@@ -39,6 +41,7 @@ type FeedStatus = {
 	lastErrorAt: string | null;
 	lastError: string | null;
 	consecutiveFailures: number;
+	nextPollAt: number | null;
 };
 
 type Context = {
@@ -47,6 +50,8 @@ type Context = {
 	patterns: RegExp[];
 	vmLines: Set<string> | null;
 	knownLines: Set<string>;
+	vmSync: ReturnType<typeof createBatchSync>;
+	vmWaitMs: number | null;
 };
 
 class AuthError extends Error {}
@@ -128,7 +133,9 @@ async function append(feed: FeedName, day: string, record: unknown): Promise<voi
 }
 
 async function pollVehicles(context: Context, state: FeedStatus): Promise<number> {
-	const received = new Date().toISOString();
+	const started = Date.now();
+	const received = new Date(started).toISOString();
+	context.vmWaitMs = null;
 	const { data, bytes } = await fetchJson(
 		`${SIRI_URL}/vehicle-monitoring.json?MaximumVehicles=3000`,
 		context.authorization,
@@ -136,7 +143,8 @@ async function pollVehicles(context: Context, state: FeedStatus): Promise<number
 	state.lastBytes = bytes;
 	const day = startDay();
 	const activities = vehicleActivities(data);
-	setLatestVehicles(received, activities);
+	const plan = context.vmSync.next(started, batchStamp(activities.map(recordedAt)));
+	context.vmWaitMs = plan.waitMs;
 	for (const activity of activities) {
 		const code = lineCode(activity);
 		if (code) {
@@ -158,6 +166,10 @@ async function pollVehicles(context: Context, state: FeedStatus): Promise<number
 			version: recordedAt(activity) ?? hash(activity),
 		}))
 		.filter(({ key, version }) => seen.vehicles.get(key) !== version);
+	if (plan.retried && fresh.length === 0) {
+		return 0;
+	}
+	setLatestVehicles(received, activities);
 	await append('vm', day, {
 		received,
 		responseTimestamp: responseTimestamp(data),
@@ -266,6 +278,7 @@ function schedule(
 	intervalMs: number,
 	context: Context,
 	poll: (context: Context, state: FeedStatus) => Promise<number>,
+	pace?: () => number | null,
 ): void {
 	const state: FeedStatus = {
 		intervalMs,
@@ -277,18 +290,25 @@ function schedule(
 		lastErrorAt: null,
 		lastError: null,
 		consecutiveFailures: 0,
+		nextPollAt: null,
 	};
 	status.feeds[name] = state;
 
 	const run = async () => {
 		const started = Date.now();
 		let delay = intervalMs;
+		let floor = 0;
 		try {
 			state.lastStored = await poll(context, state);
 			state.storedToday += state.lastStored;
 			state.polls++;
 			state.lastSuccessAt = new Date().toISOString();
 			state.consecutiveFailures = 0;
+			const paced = pace?.() ?? null;
+			if (paced !== null && Number.isFinite(paced)) {
+				delay = paced;
+				floor = MIN_PACE_MS;
+			}
 		} catch (error) {
 			state.consecutiveFailures++;
 			state.lastErrorAt = new Date().toISOString();
@@ -307,7 +327,9 @@ function schedule(
 				console.error(`[tcl] ${name} poll failed (${state.consecutiveFailures}):`, error);
 			}
 		}
-		setTimeout(run, Math.max(0, delay - (Date.now() - started))).unref();
+		const wait = Math.max(floor, delay - (Date.now() - started));
+		state.nextPollAt = Date.now() + wait;
+		setTimeout(run, wait).unref();
 	};
 	run();
 }
@@ -363,12 +385,15 @@ export function startTclCollector(): void {
 	const patterns = tokens.filter((token) => token.includes('*')).map(linePattern);
 	const vmLineList = parseLines(env.TCL_VM_LINES || '*');
 	const vmLines = vmLineList.includes('*') ? null : new Set([...vmLineList, ...lines]);
+	const vmIntervalMs = Number(env.TCL_VM_INTERVAL_S || 30) * 1000;
 	const context: Context = {
 		authorization: `Basic ${Buffer.from(`${login}:${password}`).toString('base64')}`,
 		lines,
 		patterns,
 		vmLines,
 		knownLines: new Set(),
+		vmSync: createBatchSync(vmIntervalMs),
+		vmWaitMs: null,
 	};
 	status.enabled = true;
 	status.startedAt = new Date().toISOString();
@@ -379,7 +404,7 @@ export function startTclCollector(): void {
 	console.log(
 		`[tcl] collecting et ${tokens.join(', ')} and vm ${vmLines ? [...vmLines].join(', ') : 'all lines'} into ${dataDir()}`,
 	);
-	schedule('vm', Number(env.TCL_VM_INTERVAL_S || 30) * 1000, context, pollVehicles);
+	schedule('vm', vmIntervalMs, context, pollVehicles, () => context.vmWaitMs);
 	schedule('et', Number(env.TCL_ET_INTERVAL_S || 60) * 1000, context, pollTimetables);
 	schedule('sx', 10 * 60_000, context, pollSituations);
 	schedule('stops', 6 * 60 * 60_000, context, pollStops);

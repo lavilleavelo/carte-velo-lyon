@@ -10,10 +10,11 @@ const MARGIN_MS = 1_500;
 export const GET: RequestHandler = ({ url }) => {
 	const line = url.searchParams.get('ligne');
 	const snapshot = liveVehicles(line === null ? null : lineName(line.toUpperCase()));
-	const interval = getTclStatus().feeds.vm?.intervalMs ?? DEFAULT_INTERVAL_MS;
-	const wait = snapshot.receivedAt
-		? Date.parse(snapshot.receivedAt) + interval + MARGIN_MS - Date.now()
-		: interval / 2;
+	const feed = getTclStatus().feeds.vm;
+	const interval = feed?.intervalMs ?? DEFAULT_INTERVAL_MS;
+	const next =
+		feed?.nextPollAt ?? (snapshot.receivedAt ? Date.parse(snapshot.receivedAt) + interval : null);
+	const wait = next === null ? interval / 2 : next + MARGIN_MS - Date.now();
 	const headers = {
 		'Cache-Control': 'no-store',
 		'X-Refresh-In': String(Math.min(30, Math.max(3, Math.ceil(wait / 1000)))),
