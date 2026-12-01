@@ -56,7 +56,7 @@
 		GeolocateControl,
 	} from 'svelte-maplibre-gl';
 	import * as maplibregl from 'maplibre-gl';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import MapStyleToggle from '$lib/components/map/MapStyleToggle.svelte';
 	import MapLabels from '$lib/components/map/labels/MapLabels.svelte';
 	import { STYLE_LABEL_SUPPORT } from '$lib/components/map/labels/labelLayers';
@@ -94,6 +94,7 @@
 		stopNamesZoom?: number;
 		detailZoom?: number;
 		class?: string;
+		tooltip?: Snippet<[string]>;
 		onSelect: (id: string | null) => void;
 		onHover?: (id: string | null) => void;
 		onStopSelect?: (id: number | null) => void;
@@ -126,6 +127,7 @@
 		stopNamesZoom = 14.5,
 		detailZoom = 13.5,
 		class: className = 'h-[70vh] min-h-[420px] w-full',
+		tooltip,
 		onSelect,
 		onHover,
 		onStopSelect,
@@ -218,6 +220,10 @@
 	const DOT_RADIUS = 7;
 	const DISC_RADIUS = 12;
 	const HOVER_ROUTE_WIDTH = 4;
+	const TIP_GAP = 14;
+	const TIP_DETAIL_GAP = 22;
+	const TIP_MARGIN = 8;
+	const TIP_ARROW_MARGIN = 16;
 	const PATH_DIRECTIONS = ['outbound', 'inbound', 'any'];
 	const FIT_PADDING = { top: 56, bottom: 56, left: 48, right: 64 };
 	const GESTURES = {
@@ -347,6 +353,7 @@
 
 	const browser = typeof document !== 'undefined';
 	const reducedMotion = browser && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const canHover = browser && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 	function canvasImage(size: number, paint: (context: CanvasRenderingContext2D) => void) {
 		const canvas = document.createElement('canvas');
@@ -860,6 +867,9 @@
 				track.lat = coordinates[1];
 				track.bearing = bearing;
 			}
+			if (vehicle.id === tipId) {
+				tipAt = coordinates;
+			}
 			const properties: Record<string, string | number> = {
 				id: vehicle.id,
 				line: vehicle.label ?? vehicle.line,
@@ -880,6 +890,7 @@
 			features.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } });
 		}
 		geojson = { type: 'FeatureCollection', features };
+		placeTip();
 		if (mark.length > 0 || rawFix.features.length > 0) {
 			rawFix = { type: 'FeatureCollection', features: mark };
 		}
@@ -984,6 +995,43 @@
 	const hovered = $derived(
 		hoveredId === null ? null : (vehicles.find((vehicle) => vehicle.id === hoveredId) ?? null),
 	);
+	const tipId = $derived(
+		tooltip && canHover && hovered && hovered.id !== selectedId ? hovered.id : null,
+	);
+	let tip = $state<HTMLElement | null>(null);
+	let tipWidth = $state(0);
+	let tipHeight = $state(0);
+	let tipAt: [number, number] | null = null;
+
+	function placeTip() {
+		if (!tip || !map || !tipAt) {
+			return;
+		}
+		const point = map.project(tipAt);
+		const gap = map.getZoom() >= DETAIL_ZOOM ? TIP_DETAIL_GAP : TIP_GAP;
+		const { clientWidth: width, clientHeight: height } = map.getContainer();
+		const room = point.y - gap - tipHeight;
+		const above = room >= TIP_MARGIN || room > height - point.y - gap - tipHeight;
+		const x = Math.max(TIP_MARGIN, Math.min(point.x - tipWidth / 2, width - tipWidth - TIP_MARGIN));
+		const y = above ? point.y - gap - tipHeight : point.y + gap;
+		const arrow = Math.max(TIP_ARROW_MARGIN, Math.min(point.x - x, tipWidth - TIP_ARROW_MARGIN));
+		tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+		tip.style.setProperty('--tip-arrow', `${Math.round(arrow)}px`);
+		tip.style.visibility = 'visible';
+		tip.dataset.side = above ? 'top' : 'bottom';
+	}
+
+	$effect(() => {
+		const id = tipId;
+		void tip;
+		void tipWidth;
+		void tipHeight;
+		untrack(() => {
+			const feature = geojson.features.find((item) => item.properties.id === id);
+			tipAt = feature ? feature.geometry.coordinates : null;
+			placeTip();
+		});
+	});
 	const hoverLine = $derived(
 		hovered && !shapes.some((shape) => shape.line === hovered.line) ? hovered.line : null,
 	);
@@ -1284,6 +1332,7 @@
 	{onclick}
 	{onzoomend}
 	{onmoveend}
+	onmove={placeTip}
 	style={mapStyleState.getMapStyleUrl()}
 	center={startView ? [startView.lon, startView.lat] : [4.85, 45.755]}
 	zoom={startView?.zoom ?? 12}
@@ -1776,4 +1825,21 @@
 			paint={{ 'text-color': ['get', 'textColor'], 'text-opacity': opacity }}
 		/>
 	</GeoJSONSource>
+	{#if tooltip && tipId !== null}
+		<div
+			bind:this={tip}
+			bind:offsetWidth={tipWidth}
+			bind:offsetHeight={tipHeight}
+			class="group pointer-events-none invisible absolute top-0 left-0 z-20"
+			data-side="top"
+		>
+			<span
+				class="absolute left-(--tip-arrow) size-3 -translate-x-1/2 rotate-45 bg-white shadow-md ring-1 ring-black/5 group-data-[side=bottom]:-top-1.5 group-data-[side=top]:-bottom-1.5"
+				aria-hidden="true"
+			></span>
+			<div class="relative rounded-xl bg-white shadow-xl ring-1 ring-black/5">
+				{@render tooltip(tipId)}
+			</div>
+		</div>
+	{/if}
 </MapLibre>

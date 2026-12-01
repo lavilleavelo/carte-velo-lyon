@@ -67,3 +67,15 @@ export function expectedTime(
 	}
 	return { planned, estimate, tone: toneOf(shift) };
 }
+
+export type Arrival = { at: string; planned: string | null; tone: string };
+
+export function arrivalTime(aimed: number, delay: number | null, now: number): Arrival {
+	const shift = delay === null ? 0 : shiftOf(delay);
+	const expected = aimed + shift;
+	return {
+		at: expected <= now ? 'imminent' : clockLabel(expected),
+		planned: shift === 0 ? null : clockLabel(aimed),
+		tone: toneOf(shift),
+	};
+}

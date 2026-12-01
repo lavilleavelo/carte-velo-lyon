@@ -40,7 +40,9 @@
 		type UndergroundTrip,
 	} from '$lib/components/tcl/underground';
 	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
-	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
+	import TclVehicleTip from '$lib/components/tcl/TclVehicleTip.svelte';
+	import type { UpcomingStop } from '$lib/components/tcl/TclUpcomingStops.svelte';
+	import { arrivalTime, expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -74,6 +76,8 @@
 		routes: MapShape['routes'];
 		stops: MapShape['stops'];
 	};
+	type AheadStop = { id: number | null; name: string; aimed: number | null };
+	type Ahead = { stops: AheadStop[]; end: boolean; loading: boolean };
 	type KindKey = 'metro' | 'tram' | 'boat' | 'strong' | 'bus';
 	type TraceKey = 'tram' | 'strong' | 'bus';
 	type StopSheet = {
@@ -136,6 +140,9 @@
 	const TRAFFIC_LOAD_ZOOM = 15;
 	const TRAFFIC_RETRY_MS = 30_000;
 	const HOVER_SHAPE_DELAY_MS = 120;
+	const MAX_AHEADS = 300;
+	const MAX_DRIFT_S = 45 * 60;
+	const TIP_STOPS = 4;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
@@ -323,6 +330,11 @@
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
+	const aheads = new SvelteMap<
+		string,
+		{ stop: number | null; stops: { id: number; name: string | null; aimed: number }[] } | 'loading'
+	>();
+	const requestedAheads = new Set<string>();
 	const lineShapes = new SvelteMap<string, LineShape | 'loading' | 'missing'>();
 
 	const dayHours = $derived(data.replay.find((item) => item.day === day)?.hours ?? []);
@@ -657,6 +669,140 @@
 		}
 		const timer = setTimeout(() => (hoverShapeLine = line), HOVER_SHAPE_DELAY_MS);
 		return () => clearTimeout(timer);
+	});
+
+	function loadAhead(vehicle: Shown) {
+		const key = `${vehicle.id}|${vehicle.stopId}`;
+		if (requestedAheads.has(key)) {
+			return;
+		}
+		if (requestedAheads.size >= MAX_AHEADS) {
+			const kept = selection?.id;
+			for (const known of [...requestedAheads]) {
+				if (!known.startsWith(`${kept}|`)) {
+					requestedAheads.delete(known);
+				}
+			}
+			for (const id of [...aheads.keys()]) {
+				if (id !== kept) {
+					aheads.delete(id);
+				}
+			}
+		}
+		requestedAheads.add(key);
+		if (!aheads.has(vehicle.id)) {
+			aheads.set(vehicle.id, 'loading');
+		}
+		const params = new URLSearchParams({ ligne: vehicle.line });
+		fetch(`/api/tcl/vehicules/${encodeURIComponent(vehicle.number)}?${params}`)
+			.then(async (response) => {
+				if (response.ok) {
+					aheads.set(vehicle.id, await response.json());
+				} else if (aheads.get(vehicle.id) === 'loading') {
+					aheads.delete(vehicle.id);
+				}
+			})
+			.catch(() => {
+				requestedAheads.delete(key);
+				if (aheads.get(vehicle.id) === 'loading') {
+					aheads.delete(vehicle.id);
+				}
+			});
+	}
+
+	function aheadKey(vehicle: Shown | null): string | null {
+		return mode === 'live' && vehicle && !vehicle.theoretical && vehicle.stopId !== null
+			? `${vehicle.id}|${vehicle.stopId}`
+			: null;
+	}
+
+	const hoverAheadKey = $derived(aheadKey(hoverVehicle));
+
+	$effect(() => {
+		if (hoverAheadKey === null) {
+			return;
+		}
+		const vehicle = untrack(() => hoverVehicle);
+		const timer = setTimeout(() => vehicle && loadAhead(vehicle), HOVER_SHAPE_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
+
+	function aheadOf(vehicle: Shown): Ahead {
+		if (vehicle.theoretical) {
+			const at = (now + clockOffset) / 1000;
+			const trip = undergroundTrips.find((item) => `rame|${item.id}` === vehicle.id);
+			return {
+				stops: (trip?.stops ?? [])
+					.filter(([, , time]) => time > at)
+					.map(([, , time, name, id]) => ({ id: id ?? null, name, aimed: time })),
+				end: true,
+				loading: false,
+			};
+		}
+		const next: AheadStop[] = vehicle.nextStopName
+			? [{ id: vehicle.nextStopId, name: vehicle.nextStopName, aimed: vehicle.nextStopAimed }]
+			: [];
+		const known = aheads.get(vehicle.id);
+		if (known === undefined || known === 'loading' || known.stops.length === 0) {
+			return { stops: next, end: false, loading: known === 'loading' };
+		}
+		const stops = known.stops.map((stop) => ({
+			id: stop.id,
+			name: stop.name ?? `Arrêt ${stop.id}`,
+			aimed: stop.aimed,
+		}));
+		const start = stops.findIndex((stop) => stop.id === vehicle.nextStopId);
+		if (start >= 0) {
+			return { stops: stops.slice(start), end: true, loading: false };
+		}
+		if (known.stop !== null && known.stop === vehicle.nextStopId) {
+			return { stops: [...next, ...stops], end: true, loading: false };
+		}
+		return { stops: next, end: false, loading: false };
+	}
+
+	function drifts(vehicle: Shown, at: number): boolean {
+		const aimed = vehicle.nextStopAimed ?? vehicle.stopAimed;
+		return (
+			!vehicle.theoretical &&
+			aimed !== null &&
+			Math.abs(aimed + (vehicle.delay ?? 0) - at) > MAX_DRIFT_S
+		);
+	}
+
+	function upcoming(vehicle: Shown, stops: AheadStop[]): UpcomingStop[] {
+		const delay = vehicle.theoretical ? null : vehicle.delay;
+		const at = (now + clockOffset) / 1000;
+		const timed = !drifts(vehicle, at);
+		return stops.map((stop) => ({
+			id: stop.id,
+			name: stop.name,
+			time: stop.aimed === null || !timed ? null : arrivalTime(stop.aimed, delay, at),
+		}));
+	}
+
+	const tipData = $derived.by(() => {
+		const vehicle = hoverVehicle;
+		if (!vehicle) {
+			return null;
+		}
+		const ahead = aheadOf(vehicle);
+		const all = upcoming(vehicle, ahead.stops);
+		const cut = all.length > TIP_STOPS;
+		const age = vehicle.age === null ? null : vehicle.age + (now - coarseNow) / 1000;
+		return {
+			vehicle,
+			stops: cut ? [...all.slice(0, TIP_STOPS - 1), all[all.length - 1]] : all,
+			skip: cut ? all.length - TIP_STOPS : 0,
+			end: ahead.end,
+			loading: ahead.loading,
+			status: vehicle.theoretical
+				? { label: 'Position théorique', tone: 'bg-gray-100 text-gray-700' }
+				: mode === 'live' || vehicle.delay !== null
+					? { label: delayLabel(vehicle.delay), tone: delayTone(vehicle.delay) }
+					: null,
+			age: age === null ? null : { label: `il y a ${ageLabel(age)}`, fresh: age < AGING_S },
+		};
 	});
 
 	const mapVehicles = $derived(
@@ -1169,6 +1315,26 @@
 	{/if}
 {/snippet}
 
+{#snippet vehicleTip(id: string)}
+	{#if tipData && tipData.vehicle.id === id}
+		{@const vehicle = tipData.vehicle}
+		<TclVehicleTip
+			label={lineLabel(vehicle.line)}
+			color={colors[vehicle.line]?.color ?? '#6b7280'}
+			text={colors[vehicle.line]?.text ?? '#ffffff'}
+			destination={vehicle.destinationName ??
+				(vehicle.direction === 'inbound' ? 'Sens retour' : 'Sens aller')}
+			status={tipData.status}
+			number={vehicle.number}
+			age={tipData.age}
+			stops={tipData.stops}
+			skip={tipData.skip}
+			end={tipData.end}
+			loading={tipData.loading}
+		/>
+	{/if}
+{/snippet}
+
 {#snippet filters(inDrawer: boolean)}
 	<div class="space-y-5">
 		<p class="text-sm">
@@ -1358,7 +1524,10 @@
 		</div>
 
 		<div class="space-y-2 border-t border-gray-100 pt-4 text-xs leading-relaxed text-gray-600">
-			<p>Cliquez sur un véhicule pour n'afficher que sa ligne, avec son tracé et ses arrêts.</p>
+			<p>
+				Survolez un véhicule pour voir ses prochains arrêts. Cliquez dessus pour n'afficher que sa
+				ligne, avec son tracé et ses arrêts.
+			</p>
 			<p>
 				Métro et funiculaire : TCL ne publie pas la position des rames. Elles sont placées d'après
 				les horaires théoriques et cerclées de blanc.
@@ -1393,6 +1562,12 @@
 						Le «&nbsp;dernier arrêt atteint&nbsp;» est celui que TCL annonce : le flux ne donne pas
 						le prochain arrêt. Le retard est celui que TCL calcule, la couleur celle des horaires
 						théoriques de SYTRAL Mobilités.
+					</p>
+					<p>
+						L'heure d'arrivée aux arrêts suivants est l'horaire théorique décalé du retard actuel :
+						elle suppose que le véhicule ne rattrape ni n'accumule de retard d'ici là. Elle n'est
+						pas affichée quand l'horaire annoncé par TCL s'écarte de plus de 45 minutes de l'heure
+						actuelle.
 					</p>
 					<p>
 						Pour les journées passées, le serveur garde une image par minute. La destination et le
@@ -1438,6 +1613,7 @@
 				glideEasing={mode === 'live' ? 'out' : 'linear'}
 				maxGlideMeters={mode === 'live' ? 3_000 : 2_500}
 				class="h-full w-full"
+				tooltip={vehicleTip}
 				onSelect={select}
 				onHover={(id) => (hoverId = id)}
 				onStopSelect={chooseStop}
