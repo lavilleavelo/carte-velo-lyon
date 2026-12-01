@@ -157,3 +157,34 @@ export function slicePath(path: RoutePath, from: number, to: number): [number, n
 	coordinates.push([end.lon, end.lat]);
 	return coordinates;
 }
+
+export type TraceResponse = {
+	lines: Record<string, { d: string; p: number[] }[]>;
+	stops?: Record<string, { outbound: number[]; inbound: number[] }>;
+};
+
+export function readTraces(body: TraceResponse): Map<string, RoutePath[]> {
+	const found = new Map<string, RoutePath[]>();
+	for (const [line, traces] of Object.entries(body.lines)) {
+		for (const trace of traces) {
+			const path = decodePath(trace.p);
+			if (!path) {
+				continue;
+			}
+			const stops = body.stops?.[line];
+			if (stops) {
+				attachStops(
+					path,
+					trace.d === 'outbound'
+						? stops.outbound
+						: trace.d === 'inbound'
+							? stops.inbound
+							: [...stops.outbound, ...stops.inbound],
+				);
+			}
+			const key = `${line}|${trace.d}`;
+			found.set(key, [...(found.get(key) ?? []), path]);
+		}
+	}
+	return found;
+}

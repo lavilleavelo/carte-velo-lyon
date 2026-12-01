@@ -17,8 +17,9 @@
 	const ogImage = $derived(page.data.seo?.image ?? `${SITE.url}${SITE.ogImagePath}`);
 	const ogImageAlt = $derived(page.data.seo?.imageAlt ?? SITE.ogImageAlt);
 
+	const embedded = $derived(page.url.pathname.startsWith('/integration/'));
 	const showFooter = $derived(
-		page.url.pathname !== '/' && page.url.pathname !== '/suivi-retard-tcl/direct',
+		!embedded && page.url.pathname !== '/' && page.url.pathname !== '/suivi-retard-tcl/direct',
 	);
 
 	const queryClient = new QueryClient();
@@ -117,12 +118,15 @@
 	{/if}
 
 	<div class="flex min-h-screen flex-col overflow-x-clip">
-		<Navbar currentPath={page.url.pathname} />
+		{#if !embedded}
+			<Navbar currentPath={page.url.pathname} />
+		{/if}
 		<main
 			class="mx-auto w-full flex-1 px-4 sm:px-6 lg:px-8 {page.url.pathname === '/accidents' ||
 			page.url.pathname === '/velov' ||
 			page.url.pathname === '/suivi-retard-tcl/direct' ||
-			page.url.pathname === '/'
+			page.url.pathname === '/' ||
+			embedded
 				? 'max-w-none px-0! sm:px-0! lg:px-0!'
 				: 'max-w-7xl'}"
 		>

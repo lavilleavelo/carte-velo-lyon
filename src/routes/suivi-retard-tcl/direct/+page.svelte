@@ -15,6 +15,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Code from '@lucide/svelte/icons/code';
 	import Funnel from '@lucide/svelte/icons/funnel';
 	import FunnelX from '@lucide/svelte/icons/funnel-x';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -37,7 +38,7 @@
 		type LiveUrlState,
 		type LiveView,
 	} from '$lib/components/tcl/liveUrl';
-	import { attachStops, decodePath, type RoutePath } from '$lib/components/tcl/routePath';
+	import { readTraces, type RoutePath, type TraceResponse } from '$lib/components/tcl/routePath';
 	import {
 		UNDERGROUND_LINES,
 		trainsAt,
@@ -340,6 +341,8 @@
 	let situations = $state.raw<(Situation & { lines: string[] })[]>([]);
 	let situationsOpen = $state(false);
 	let situationsShown = $state.raw<(Situation & { lines: string[] })[]>([]);
+	let embedOpen = $state(false);
+	let embedCopied = $state(false);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
 	const aheads = createAheads();
 	const lineShapes = new SvelteMap<string, LineShape | 'loading' | 'missing'>();
@@ -848,30 +851,10 @@
 				if (!response.ok) {
 					throw new Error(String(response.status));
 				}
-				const body = (await response.json()) as {
-					lines: Record<string, { d: string; p: number[] }[]>;
-					stops?: Record<string, { outbound: number[]; inbound: number[] }>;
-				};
+				const found = readTraces((await response.json()) as TraceResponse);
 				const next = new Map(paths);
-				for (const [line, traces] of Object.entries(body.lines)) {
-					for (const trace of traces) {
-						const path = decodePath(trace.p);
-						if (path) {
-							const stops = body.stops?.[line];
-							if (stops) {
-								attachStops(
-									path,
-									trace.d === 'outbound'
-										? stops.outbound
-										: trace.d === 'inbound'
-											? stops.inbound
-											: [...stops.outbound, ...stops.inbound],
-								);
-							}
-							const key = `${line}|${trace.d}`;
-							next.set(key, [...(next.get(key) ?? []), path]);
-						}
-					}
+				for (const [key, list] of found) {
+					next.set(key, [...(next.get(key) ?? []), ...list]);
 				}
 				paths = next;
 				for (const line of wanted) {
@@ -1244,6 +1227,32 @@
 		lines = next && next.length > 0 ? next : null;
 	}
 
+	const embedUrl = $derived.by(() => {
+		const params = new URLSearchParams();
+		for (const line of lines ?? []) {
+			params.append('ligne', line);
+		}
+		if (colorMode === 'delay') {
+			params.set('couleur', 'retard');
+		}
+		const query = params.toString();
+		return `${page.url.origin}${resolve('/integration/tcl')}${query ? `?${query}` : ''}`;
+	});
+
+	const embedCode = $derived(
+		`<iframe src="${embedUrl}" width="100%" height="480" style="border:0" loading="lazy" title="Bus et trams TCL en direct"></iframe>`,
+	);
+
+	async function copyEmbed() {
+		try {
+			await navigator.clipboard.writeText(embedCode);
+			embedCopied = true;
+			setTimeout(() => (embedCopied = false), 2_000);
+		} catch {
+			embedCopied = false;
+		}
+	}
+
 	function showEverything() {
 		hiddenKinds = [];
 		lines = null;
@@ -1352,11 +1361,21 @@
 
 {#snippet filters(inDrawer: boolean)}
 	<div class="space-y-5">
-		<p class="text-sm">
+		<p class="flex flex-wrap items-center justify-between gap-2 text-sm">
 			<a
 				class="font-medium text-brand-navy underline-offset-2 hover:underline"
 				href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
 			>
+			{#if mode === 'live'}
+				<button
+					type="button"
+					class="inline-flex h-8 items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
+					onclick={() => (embedOpen = true)}
+				>
+					<Code class="size-3.5" />
+					Intégrer cette carte
+				</button>
+			{/if}
 		</p>
 		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">Lignes</h2>
@@ -2104,6 +2123,41 @@
 		</Dialog.Header>
 		<div class="-mr-2 flex-1 overflow-y-auto pr-2">
 			<TclSituations situations={situationsShown} showLines />
+		</div>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={embedOpen}>
+	<Dialog.Content class="flex max-h-[85dvh] flex-col sm:max-w-xl">
+		<Dialog.Header>
+			<Dialog.Title>Intégrer cette carte</Dialog.Title>
+		</Dialog.Header>
+		<div class="space-y-3 text-sm leading-relaxed text-gray-700">
+			<p>
+				Copiez ce code dans une page web pour y afficher les véhicules en direct{lines
+					? ` des lignes ${lines.map(lineLabel).join(', ')}`
+					: ' de tout le réseau'}{colorMode === 'delay' ? ', colorés selon leur retard' : ''}. Pour
+				changer les lignes ou les couleurs, modifiez la carte puis revenez ici.
+			</p>
+			<textarea
+				readonly
+				rows="4"
+				class="w-full resize-none rounded-md border border-gray-300 bg-gray-50 p-2 font-mono text-xs text-gray-800"
+				onfocus={(event) => event.currentTarget.select()}>{embedCode}</textarea
+			>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<a
+					href={embedUrl}
+					target="_blank"
+					rel="noopener"
+					class="font-medium text-brand-navy underline-offset-2 hover:underline">Aperçu ↗</a
+				>
+				<button
+					type="button"
+					class="h-9 rounded-md bg-brand-navy px-3 text-sm font-medium text-white hover:bg-brand-navy/90"
+					onclick={copyEmbed}>{embedCopied ? 'Copié' : 'Copier le code'}</button
+				>
+			</div>
 		</div>
 	</Dialog.Content>
 </Dialog.Root>
