@@ -142,7 +142,7 @@ export function createJourneyCollector() {
 			}
 			const call = (journey.MonitoredCall ?? {}) as Json;
 			const stopId = stopIdOf(call);
-			const aimed = epoch(call.AimedArrivalTime) ?? epoch(call.AimedDepartureTime);
+			const aimed = epoch(call.AimedDepartureTime) ?? epoch(call.AimedArrivalTime);
 			if (
 				stopId !== null &&
 				aimed !== null &&

@@ -140,7 +140,7 @@ export function createPassageDetector() {
 			track.direction,
 			{
 				stopId: stopIdOf(call),
-				aimed: epoch(call.AimedArrivalTime) ?? epoch(call.AimedDepartureTime),
+				aimed: epoch(call.AimedDepartureTime) ?? epoch(call.AimedArrivalTime),
 			},
 		);
 		if (trip === null) {
