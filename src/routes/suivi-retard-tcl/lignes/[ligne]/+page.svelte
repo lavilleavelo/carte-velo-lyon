@@ -101,6 +101,7 @@
 		timeZone: 'Europe/Paris',
 	});
 	const numberFormat = new Intl.NumberFormat('fr-FR');
+	const parisDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
 
 	function readParams(params: URLSearchParams) {
 		const sens = params.get('sens');
@@ -579,16 +580,33 @@
 		};
 	});
 
+	function daysUntil(day: string): number {
+		return Math.round((noonOf(day).getTime() - noonOf(sheet.today).getTime()) / 86_400_000);
+	}
+
 	const pause = $derived.by(() => {
 		if (!sheet.pause || shown.length > 0) {
 			return null;
 		}
-		const days = sheet.pause.resume
-			? Math.round(
-					(noonOf(sheet.pause.resume).getTime() - noonOf(sheet.today).getTime()) / 86_400_000,
-				)
-			: null;
-		return { ...sheet.pause, days, long: days === null || days >= LONG_PAUSE_DAYS };
+		const planned = sheet.pause.resume ? daysUntil(sheet.pause.resume) : null;
+		const long = planned === null || planned >= LONG_PAUSE_DAYS;
+		const ends = sheet.situations
+			.flatMap((situation) =>
+				situation.active && situation.to !== null ? [parisDay.format(situation.to)] : [],
+			)
+			.sort();
+		const announced = long ? (ends.at(-1) ?? null) : null;
+		const resume =
+			announced !== null && (sheet.pause.resume === null || announced > sheet.pause.resume)
+				? announced
+				: sheet.pause.resume;
+		return {
+			...sheet.pause,
+			resume,
+			announced: resume !== sheet.pause.resume,
+			days: resume ? daysUntil(resume) : null,
+			long,
+		};
 	});
 
 	const mapVehicles = $derived(
@@ -962,7 +980,12 @@
 				</p>
 				<p class="mt-0.5 leading-relaxed text-gray-700">
 					Aucune course n’est prévue aujourd’hui dans les horaires publiés.
-					{#if pause.resume}
+					{#if pause.resume && pause.announced}
+						Interruption annoncée par TCL jusqu’au
+						<strong class="font-semibold text-gray-900"
+							>{fullDayFormat.format(noonOf(pause.resume))}</strong
+						>{pause.days !== null && pause.days > 1 ? ` (dans ${pause.days} jours)` : ''}.
+					{:else if pause.resume}
 						{pause.long ? 'Reprise prévue le' : 'Prochain jour de circulation :'}
 						<strong class="font-semibold text-gray-900"
 							>{fullDayFormat.format(noonOf(pause.resume))}</strong
