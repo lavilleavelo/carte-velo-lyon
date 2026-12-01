@@ -33,7 +33,13 @@
 	} from '$lib/components/tcl/delayMap';
 	import { expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
 	import { trainsAt } from '$lib/components/tcl/underground';
-	import { aheadKey, createAheads, tipStops, upcoming } from '$lib/components/tcl/vehicleAhead';
+	import {
+		aheadKey,
+		createAheads,
+		drifts,
+		tipStops,
+		upcoming,
+	} from '$lib/components/tcl/vehicleAhead';
 	import { untrack } from 'svelte';
 	import type { PageProps } from './$types';
 
@@ -150,6 +156,7 @@
 	}
 	let selectedId = $state<string | null>(null);
 	let hoverId = $state<string | null>(null);
+	let laterOpen = $state(false);
 	let live = $derived(sheet.now);
 	let trips = $derived(sheet.trips);
 	let now = $state(Date.now());
@@ -504,6 +511,7 @@
 		hoverId === null ? null : (shown.find((vehicle) => vehicle.id === hoverId) ?? null),
 	);
 	const hoverAheadKey = $derived(aheadKey(hoverVehicle));
+	const selectedAheadKey = $derived(aheadKey(selected));
 	const aheads = createAheads();
 
 	$effect(() => {
@@ -514,6 +522,21 @@
 		const timer = setTimeout(() => vehicle && aheads.load(vehicle, selectedId), HOVER_DELAY_MS);
 		return () => clearTimeout(timer);
 	});
+
+	$effect(() => {
+		if (selectedAheadKey !== null) {
+			untrack(() => selected && aheads.load(selected, selected.id));
+		}
+	});
+
+	const selectedAhead = $derived(
+		selected ? aheads.of(selected, trips, (now + clockOffset) / 1000) : null,
+	);
+	const later = $derived(
+		selected && selectedAhead
+			? upcoming(selected, selectedAhead.stops.slice(1), (now + clockOffset) / 1000)
+			: [],
+	);
 
 	const tipData = $derived.by(() => {
 		const vehicle = hoverVehicle;
@@ -543,23 +566,28 @@
 			return { last: null, next: null };
 		}
 		const delay = selected.theoretical ? null : selected.delay;
+		const drifting = drifts(selected, (coarseNow + clockOffset) / 1000);
 		return {
 			last: selected.stopName
 				? {
 						name: selected.stopName,
 						id: null,
-						time: passedTime(
-							selected.stopAimed,
-							delay,
-							selected.fixAt === null ? null : selected.fixAt / 1000,
-						),
+						time: drifting
+							? null
+							: passedTime(
+									selected.stopAimed,
+									delay,
+									selected.fixAt === null ? null : selected.fixAt / 1000,
+								),
 					}
 				: null,
 			next: selected.nextStopName
 				? {
 						name: selected.nextStopName,
 						id: null,
-						time: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
+						time: drifting
+							? null
+							: expectedTime(selected.nextStopAimed, delay, (coarseNow + clockOffset) / 1000),
 					}
 				: null,
 		};
@@ -1250,7 +1278,7 @@
 									onStopSelect={showStop}
 								/>
 								<div
-									class="pointer-events-none absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5"
+									class="pointer-events-none absolute top-3 left-3 z-10 flex max-h-[calc(100%-1.5rem)] w-64 max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5 overflow-y-auto"
 								>
 									<span
 										class="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-sm"
@@ -1298,7 +1326,14 @@
 														: shift(selected.delay)}</span
 												>
 											{/if}
-											<TclVehicleStops color={sheet.color} last={rail.last} next={rail.next}>
+											<TclVehicleStops
+												color={sheet.color}
+												last={rail.last}
+												next={rail.next}
+												{later}
+												end={selectedAhead?.end}
+												bind:open={laterOpen}
+											>
 												{#snippet vehicle()}
 													{#if selected.number}
 														<span class="block"
