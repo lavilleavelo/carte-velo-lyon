@@ -41,8 +41,14 @@
 	} from '$lib/components/tcl/underground';
 	import TclVehicleStops from '$lib/components/tcl/TclVehicleStops.svelte';
 	import TclVehicleTip from '$lib/components/tcl/TclVehicleTip.svelte';
-	import type { UpcomingStop } from '$lib/components/tcl/TclUpcomingStops.svelte';
 	import { arrivalTime, expectedTime, passedTime } from '$lib/components/tcl/stopTimes';
+	import {
+		aheadKey,
+		createAheads,
+		drifts,
+		tipStops,
+		upcoming,
+	} from '$lib/components/tcl/vehicleAhead';
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageProps } from './$types';
@@ -76,8 +82,6 @@
 		routes: MapShape['routes'];
 		stops: MapShape['stops'];
 	};
-	type AheadStop = { id: number | null; name: string; aimed: number | null };
-	type Ahead = { stops: AheadStop[]; end: boolean; loading: boolean };
 	type KindKey = 'metro' | 'tram' | 'boat' | 'strong' | 'bus';
 	type TraceKey = 'tram' | 'strong' | 'bus';
 	type StopSheet = {
@@ -140,9 +144,6 @@
 	const TRAFFIC_LOAD_ZOOM = 15;
 	const TRAFFIC_RETRY_MS = 30_000;
 	const HOVER_SHAPE_DELAY_MS = 120;
-	const MAX_AHEADS = 300;
-	const MAX_DRIFT_S = 45 * 60;
-	const TIP_STOPS = 4;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
@@ -331,11 +332,7 @@
 	let peekContent = $state(0);
 	let laterOpen = $state(false);
 	const frames = new SvelteMap<string, Map<number, Frame> | 'loading' | 'missing'>();
-	const aheads = new SvelteMap<
-		string,
-		{ stop: number | null; stops: { id: number; name: string | null; aimed: number }[] } | 'loading'
-	>();
-	const requestedAheads = new Set<string>();
+	const aheads = createAheads();
 	const lineShapes = new SvelteMap<string, LineShape | 'loading' | 'missing'>();
 
 	const dayHours = $derived(data.replay.find((item) => item.day === day)?.hours ?? []);
@@ -676,51 +673,6 @@
 		return () => clearTimeout(timer);
 	});
 
-	function loadAhead(vehicle: Shown) {
-		const key = `${vehicle.id}|${vehicle.stopId}`;
-		if (requestedAheads.has(key)) {
-			return;
-		}
-		if (requestedAheads.size >= MAX_AHEADS) {
-			const kept = selection?.id;
-			for (const known of [...requestedAheads]) {
-				if (!known.startsWith(`${kept}|`)) {
-					requestedAheads.delete(known);
-				}
-			}
-			for (const id of [...aheads.keys()]) {
-				if (id !== kept) {
-					aheads.delete(id);
-				}
-			}
-		}
-		requestedAheads.add(key);
-		if (!aheads.has(vehicle.id)) {
-			aheads.set(vehicle.id, 'loading');
-		}
-		const params = new URLSearchParams({ ligne: vehicle.line });
-		fetch(`/api/tcl/vehicules/${encodeURIComponent(vehicle.number)}?${params}`)
-			.then(async (response) => {
-				if (response.ok) {
-					aheads.set(vehicle.id, await response.json());
-				} else if (aheads.get(vehicle.id) === 'loading') {
-					aheads.delete(vehicle.id);
-				}
-			})
-			.catch(() => {
-				requestedAheads.delete(key);
-				if (aheads.get(vehicle.id) === 'loading') {
-					aheads.delete(vehicle.id);
-				}
-			});
-	}
-
-	function aheadKey(vehicle: Shown | null): string | null {
-		return mode === 'live' && vehicle && !vehicle.theoretical && vehicle.stopId !== null
-			? `${vehicle.id}|${vehicle.stopId}`
-			: null;
-	}
-
 	const hoverAheadKey = $derived(aheadKey(hoverVehicle));
 	const selectedAheadKey = $derived(aheadKey(selected));
 
@@ -729,76 +681,26 @@
 			return;
 		}
 		const vehicle = untrack(() => hoverVehicle);
-		const timer = setTimeout(() => vehicle && loadAhead(vehicle), HOVER_SHAPE_DELAY_MS);
+		const timer = setTimeout(
+			() => vehicle && aheads.load(vehicle, selection?.id ?? null),
+			HOVER_SHAPE_DELAY_MS,
+		);
 		return () => clearTimeout(timer);
 	});
 
 	$effect(() => {
 		if (selectedAheadKey !== null) {
-			const vehicle = untrack(() => selected);
-			if (vehicle) {
-				loadAhead(vehicle);
-			}
+			untrack(() => selected && aheads.load(selected, selected.id));
 		}
 	});
 
-	function aheadOf(vehicle: Shown): Ahead {
-		if (vehicle.theoretical) {
-			const at = (now + clockOffset) / 1000;
-			const trip = undergroundTrips.find((item) => `rame|${item.id}` === vehicle.id);
-			return {
-				stops: (trip?.stops ?? [])
-					.filter(([, , time]) => time > at)
-					.map(([, , time, name, id]) => ({ id: id ?? null, name, aimed: time })),
-				end: true,
-				loading: false,
-			};
-		}
-		const next: AheadStop[] = vehicle.nextStopName
-			? [{ id: vehicle.nextStopId, name: vehicle.nextStopName, aimed: vehicle.nextStopAimed }]
-			: [];
-		const known = aheads.get(vehicle.id);
-		if (known === undefined || known === 'loading' || known.stops.length === 0) {
-			return { stops: next, end: false, loading: known === 'loading' };
-		}
-		const stops = known.stops.map((stop) => ({
-			id: stop.id,
-			name: stop.name ?? `Arrêt ${stop.id}`,
-			aimed: stop.aimed,
-		}));
-		const start = stops.findIndex((stop) => stop.id === vehicle.nextStopId);
-		if (start >= 0) {
-			return { stops: stops.slice(start), end: true, loading: false };
-		}
-		if (known.stop !== null && known.stop === vehicle.nextStopId) {
-			return { stops: [...next, ...stops], end: true, loading: false };
-		}
-		return { stops: next, end: false, loading: false };
-	}
-
-	function drifts(vehicle: Shown, at: number): boolean {
-		const aimed = vehicle.nextStopAimed ?? vehicle.stopAimed;
-		return (
-			!vehicle.theoretical &&
-			aimed !== null &&
-			Math.abs(aimed + (vehicle.delay ?? 0) - at) > MAX_DRIFT_S
-		);
-	}
-
-	function upcoming(vehicle: Shown, stops: AheadStop[]): UpcomingStop[] {
-		const delay = vehicle.theoretical ? null : vehicle.delay;
-		const at = (now + clockOffset) / 1000;
-		const timed = !drifts(vehicle, at);
-		return stops.map((stop) => ({
-			id: stop.id,
-			name: stop.name,
-			time: stop.aimed === null || !timed ? null : arrivalTime(stop.aimed, delay, at),
-		}));
-	}
-
-	const selectedAhead = $derived(selected ? aheadOf(selected) : null);
+	const selectedAhead = $derived(
+		selected ? aheads.of(selected, undergroundTrips, (now + clockOffset) / 1000) : null,
+	);
 	const later = $derived(
-		selected && selectedAhead ? upcoming(selected, selectedAhead.stops.slice(1)) : [],
+		selected && selectedAhead
+			? upcoming(selected, selectedAhead.stops.slice(1), (now + clockOffset) / 1000)
+			: [],
 	);
 
 	const tipData = $derived.by(() => {
@@ -806,14 +708,12 @@
 		if (!vehicle) {
 			return null;
 		}
-		const ahead = aheadOf(vehicle);
-		const all = upcoming(vehicle, ahead.stops);
-		const cut = all.length > TIP_STOPS;
+		const at = (now + clockOffset) / 1000;
+		const ahead = aheads.of(vehicle, undergroundTrips, at);
 		const age = vehicle.age === null ? null : vehicle.age + (now - coarseNow) / 1000;
 		return {
 			vehicle,
-			stops: cut ? [...all.slice(0, TIP_STOPS - 1), all[all.length - 1]] : all,
-			skip: cut ? all.length - TIP_STOPS : 0,
+			...tipStops(upcoming(vehicle, ahead.stops, at)),
 			end: ahead.end,
 			loading: ahead.loading,
 			status: vehicle.theoretical
