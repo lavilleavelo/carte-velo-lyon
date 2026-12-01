@@ -57,7 +57,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const response = await resolve(
 		event,
-		event.url.pathname.startsWith('/suivi-retard-tcl')
+		event.url.pathname.startsWith('/suivi-retard-tcl') ||
+			event.url.pathname.startsWith('/integration/')
 			? { preload: ({ type }) => type === 'css' }
 			: undefined,
 	);
