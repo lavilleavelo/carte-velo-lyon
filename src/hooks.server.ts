@@ -6,6 +6,7 @@ import { startTclSummaries } from '$lib/server/tcl/summary';
 
 const ALLOWED_ORIGINS = new Set([
 	'https://dazzling-gumdrop-a1bad4.netlify.app',
+	'https://fascinating-torrone-1b12bf.netlify.app',
 	'https://cyclopolis.fr',
 	'https://www.cyclopolis.fr',
 	'http://localhost:5173',
