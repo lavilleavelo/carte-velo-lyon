@@ -38,6 +38,7 @@ const MAX_SAMPLE_GAP_S = 95;
 const MAX_TRAVERSAL_S = 20 * 60;
 const MAX_DELAY_S = 2 * 60 * 60;
 const MAX_SEGMENT_M = 1500;
+const VM_PERIOD_S = 30;
 const REFRESH_MS = 15 * 60 * 1000;
 const FEEDS = ['vm', 'et', 'sx', 'stops'] as const;
 const SCHEDULER_KEY = '__carteVeloLyonTclSummaries';
@@ -230,8 +231,8 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 	}
 
 	let previousReceived: number | null = null;
+	let coveredS = 0;
 	for await (const record of readRecords(vmPath)) {
-		summary.vmRecords++;
 		let hour: number | null = null;
 		if (typeof record.received === 'string') {
 			const at = Date.parse(record.received);
@@ -241,6 +242,11 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 					Math.round((at - previousReceived) / 1000),
 				);
 			}
+			coveredS +=
+				previousReceived === null
+					? VM_PERIOD_S
+					: Math.min(VM_PERIOD_S * 2, (at - previousReceived) / 1000);
+			summary.vmRecords = Math.round(coveredS / VM_PERIOD_S);
 			previousReceived = at;
 			hour = parisHour(at);
 			await replay.add(at / 1000, Array.isArray(record.items) ? record.items : []);
