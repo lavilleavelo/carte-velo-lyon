@@ -34,7 +34,6 @@ export type StopHistoryRow = {
 	stopId: number;
 	line: string;
 	direction: string;
-	destination: string | null;
 	n: number;
 	median: number;
 	late: number;
@@ -50,8 +49,13 @@ export type StopSheet = {
 	lon: number;
 	lines: string[];
 	access: StopAccess;
-	next: { available: boolean; items: NextPassage[] };
 	history: { days: number; rows: StopHistoryRow[] };
+};
+
+export type StopNext = {
+	available: boolean;
+	items: NextPassage[];
+	destinations: Record<string, string>;
 };
 
 let stopCache: { at: number; byId: Map<number, Stop> } | null = null;
@@ -205,7 +209,7 @@ function hourly(hours: number[][]): StopHistoryHour[] {
 	);
 }
 
-function history(stops: Stop[], destinations: Map<string, string>) {
+function history(stops: Stop[]) {
 	const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
 	const ids = stops.map((stop) => stop.id);
 	const rows = getTclDb()
@@ -272,7 +276,6 @@ function history(stops: Stop[], destinations: Map<string, string>) {
 					stopId: group.stopId,
 					line: group.line,
 					direction: group.direction,
-					destination: destinations.get(`${group.stopId}|${group.line}`) ?? null,
 					n: sorted.length,
 					median: quantile(sorted, 0.5),
 					late: sorted.filter((delay) => delay >= LATE_S).length / sorted.length,
@@ -285,21 +288,12 @@ function history(stops: Stop[], destinations: Map<string, string>) {
 	};
 }
 
-export async function stopSheet(id: number): Promise<StopSheet | null> {
+export function stopSheet(id: number): StopSheet | null {
 	const stop = stopsById().get(id);
 	if (!stop) {
 		return null;
 	}
 	const stops = station(stop);
-	const next = await nextPassages(stops);
-	const destinations = new Map<string, string>();
-	for (const item of next.items) {
-		const key = `${item.stopId}|${item.line}`;
-		if (item.destination && !destinations.has(key)) {
-			destinations.set(key, item.destination);
-		}
-	}
-	const now = Date.now();
 	return {
 		id: stop.id,
 		name: stop.name,
@@ -307,14 +301,31 @@ export async function stopSheet(id: number): Promise<StopSheet | null> {
 		lon: stop.lon,
 		lines: [...new Set(stops.flatMap((item) => item.lines))],
 		access: stop.access,
-		next: {
-			available: next.available,
-			items: next.items
-				.filter((item) => item.at >= now - 60_000)
-				.sort((a, b) => a.at - b.at)
-				.slice(0, MAX_NEXT)
-				.map(({ line, destination, at, live }) => ({ line, destination, at, live })),
-		},
-		history: history(stops, destinations),
+		history: history(stops),
+	};
+}
+
+export async function stopNext(id: number): Promise<StopNext | null> {
+	const stop = stopsById().get(id);
+	if (!stop) {
+		return null;
+	}
+	const next = await nextPassages(station(stop));
+	const destinations: Record<string, string> = {};
+	for (const item of next.items) {
+		const key = `${item.stopId}|${item.line}`;
+		if (item.destination && !(key in destinations)) {
+			destinations[key] = item.destination;
+		}
+	}
+	const now = Date.now();
+	return {
+		available: next.available,
+		items: next.items
+			.filter((item) => item.at >= now - 60_000)
+			.sort((a, b) => a.at - b.at)
+			.slice(0, MAX_NEXT)
+			.map(({ line, destination, at, live }) => ({ line, destination, at, live })),
+		destinations,
 	};
 }

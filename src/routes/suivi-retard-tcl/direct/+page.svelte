@@ -105,17 +105,12 @@
 		lon: number;
 		lines: string[];
 		access?: { pmr: boolean | null; lift: boolean | null; escalator: boolean | null };
-		next: {
-			available: boolean;
-			items: { line: string; destination: string; at: number; live: boolean }[];
-		};
 		history: {
 			days: number;
 			rows: {
 				stopId: number;
 				line: string;
 				direction: string;
-				destination: string | null;
 				n: number;
 				median: number;
 				late: number;
@@ -124,6 +119,11 @@
 				weekend: { hour: number; n: number; median: number }[];
 			}[];
 		};
+	};
+	type StopNext = {
+		available: boolean;
+		items: { line: string; destination: string; at: number; live: boolean }[];
+		destinations: Record<string, string>;
 	};
 
 	const BOAT_LINES = ['7601', 'NAVI1'];
@@ -371,6 +371,7 @@
 	let view = $state.raw<LiveView | null>(browser ? readView(location.hash) : null);
 	let camera = $state.raw<LiveView | null>(browser ? readView(location.hash) : null);
 	let sheet = $state.raw<StopSheet | 'loading' | 'missing' | 'error'>('loading');
+	let stopNext = $state.raw<StopNext | 'loading' | 'error'>('loading');
 	let underground = $state.raw<(LineShape & { line: string })[]>([]);
 	let peekContent = $state(0);
 	let laterOpen = $state(false);
@@ -1089,23 +1090,53 @@
 		const id = stopId;
 		void stopAttempt;
 		let stopped = false;
+		sheet = 'loading';
+		fetch(`/api/tcl/arrets/${id}`)
+			.then(async (response) =>
+				response.ok
+					? ((await response.json()) as StopSheet)
+					: response.status === 404
+						? 'missing'
+						: 'error',
+			)
+			.catch(() => 'error' as const)
+			.then((loaded) => {
+				if (!stopped) {
+					sheet = loaded;
+				}
+			});
+		return () => {
+			stopped = true;
+		};
+	});
+
+	$effect(() => {
+		if (stopId === null) {
+			return;
+		}
+		const id = stopId;
+		void stopAttempt;
+		let stopped = false;
 		let loaded = false;
 		const load = async () => {
 			if (document.visibilityState !== 'visible') {
 				return;
 			}
-			const response = await fetch(`/api/tcl/arrets/${id}`).catch(() => null);
+			const response = await fetch(`/api/tcl/arrets/${id}/passages`).catch(() => null);
+			const body = response?.ok
+				? ((await response.json().catch(() => null)) as StopNext | null)
+				: null;
 			if (stopped) {
 				return;
 			}
-			if (response?.ok) {
-				sheet = (await response.json()) as StopSheet;
+			if (body) {
+				stopNext = body;
 				loaded = true;
 			} else if (!loaded) {
-				sheet = response?.status === 404 ? 'missing' : 'error';
+				stopNext = 'error';
 			}
 		};
-		sheet = 'loading';
+		stopNext = 'loading';
 		load();
 		const timer = setInterval(load, STOP_REFRESH_MS);
 		return () => {
@@ -1491,6 +1522,20 @@
 			</div>
 		{/if}
 	{/if}
+{/snippet}
+
+{#snippet passagesSkeleton()}
+	<ul class="animate-pulse space-y-1 motion-reduce:animate-none">
+		{#each ['w-3/5', 'w-2/5', 'w-1/2'] as width (width)}
+			<li class="flex items-center gap-2">
+				<span class="h-5 w-10 shrink-0 rounded bg-gray-200"></span>
+				<span class="min-w-0 flex-1">
+					<span class={['block h-3 rounded bg-gray-100', width]}></span>
+				</span>
+				<span class="h-3 w-9 shrink-0 rounded bg-gray-200"></span>
+			</li>
+		{/each}
+	</ul>
 {/snippet}
 
 {#snippet situationPreview(list: (Situation & { lines: string[] })[])}
@@ -2166,17 +2211,7 @@
 							<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 								Prochains passages
 							</h3>
-							<ul class="animate-pulse space-y-1 motion-reduce:animate-none">
-								{#each ['w-3/5', 'w-2/5', 'w-1/2'] as width (width)}
-									<li class="flex items-center gap-2">
-										<span class="h-5 w-10 shrink-0 rounded bg-gray-200"></span>
-										<span class="min-w-0 flex-1">
-											<span class={['block h-3 rounded bg-gray-100', width]}></span>
-										</span>
-										<span class="h-3 w-9 shrink-0 rounded bg-gray-200"></span>
-									</li>
-								{/each}
-							</ul>
+							{@render passagesSkeleton()}
 						</div>
 					{:else if sheet === 'missing'}
 						<p class="mt-2 text-xs text-gray-600">Pas de fiche pour cet arrêt.</p>
@@ -2246,13 +2281,17 @@
 						<h3 class="mt-3 mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 							Prochains passages
 						</h3>
-						{#if !sheet.next.available}
+						{#if stopNext === 'loading'}
+							<div role="status" aria-label="Chargement des prochains passages">
+								{@render passagesSkeleton()}
+							</div>
+						{:else if stopNext === 'error' || !stopNext.available}
 							<p class="text-xs text-gray-600">Prochains passages indisponibles pour l'instant.</p>
-						{:else if sheet.next.items.length === 0}
+						{:else if stopNext.items.length === 0}
 							<p class="text-xs text-gray-600">Aucun passage annoncé.</p>
 						{:else}
 							<ul class="space-y-1">
-								{#each sheet.next.items as item, index (index)}
+								{#each stopNext.items as item, index (index)}
 									<li class="flex items-center gap-2 text-xs">
 										<TclLineBadge
 											line={item.line}
@@ -2306,10 +2345,19 @@
 												style:color={colors[row.line]?.text ?? '#ffffff'}
 												>{lineLabel(row.line)}</span
 											>
-											<span class="min-w-0 flex-1 truncate text-gray-700">
-												{row.destination ??
-													(row.direction === 'inbound' ? 'sens retour' : 'sens aller')}
-											</span>
+											{#if stopNext === 'loading'}
+												<span class="min-w-0 flex-1">
+													<span
+														class="block h-3 w-1/2 animate-pulse rounded bg-gray-100 motion-reduce:animate-none"
+													></span>
+												</span>
+											{:else}
+												<span class="min-w-0 flex-1 truncate text-gray-700">
+													{(stopNext !== 'error' &&
+														stopNext.destinations[`${row.stopId}|${row.line}`]) ||
+														(row.direction === 'inbound' ? 'sens retour' : 'sens aller')}
+												</span>
+											{/if}
 											<span class="shrink-0 text-right text-gray-900 tabular-nums">
 												{shiftLabel(row.median)}
 												<span class="text-gray-500">
