@@ -46,6 +46,13 @@
 		stops: number[][];
 		giveWays: number[][];
 	};
+
+	export type MapZones = {
+		cells: [latIndex: number, lonIndex: number, journeys: number, lost: number, spent: number][];
+		cell: { lat: number; lon: number };
+		metric: 'lost' | 'spent';
+		bins: { min: number; color: string }[];
+	};
 </script>
 
 <script lang="ts">
@@ -54,6 +61,7 @@
 		MapLibre,
 		GeoJSONSource,
 		CircleLayer,
+		FillLayer,
 		LineLayer,
 		SymbolLayer,
 		Image,
@@ -87,6 +95,7 @@
 		hoverShape?: MapShape | null;
 		nextStop?: { lat: number; lon: number; name: string; color: string; time?: string } | null;
 		course?: MapCourse | null;
+		zones?: MapZones | null;
 		selectedId: string | null;
 		view?: { zoom: number; lat: number; lon: number } | null;
 		paths?: Map<string, RoutePath[]>;
@@ -121,6 +130,7 @@
 		hoverShape = null,
 		nextStop = null,
 		course = null,
+		zones = null,
 		selectedId,
 		view = null,
 		paths = new Map(),
@@ -212,6 +222,8 @@
 	const MAX_SPEED_MS = 30;
 	const THEORETICAL_GLIDE_MS = 1_000;
 	const THEORETICAL_MAX_M = 2_000;
+	const ZONE_OPACITY = [0.15, 0.5];
+	const EMPTY_ZONES = { type: 'FeatureCollection' as const, features: [] };
 	const RAW_MARK_M = 12;
 	const RAW_LABEL_ZOOM = 16;
 	const DETAIL_ZOOM = untrack(() => detailZoom);
@@ -1120,6 +1132,63 @@
 					),
 	});
 
+	const zoneData = $derived.by(() => {
+		if (!zones) {
+			return EMPTY_ZONES;
+		}
+		const { cell, bins, metric } = zones;
+		const floor = bins[0]?.min ?? 0;
+		return {
+			type: 'FeatureCollection' as const,
+			features: zones.cells.flatMap(([latIndex, lonIndex, , lost, spent]) => {
+				const value = metric === 'spent' ? spent : lost;
+				if (value < floor) {
+					return [];
+				}
+				const south = latIndex * cell.lat;
+				const west = lonIndex * cell.lon;
+				return [
+					{
+						type: 'Feature' as const,
+						properties: { value },
+						geometry: {
+							type: 'Polygon' as const,
+							coordinates: [
+								[
+									[west, south],
+									[west + cell.lon, south],
+									[west + cell.lon, south + cell.lat],
+									[west, south + cell.lat],
+									[west, south],
+								],
+							],
+						},
+					},
+				];
+			}),
+		};
+	});
+
+	const zoneBins = $derived(zones?.bins.length ? zones.bins : [{ min: 0, color: 'transparent' }]);
+
+	const zoneColor = $derived([
+		'step',
+		['get', 'value'],
+		'transparent',
+		...zoneBins.flatMap((bin) => [bin.min, bin.color]),
+	] as unknown as maplibregl.ExpressionSpecification);
+
+	const zoneOpacity = $derived([
+		'step',
+		['get', 'value'],
+		0,
+		...zoneBins.flatMap((bin, index) => [
+			bin.min,
+			ZONE_OPACITY[0] +
+				((ZONE_OPACITY[1] - ZONE_OPACITY[0]) * index) / Math.max(1, zoneBins.length - 1),
+		]),
+	] as unknown as maplibregl.ExpressionSpecification);
+
 	const networkData = $derived({
 		type: 'FeatureCollection' as const,
 		features: network.flatMap((item) =>
@@ -1536,6 +1605,13 @@
 				'line-width': ['get', 'width'],
 				'line-opacity': 0.6,
 			}}
+		/>
+	</GeoJSONSource>
+	<GeoJSONSource id="tcl-live-zones" data={zoneData}>
+		<FillLayer
+			id="tcl-live-zones-fill"
+			beforeId="tcl-live-network-casing"
+			paint={{ 'fill-color': zoneColor, 'fill-opacity': zoneOpacity, 'fill-antialias': false }}
 		/>
 	</GeoJSONSource>
 	<MapLabels show={baseLabels} beforeId="tcl-live-network-casing" />

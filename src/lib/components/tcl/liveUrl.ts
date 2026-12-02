@@ -10,6 +10,7 @@ export type LiveUrlState = {
 	signage: boolean;
 	colorMode: 'line' | 'delay';
 	motion: 'estimate' | 'last';
+	zones: 'lost' | 'spent' | null;
 	day: string | null;
 	minute: number | null;
 };
@@ -22,6 +23,7 @@ const MANAGED = [
 	'traces',
 	'couleur',
 	'position',
+	'zones',
 	'jour',
 	'heure',
 ];
@@ -101,6 +103,8 @@ export function readLiveSearch(params: URLSearchParams): LiveUrlState {
 		traces: [...new Set(params.getAll('traces'))],
 		colorMode: params.get('couleur') === 'retard' ? 'delay' : 'line',
 		motion: params.get('position') === 'derniere' ? 'last' : 'estimate',
+		zones:
+			params.get('zones') === 'retard' ? 'lost' : params.get('zones') === 'temps' ? 'spent' : null,
 		day: validDay,
 		minute: validDay === null ? null : readMinute(params.get('heure')),
 	};
@@ -139,6 +143,9 @@ export function liveSearch(current: URLSearchParams, state: LiveUrlState): strin
 	}
 	if (state.motion === 'last') {
 		params.set('position', 'derniere');
+	}
+	if (state.zones !== null) {
+		params.set('zones', state.zones === 'lost' ? 'retard' : 'temps');
 	}
 	if (state.day !== null) {
 		params.set('jour', state.day);

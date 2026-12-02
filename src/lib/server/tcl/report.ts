@@ -1,3 +1,4 @@
+import { addDays } from '$lib/server/counters/calendar';
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
@@ -38,6 +39,7 @@ const CROSSING_SLOT_MINUTES = [15, 30, 60];
 const CROSSING_SLOT_SAMPLES = 5;
 const CROSSING_SERVICE_HOURS = 18;
 const APPROACH = { quay: 'La Feuillée', street: 'Cordeliers' };
+const RECENT_CELL_DAYS = 28;
 const GRENETTE_SENS = 'est';
 const MAX_ROUTE_LINES = 8;
 const IGNORED_MIN_SHARE = 0.05;
@@ -921,6 +923,36 @@ export function cells(
 	}
 	cellCache.set(cacheKey, result);
 	return result;
+}
+
+export function recentCells(lines: string[] | null) {
+	const dayRows = getTclDb()
+		.prepare('SELECT day, computed_at FROM days ORDER BY day')
+		.all() as Pick<DayRow, 'day' | 'computed_at'>[];
+	const to = dayRows.at(-1)?.day;
+	if (!to) {
+		return { cell: CELL, days: 0, from: null, to: null, cells: [] as CellRow[] };
+	}
+	const from = addDays(to, 1 - RECENT_CELL_DAYS);
+	const recent = dayRows.filter((row) => row.day >= from);
+	const stamp = recent.reduce(
+		(latest, row) => (row.computed_at > latest ? row.computed_at : latest),
+		'',
+	);
+	const key = lines ? lines.join(',') : 'reseau';
+	return {
+		cell: CELL,
+		days: recent.length,
+		from: recent[0].day,
+		to,
+		cells: cells(
+			{ key, sens: null, lines, directions: null },
+			{ from, to },
+			minJourneysFor(recent.length),
+			stamp,
+			null,
+		),
+	};
 }
 
 function directionNames(line: string): Record<TravelDirection, string> {

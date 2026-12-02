@@ -13,6 +13,7 @@
 	import TclLinePicker from '$lib/components/tcl/TclLinePicker.svelte';
 	import TclStopDelayDetail from '$lib/components/tcl/TclStopDelayDetail.svelte';
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
+	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Accessibility from '@lucide/svelte/icons/accessibility';
@@ -31,6 +32,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { DELAY_BINS, delayBin } from '$lib/components/tcl/delays';
+	import { MAP_BINS, SPENT_BINS, mapLegend } from '$lib/components/tcl/delayMap';
 	import {
 		liveSearch,
 		readLiveSearch,
@@ -89,6 +91,12 @@
 		stops: MapShape['stops'];
 	};
 	type KindKey = 'metro' | 'tram' | 'boat' | 'strong' | 'bus';
+	type ZoneData = {
+		key: string;
+		days: number;
+		cell: { lat: number; lon: number };
+		cells: [number, number, number, number, number][];
+	};
 	type TraceKey = 'tram' | 'strong' | 'bus';
 	type StopSheet = {
 		id: number;
@@ -163,6 +171,7 @@
 	const TRAFFIC_LOAD_ZOOM = 15;
 	const TRAFFIC_RETRY_MS = 30_000;
 	const HOVER_SHAPE_DELAY_MS = 120;
+	const RECENT_ZONE_DAYS = 28;
 
 	const parisClock = new Intl.DateTimeFormat('fr-FR', {
 		hour: '2-digit',
@@ -327,6 +336,10 @@
 	let lines = $state<string[] | null>(untrack(() => (data.lines ? [...data.lines] : null)));
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
 	let hiddenDelays = $state<string[]>(delaysOf(requested));
+	let zoneMetric = $state<'lost' | 'spent' | null>(requested.zones);
+	let lastZoneMetric: 'lost' | 'spent' = requested.zones ?? 'lost';
+	let zoneData = $state.raw<ZoneData | null>(null);
+	const zoneCache = new Map<string, ZoneData>();
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
 	let metroTraces = $state(requested.metroTraces);
 	let signage = $state(requested.signage);
@@ -390,6 +403,7 @@
 				signage,
 				colorMode,
 				motion,
+				zones: zoneMetric,
 				day: mode === 'replay' ? day : null,
 				minute: mode === 'replay' ? (playing ? untrack(() => minute) : minute) : null,
 			}) +
@@ -983,6 +997,77 @@
 			.catch(() => setTimeout(() => (trafficRequested = false), TRAFFIC_RETRY_MS));
 	});
 
+	const zoneKey = $derived.by(() => {
+		const wanted = selection ? [selection.line] : lines;
+		return wanted ? [...new Set(wanted)].sort().join(',') : '';
+	});
+
+	$effect(() => {
+		if (zoneMetric === null) {
+			return;
+		}
+		const key = zoneKey;
+		const cached = zoneCache.get(key);
+		if (cached) {
+			zoneData = cached;
+			return;
+		}
+		const controller = new AbortController();
+		fetch(`/api/tcl/zones${key ? `?lignes=${encodeURIComponent(key)}` : ''}`, {
+			signal: controller.signal,
+		})
+			.then(async (response) => {
+				if (response.ok) {
+					const body = { key, ...((await response.json()) as Omit<ZoneData, 'key'>) };
+					zoneCache.set(key, body);
+					zoneData = body;
+				}
+			})
+			.catch(() => {});
+		return () => controller.abort();
+	});
+
+	const zones = $derived(
+		zoneMetric !== null && zoneData?.key === zoneKey
+			? {
+					cells: zoneData.cells,
+					cell: zoneData.cell,
+					metric: zoneMetric,
+					bins: zoneMetric === 'spent' ? SPENT_BINS : MAP_BINS,
+				}
+			: null,
+	);
+
+	const zoneLegend = $derived(zoneMetric === null ? null : mapLegend(zoneMetric, false));
+
+	const zoneScope = $derived.by(() => {
+		const days = zones ? (zoneData?.days ?? 0) : 0;
+		const period =
+			days > 1
+				? `, sur les ${days} derniers jours relevés`
+				: days === 1
+					? ', sur le dernier jour relevé'
+					: '';
+		const scope = selection
+			? `, ligne ${lineLabel(selection.line)} seulement`
+			: lines
+				? ', lignes choisies seulement'
+				: '';
+		return `${period}${scope}`;
+	});
+
+	const zoneDetail = $derived.by(() => {
+		const params = new URLSearchParams();
+		for (const line of selection ? [selection.line] : (lines ?? ['reseau'])) {
+			params.append('ligne', line);
+		}
+		params.set('vue', 'carte');
+		if (zoneMetric === 'lost') {
+			params.set('mesure', 'retard');
+		}
+		return params.toString();
+	});
+
 	function loadStops() {
 		if (stopsRequested) {
 			return;
@@ -1189,6 +1274,8 @@
 		lines = readLines(params);
 		hiddenKinds = kindsOf(state);
 		hiddenDelays = delaysOf(state);
+		zoneMetric = state.zones;
+		lastZoneMetric = state.zones ?? lastZoneMetric;
 		tracedKinds = tracesOf(state);
 		metroTraces = state.metroTraces;
 		signage = state.signage;
@@ -1270,6 +1357,13 @@
 		const isolated =
 			!hiddenDelays.includes(key) && others.every((item) => hiddenDelays.includes(item));
 		hiddenDelays = isolated ? [] : others;
+	}
+
+	function chooseZones(metric: 'lost' | 'spent' | null) {
+		zoneMetric = metric;
+		if (metric !== null) {
+			lastZoneMetric = metric;
+		}
 	}
 
 	function toggleTrace(key: TraceKey | 'metro') {
@@ -1568,6 +1662,85 @@
 		</div>
 
 		<div>
+			<div class="mb-2 flex items-center gap-0.5">
+				<h2 class="text-xs font-semibold tracking-wide text-gray-500 uppercase">Zones lentes</h2>
+				<span class="-my-2">
+					<TclInfo title="Comment lire les zones lentes">
+						<p>
+							La carte est découpée en carrés d'environ 100 m. «&nbsp;Retard pris&nbsp;» est
+							l'augmentation moyenne du retard d'un véhicule pendant qu'il traverse le carré ; les
+							carrés où les véhicules n'en prennent pas, ou en regagnent, ne sont pas dessinés.
+							«&nbsp;Temps passé&nbsp;» est le temps moyen qu'un véhicule reste dans le carré : il
+							dépend aussi de la longueur du trajet dans le carré.
+						</p>
+						<p>
+							Les moyennes portent sur tous les passages des {RECENT_ZONE_DAYS} derniers jours relevés,
+							toutes heures confondues : elles ne suivent pas les véhicules en direct. Avec des lignes
+							choisies, ou un véhicule sélectionné, seuls les passages de ces lignes comptent. Un carré
+							n'apparaît que s'il a été traversé assez souvent.
+						</p>
+						<p>
+							Le retard annoncé par TCL monte pendant qu'un véhicule est à l'arrêt et redescend
+							quand il roule : un carré qui contient un arrêt prend souvent du retard que le carré
+							suivant regagne.
+						</p>
+					</TclInfo>
+				</span>
+			</div>
+			<button
+				type="button"
+				class={[
+					'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none',
+					zoneMetric !== null
+						? 'border-brand-navy bg-brand-navy/5 text-brand-navy'
+						: 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50',
+				]}
+				aria-pressed={zoneMetric !== null}
+				aria-busy={zoneMetric !== null && !zones}
+				onclick={() => chooseZones(zoneMetric === null ? lastZoneMetric : null)}
+			>
+				{#if zoneMetric !== null && !zones}
+					<LoaderCircle size={14} class="animate-spin motion-reduce:animate-none" />
+				{:else}
+					<span class="grid size-3.5 grid-cols-2 gap-px" aria-hidden="true">
+						{#each ['#ffb86a', '#f54900', '#ffd6a7', '#ff8904'] as color (color)}
+							<span class="rounded-[1px]" style:background={color}></span>
+						{/each}
+					</span>
+				{/if}
+				Carrés de 100 m
+			</button>
+			{#if zoneMetric !== null && zoneLegend}
+				<div class="mt-2">
+					<TclToggle
+						label="Mesure des zones lentes"
+						options={[
+							{ key: 'lost', label: 'Retard pris' },
+							{ key: 'spent', label: 'Temps passé' },
+						]}
+						value={zoneMetric}
+						onChange={(key) => chooseZones(key as 'lost' | 'spent')}
+					/>
+				</div>
+				<ul class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-700">
+					{#each zoneLegend.bins as bin (bin.min)}
+						<li class="inline-flex items-center gap-1.5">
+							<span class="size-3 rounded-[2px]" style:background={bin.color}></span>
+							{bin.label}
+						</li>
+					{/each}
+				</ul>
+				<p class="mt-1.5 text-xs leading-relaxed text-gray-600">
+					{zoneMetric === 'lost' ? 'Retard pris' : 'Temps passé'} en moyenne à chaque passage{zoneScope}.
+					<a
+						class="font-medium text-brand-navy underline-offset-2 hover:underline"
+						href={`${resolve('/suivi-retard-tcl')}?${zoneDetail}`}>Détail par période</a
+					>
+				</p>
+			{/if}
+		</div>
+
+		<div>
 			<h2 class="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 				Position des véhicules
 			</h2>
@@ -1734,6 +1907,7 @@
 				selectedStop={stopId === null ? null : typeof sheet === 'string' ? stopHint : sheet}
 				{hoverShape}
 				nextStop={nextStopMark}
+				{zones}
 				{course}
 				selectedId={selection?.id ?? null}
 				{paths}
