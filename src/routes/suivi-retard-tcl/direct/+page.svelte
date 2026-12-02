@@ -30,7 +30,7 @@
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { DELAY_BINS } from '$lib/components/tcl/delays';
+	import { DELAY_BINS, delayBin } from '$lib/components/tcl/delays';
 	import {
 		liveSearch,
 		readLiveSearch,
@@ -136,6 +136,16 @@
 	];
 
 	const UNKNOWN = '#d1d5db';
+	const UNKNOWN_DELAY = 'inconnu';
+	const DELAY_FILTERS = [
+		...DELAY_BINS.map(({ key, label, color, max }) => ({
+			key,
+			label,
+			color,
+			chip: max > 60 ? `retard ${label}` : label,
+		})),
+		{ key: UNKNOWN_DELAY, label: 'retard inconnu', color: UNKNOWN, chip: 'retard inconnu' },
+	];
 	const FALLBACK_COLOR = '#6b7280';
 	const AGING_S = 90;
 	const GONE_S = 150;
@@ -211,6 +221,10 @@
 			return UNKNOWN;
 		}
 		return DELAY_BINS.find((bin) => delay < bin.max)?.color ?? UNKNOWN;
+	}
+
+	function delayKey(delay: number | null): string {
+		return delay === null ? UNKNOWN_DELAY : DELAY_BINS[delayBin(delay)].key;
 	}
 
 	function kindOf(line: string): KindKey {
@@ -292,6 +306,12 @@
 		return KINDS.map((kind) => kind.key).filter((key) => state.hidden.includes(key));
 	}
 
+	function delaysOf(state: LiveUrlState): string[] {
+		return DELAY_FILTERS.map((item) => item.key).filter((key) =>
+			state.hidden.includes(`retard-${key}`),
+		);
+	}
+
 	function tracesOf(state: LiveUrlState): TraceKey[] {
 		return TRACE_KINDS.map((kind) => kind.key).filter((key) => state.traces.includes(key));
 	}
@@ -306,6 +326,7 @@
 	let drawer = $state<MobileDrawer | null>(null);
 	let lines = $state<string[] | null>(untrack(() => (data.lines ? [...data.lines] : null)));
 	let hiddenKinds = $state<KindKey[]>(kindsOf(requested));
+	let hiddenDelays = $state<string[]>(delaysOf(requested));
 	let tracedKinds = $state<TraceKey[]>(tracesOf(requested));
 	let metroTraces = $state(requested.metroTraces);
 	let signage = $state(requested.signage);
@@ -363,7 +384,7 @@
 				stop: stopId,
 				delay: openDelay,
 				vehicle: selection,
-				hidden: hiddenKinds,
+				hidden: [...hiddenKinds, ...hiddenDelays.map((key) => `retard-${key}`)],
 				traces: tracedKinds,
 				metroTraces,
 				signage,
@@ -646,10 +667,19 @@
 		})).filter((kind) => kind.count > 0 || hiddenKinds.includes(kind.key)),
 	);
 
-	const shown = $derived(
+	const kindShown = $derived(
 		candidates.filter((vehicle) =>
 			selection ? vehicle.line === selection.line : !hiddenKinds.includes(kindOf(vehicle.line)),
 		),
+	);
+
+	const shown = $derived(
+		hiddenDelays.length === 0
+			? kindShown
+			: kindShown.filter(
+					(vehicle) =>
+						vehicle.id === selection?.id || !hiddenDelays.includes(delayKey(vehicle.delay)),
+				),
 	);
 
 	const liveCount = $derived(shown.filter((vehicle) => !vehicle.theoretical).length);
@@ -665,12 +695,39 @@
 			? lines.map(lineLabel).join(', ')
 			: `${lines.slice(0, 2).map(lineLabel).join(', ')} +${lines.length - 2}`;
 	});
+	const delaySummary = $derived.by(() => {
+		if (hiddenDelays.length === 0) {
+			return [];
+		}
+		const visible = DELAY_BINS.flatMap((bin, index) =>
+			hiddenDelays.includes(bin.key) ? [] : [index],
+		);
+		const first = visible[0];
+		const last = visible.at(-1) ?? -1;
+		const contiguous = visible.length > 0 && last - first === visible.length - 1;
+		if (contiguous && hiddenDelays.includes(UNKNOWN_DELAY) && (first === last || first >= 2)) {
+			if (first === last) {
+				return [{ text: DELAY_FILTERS[first].chip, struck: false }];
+			}
+			const from = DELAY_BINS[first - 1].max / 60;
+			const text =
+				last === DELAY_BINS.length - 1
+					? `retard ${from} min et plus`
+					: `retard ${from} à ${DELAY_BINS[last].max / 60} min`;
+			return [{ text, struck: false }];
+		}
+		return DELAY_FILTERS.filter((item) => hiddenDelays.includes(item.key)).map((item) => ({
+			text: item.chip,
+			struck: true,
+		}));
+	});
 	const filterParts = $derived([
 		...(lineSummary === null ? [] : [{ text: lineSummary, struck: false }]),
 		...KINDS.filter((kind) => hiddenKinds.includes(kind.key)).map((kind) => ({
 			text: kind.label,
 			struck: true,
 		})),
+		...delaySummary,
 	]);
 	const filterLabel = $derived(
 		filterParts.map((part) => (part.struck ? `sans ${part.text}` : part.text)).join(', '),
@@ -1066,19 +1123,18 @@
 			: null;
 	});
 
-	const delayCounts = $derived(
-		DELAY_BINS.map((bin, index) => ({
-			...bin,
-			count: shown.filter(
-				(vehicle) =>
-					vehicle.delay !== null &&
-					vehicle.delay < bin.max &&
-					(index === 0 || vehicle.delay >= DELAY_BINS[index - 1].max),
-			).length,
-		})),
-	);
-
-	const unknownDelays = $derived(shown.filter((vehicle) => vehicle.delay === null).length);
+	const delayCounts = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const vehicle of kindShown) {
+			const key = delayKey(vehicle.delay);
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+		return DELAY_FILTERS.map((item) => ({
+			...item,
+			count: counts.get(item.key) ?? 0,
+			hidden: hiddenDelays.includes(item.key),
+		})).filter((item) => item.key !== UNKNOWN_DELAY || item.count > 0 || item.hidden);
+	});
 
 	const feedAge = $derived(
 		mode === 'live' && live.receivedAt ? (now - Date.parse(live.receivedAt)) / 1000 : null,
@@ -1132,6 +1188,7 @@
 		motion = state.motion;
 		lines = readLines(params);
 		hiddenKinds = kindsOf(state);
+		hiddenDelays = delaysOf(state);
 		tracedKinds = tracesOf(state);
 		metroTraces = state.metroTraces;
 		signage = state.signage;
@@ -1202,6 +1259,19 @@
 			: [...hiddenKinds, key];
 	}
 
+	function toggleDelay(key: string) {
+		hiddenDelays = hiddenDelays.includes(key)
+			? hiddenDelays.filter((item) => item !== key)
+			: [...hiddenDelays, key];
+	}
+
+	function isolateDelay(key: string) {
+		const others = DELAY_FILTERS.map((item) => item.key).filter((item) => item !== key);
+		const isolated =
+			!hiddenDelays.includes(key) && others.every((item) => hiddenDelays.includes(item));
+		hiddenDelays = isolated ? [] : others;
+	}
+
 	function toggleTrace(key: TraceKey | 'metro') {
 		if (key === 'metro') {
 			metroTraces = !metroTraces;
@@ -1257,6 +1327,7 @@
 
 	function showEverything() {
 		hiddenKinds = [];
+		hiddenDelays = [];
 		lines = null;
 	}
 </script>
@@ -1529,23 +1600,45 @@
 				value={colorMode}
 				onChange={(key) => (colorMode = key as 'line' | 'delay')}
 			/>
-			{#if colorMode === 'delay'}
-				<ul class="mt-2 space-y-1 text-sm text-gray-700">
-					{#each delayCounts as bin (bin.label)}
-						<li class="flex items-center gap-2">
-							<span class="size-3 shrink-0 rounded-full" style:background={bin.color}></span>
-							<span class="flex-1">{bin.label}</span>
-							<span class="text-gray-500 tabular-nums">{bin.count}</span>
+			{#if colorMode === 'delay' || hiddenDelays.length > 0}
+				<ul class="mt-2 text-sm text-gray-700" aria-label="Retard des véhicules">
+					{#each delayCounts as bin (bin.key)}
+						<li>
+							<button
+								type="button"
+								class="-mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-0.5 text-left select-none hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none pointer-coarse:py-1.5"
+								aria-pressed={!bin.hidden}
+								title={bin.hidden ? 'Afficher ces véhicules' : 'Masquer ces véhicules'}
+								onclick={() => toggleDelay(bin.key)}
+								ondblclick={() => isolateDelay(bin.key)}
+							>
+								<span
+									class={[
+										'size-3 shrink-0 rounded-full',
+										bin.hidden && 'opacity-25 ring-1 ring-gray-400 ring-inset',
+									]}
+									style:background={bin.color}
+								></span>
+								<span class={['flex-1', bin.hidden && 'text-gray-400 line-through']}
+									>{bin.label}</span
+								>
+								<span class={['tabular-nums', bin.hidden ? 'text-gray-300' : 'text-gray-500']}
+									>{bin.count}</span
+								>
+							</button>
 						</li>
 					{/each}
-					{#if unknownDelays > 0}
-						<li class="flex items-center gap-2">
-							<span class="size-3 shrink-0 rounded-full" style:background={UNKNOWN}></span>
-							<span class="flex-1">retard inconnu</span>
-							<span class="text-gray-500 tabular-nums">{unknownDelays}</span>
-						</li>
-					{/if}
 				</ul>
+				<p class="mt-1 text-xs leading-relaxed text-gray-500">
+					Cliquez pour masquer ou afficher, double-cliquez pour isoler.
+					{#if hiddenDelays.length > 0}
+						<button
+							type="button"
+							class="font-medium text-brand-navy underline-offset-2 hover:underline"
+							onclick={() => (hiddenDelays = [])}>Tout afficher</button
+						>
+					{/if}
+				</p>
 			{/if}
 		</div>
 
