@@ -130,6 +130,11 @@
 		month: 'short',
 		timeZone: 'Europe/Paris',
 	});
+	const tinyDayFormat = new Intl.DateTimeFormat('fr-FR', {
+		weekday: 'short',
+		day: 'numeric',
+		timeZone: 'Europe/Paris',
+	});
 	const longDayFormat = new Intl.DateTimeFormat('fr-FR', {
 		weekday: 'long',
 		day: 'numeric',
@@ -502,23 +507,24 @@
 		})),
 	);
 
-	const delayHourly = $derived(
-		fillHours(
-			report.delays.hourly.map((row) => ({
-				hour: row.hour,
-				before: row.before[metric] as number | null,
-				after: row.after[metric] as number | null,
-			})),
-			{ before: null, after: null },
-		),
-	);
-
 	const beforeAfterSeries = $derived([
 		{ key: 'before', label: `Avant (${rangeLabels.before})`, color: PERIOD_COLORS.before },
 		...(hasAfter
 			? [{ key: 'after', label: `Après (${rangeLabels.after})`, color: PERIOD_COLORS.after }]
 			: []),
 	]);
+
+	const delayProfile = $derived.by(() => {
+		const byHour = new Map(report.delays.hourly.map((row) => [row.hour, row]));
+		return beforeAfterSeries.map((item) => ({
+			...item,
+			shortLabel: item.key === 'before' ? 'Avant' : 'Après',
+			values: Array.from(
+				{ length: 24 },
+				(_, hour) => byHour.get(hour)?.[item.key as Period][metric] ?? null,
+			),
+		}));
+	});
 
 	const delayPeriods = $derived(report.delays.periods[timeWindow]);
 	const crossingPeriods = $derived(report.crossings.periods[timeWindow]);
@@ -1157,30 +1163,21 @@
 					neutralColor={NEUTRAL}
 					dividerDay={ranges.after.from}
 					formatDay={(day) => shortDayFormat.format(noonOf(day))}
+					formatDayShort={(day) => tinyDayFormat.format(noonOf(day))}
 					formatValue={(value) => formatMinutes(value)}
-				/>
-				<TclMapLegend
-					bins={HEATMAP_BINS[metric]}
-					neutral={`moins de ${HEATMAP_BINS[metric][0].min} min`}
-					unit={metric === 'median' ? 'de retard habituel' : 'pour les gros retards'}
-				/>
-			</div>
-			<div class="mt-4 rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
-				<h3 class="mb-2 text-sm font-semibold text-gray-900">
-					Profil d'une journée{hasAfter ? ', avant et après' : ''}
-				</h3>
-				{#if delayHourly.length === 0}
-					<p class="p-6 text-sm text-gray-500">Aucune donnée pour l'instant.</p>
-				{:else}
-					<TclLineChart
-						data={delayHourly}
-						x="hour"
-						series={beforeAfterSeries}
-						yFormat={(value) => formatMinutes(value)}
-						xFormat={formatHour}
-						labelFormat={formatHourRange}
-					/>
-				{/if}
+					profile={{
+						title: `Profil d'une journée${hasAfter ? ', avant et après' : ''}`,
+						series: delayProfile,
+					}}
+				>
+					{#snippet legend()}
+						<TclMapLegend
+							bins={HEATMAP_BINS[metric]}
+							neutral={`moins de ${HEATMAP_BINS[metric][0].min} min`}
+							unit={metric === 'median' ? 'de retard habituel' : 'pour les gros retards'}
+						/>
+					{/snippet}
+				</TclHeatmap>
 			</div>
 		</TclSection>
 	{:else if view === 'grenette'}
