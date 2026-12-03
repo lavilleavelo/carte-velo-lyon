@@ -253,6 +253,7 @@ function punctuality(line: string, since: string) {
 		if (row.line !== line) {
 			add('network', histogram);
 			add(`network|${row.day}`, histogram);
+			add(`network-hour|${row.hour}`, histogram);
 			continue;
 		}
 		days.add(row.day);
@@ -260,6 +261,7 @@ function punctuality(line: string, since: string) {
 		add('line', histogram);
 		add(`day|${row.day}`, histogram);
 		add(`hour|${row.hour}`, histogram);
+		add(`slot|${row.day}|${row.hour}`, histogram);
 		add(`direction|${row.direction}`, histogram);
 	}
 	const pick = (key: string): Quantiles => histogramQuantiles(sums.get(key) ?? emptyHistogram());
@@ -276,7 +278,19 @@ function punctuality(line: string, since: string) {
 			line: pick(`day|${day}`),
 			network: pick(`network|${day}`),
 		})),
-		hourly: [...hours].sort((a, b) => a - b).map((hour) => ({ hour, ...pick(`hour|${hour}`) })),
+		hourly: [...hours]
+			.sort((a, b) => a - b)
+			.map((hour) => ({
+				hour,
+				...pick(`hour|${hour}`),
+				network: pick(`network-hour|${hour}`),
+			})),
+		heatmap: [...days].sort().map((day) => ({
+			day,
+			hours: Array.from({ length: 24 }, (_, hour) =>
+				sums.has(`slot|${day}|${hour}`) ? pick(`slot|${day}|${hour}`) : null,
+			),
+		})),
 	};
 }
 

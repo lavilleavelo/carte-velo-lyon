@@ -23,6 +23,23 @@ export const SPENT_BINS: MapBin[] = [
 	{ min: 90, color: '#9f2d00', label: '90 s et plus' },
 ];
 
+export const HEATMAP_BINS: Record<'median' | 'p90', MapBin[]> = {
+	median: [
+		{ min: 1, color: '#ffd6a7', label: '1 à 2 min' },
+		{ min: 2, color: '#ffb86a', label: '2 à 4 min' },
+		{ min: 4, color: '#ff8904', label: '4 à 6 min' },
+		{ min: 6, color: '#f54900', label: '6 à 10 min' },
+		{ min: 10, color: '#9f2d00', label: '10 min et plus' },
+	],
+	p90: [
+		{ min: 2, color: '#ffd6a7', label: '2 à 4 min' },
+		{ min: 4, color: '#ffb86a', label: '4 à 7 min' },
+		{ min: 7, color: '#ff8904', label: '7 à 10 min' },
+		{ min: 10, color: '#f54900', label: '10 à 15 min' },
+		{ min: 15, color: '#9f2d00', label: '15 min et plus' },
+	],
+};
+
 export const NEUTRAL = '#d1d5db';
 
 export const RELIEF_GROUND = '#7cc5a1';

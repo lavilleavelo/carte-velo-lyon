@@ -15,6 +15,7 @@
 	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
 	import {
 		durationLabel as formatDuration,
+		HEATMAP_BINS,
 		MAP_BINS,
 		mapLegend,
 		NEUTRAL,
@@ -94,23 +95,6 @@
 		selection: NAVY,
 		fortes: 'var(--chart-7)',
 		trams: 'var(--chart-8)',
-	};
-
-	const HEATMAP_BINS: Record<Metric, { min: number; color: string; label: string }[]> = {
-		median: [
-			{ min: 1, color: '#ffd6a7', label: '1 à 2 min' },
-			{ min: 2, color: '#ffb86a', label: '2 à 4 min' },
-			{ min: 4, color: '#ff8904', label: '4 à 6 min' },
-			{ min: 6, color: '#f54900', label: '6 à 10 min' },
-			{ min: 10, color: '#9f2d00', label: '10 min et plus' },
-		],
-		p90: [
-			{ min: 2, color: '#ffd6a7', label: '2 à 4 min' },
-			{ min: 4, color: '#ffb86a', label: '4 à 7 min' },
-			{ min: 7, color: '#ff8904', label: '7 à 10 min' },
-			{ min: 10, color: '#f54900', label: '10 à 15 min' },
-			{ min: 15, color: '#9f2d00', label: '15 min et plus' },
-		],
 	};
 
 	const COLUMN_LABELS: Record<string, string> = {

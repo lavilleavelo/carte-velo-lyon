@@ -16,7 +16,7 @@
 		metric: 'median' | 'p90';
 		bins: { min: number; color: string; label: string }[];
 		neutralColor: string;
-		dividerDay: string;
+		dividerDay?: string;
 		formatDay: (day: string) => string;
 		formatDayShort?: (day: string) => string;
 		formatValue: (minutes: number) => string;
@@ -91,6 +91,10 @@
 
 	function x(index: number): string {
 		return `${((index + 0.5) / hours.length) * 100}%`;
+	}
+
+	function lowerFirst(text: string): string {
+		return text.charAt(0).toLocaleLowerCase('fr-FR') + text.slice(1);
 	}
 
 	function hourRange(hour: number): string {
@@ -275,14 +279,14 @@
 			{formatValue(shownCell.p90 ?? 0)} ({shownCell.n.toLocaleString('fr-FR')} positions)
 		{:else if shown && shown.day === null}
 			<span class="font-medium">De {shown.hour} h à {(shown.hour + 1) % 24} h, tous les jours</span>
-			: {metric === 'median' ? 'retard habituel' : '1 véhicule sur 10 au-delà de'}
+			: {metric === 'median' ? 'retard habituel' : 'gros retards'}
 			{profileSeries
 				.map((item) => {
 					const value = item.values[shown.hour];
 					const text = value === null || value === undefined ? '—' : formatValue(value);
 					return profileSeries.length === 1
 						? text
-						: `${(item.shortLabel ?? item.label).toLocaleLowerCase('fr-FR')} ${text}`;
+						: `${lowerFirst(item.shortLabel ?? item.label)} : ${text}`;
 				})
 				.join(' · ')}
 		{:else}

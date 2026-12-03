@@ -1,5 +1,6 @@
 <script lang="ts">
 	import TclLineBadge from '$lib/components/tcl/TclLineBadge.svelte';
+	import TclHeatmap from '$lib/components/tcl/TclHeatmap.svelte';
 	import TclLineChart from '$lib/components/tcl/TclLineChart.svelte';
 	import TclLiveMap, {
 		type MapCourse,
@@ -25,6 +26,7 @@
 	import TclRouteProfiles from '$lib/components/tcl/TclRouteProfiles.svelte';
 	import {
 		durationLabel,
+		HEATMAP_BINS,
 		MAP_BINS,
 		mapLegend,
 		NEUTRAL,
@@ -85,6 +87,17 @@
 	const dayFormat = new Intl.DateTimeFormat('fr-FR', {
 		day: 'numeric',
 		month: 'short',
+		timeZone: 'Europe/Paris',
+	});
+	const shortDayFormat = new Intl.DateTimeFormat('fr-FR', {
+		weekday: 'short',
+		day: 'numeric',
+		month: 'short',
+		timeZone: 'Europe/Paris',
+	});
+	const tinyDayFormat = new Intl.DateTimeFormat('fr-FR', {
+		weekday: 'short',
+		day: 'numeric',
 		timeZone: 'Europe/Paris',
 	});
 	const longDayFormat = new Intl.DateTimeFormat('fr-FR', {
@@ -861,6 +874,40 @@
 			}))
 			.sort((a, b) => a.hour - b.hour),
 	);
+
+	type HeatmapMetric = 'median' | 'p90';
+
+	const HEATMAP_OPTIONS: { key: HeatmapMetric; label: string }[] = [
+		{ key: 'median', label: 'Retard habituel' },
+		{ key: 'p90', label: 'Gros retards' },
+	];
+
+	let metric = $state<HeatmapMetric>('median');
+
+	const hourProfile = $derived.by(() => {
+		const byHour = new Map(sheet.punctuality.hourly.map((row) => [row.hour, row]));
+		const values = (line: boolean) =>
+			Array.from({ length: 24 }, (_, hour) => {
+				const row = byHour.get(hour);
+				return (line ? row?.[metric] : row?.network[metric]) ?? null;
+			});
+		return [
+			{
+				key: 'line',
+				label: `Ligne ${sheet.label}`,
+				shortLabel: 'sur la ligne',
+				color: NAVY,
+				values: values(true),
+			},
+			{
+				key: 'network',
+				label: 'Tout le réseau',
+				shortLabel: 'sur tout le réseau',
+				color: NETWORK,
+				values: values(false),
+			},
+		];
+	});
 
 	function delayColor(delay: number | null): string {
 		if (delay === null) {
@@ -1810,6 +1857,54 @@
 						labelFormat={formatHourRange}
 					/>
 				</div>
+			</div>
+		</TclSection>
+	{/if}
+
+	{#if measured}
+		<TclSection title="Heure par heure">
+			{#snippet intro()}
+				<p>
+					Une ligne par jour, une case par heure : plus la case est foncée, plus le retard est fort.
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				<TclToggle
+					label="Mesure affichée"
+					options={HEATMAP_OPTIONS}
+					value={metric}
+					onChange={(key) => (metric = key as HeatmapMetric)}
+				/>
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Chaque case regroupe toutes les positions relevées pendant l'heure sur la ligne, dans les
+					deux sens. Une case vide correspond à une heure sans service ou sans relevé.
+				</p>
+				<p>
+					Le profil d'une journée additionne tous les jours : il montre à quelle heure les retards
+					apparaissent sur la ligne, comparés à l'ensemble du réseau.
+				</p>
+			{/snippet}
+			<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+				<TclHeatmap
+					rows={[...sheet.punctuality.heatmap].reverse()}
+					{metric}
+					bins={HEATMAP_BINS[metric]}
+					neutralColor={NEUTRAL}
+					formatDay={(day) => shortDayFormat.format(noonOf(day))}
+					formatDayShort={(day) => tinyDayFormat.format(noonOf(day))}
+					formatValue={(value) => formatMinutes(value)}
+					profile={{ title: "Profil d'une journée", series: hourProfile }}
+				>
+					{#snippet legend()}
+						<TclMapLegend
+							bins={HEATMAP_BINS[metric]}
+							neutral={`moins de ${HEATMAP_BINS[metric][0].min} min`}
+							unit={metric === 'median' ? 'de retard habituel' : 'pour les gros retards'}
+						/>
+					{/snippet}
+				</TclHeatmap>
 			</div>
 		</TclSection>
 	{/if}
