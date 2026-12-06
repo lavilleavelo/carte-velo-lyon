@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { todayInParis } from '$lib/server/counters/calendar';
 import { transaction } from '$lib/server/counters/db';
+import { createApproachDetector, type ApproachTrip } from './approach';
 import { grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { readRecords, tclDataDir } from './files';
@@ -25,7 +26,7 @@ import {
 import { directionOf, journeyKey, lineCode, parseDuration, recordedAt, vehicleKey } from './siri';
 import { createStaleJourneyTracker, distanceMeters, vehicleNumber } from './vehicles';
 
-export const SUMMARY_VERSION = 15;
+export const SUMMARY_VERSION = 16;
 
 export const GRENETTE = {
 	westLon: 4.8327,
@@ -91,6 +92,7 @@ type DaySummary = {
 	vmMaxGapS: number | null;
 	bytes: Record<(typeof FEEDS)[number], number>;
 	crossings: Crossing[];
+	approaches: ApproachTrip[];
 	delays: Map<string, HourDelays[]>;
 	ignored: Map<string, HourIgnored[]>;
 	cells: Map<string, Map<string, CellTotals>>;
@@ -226,6 +228,7 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 			stops: await fileSize('stops', day),
 		},
 		crossings: [],
+		approaches: [],
 		delays: new Map(),
 		ignored: new Map(),
 		cells: new Map(),
@@ -237,6 +240,7 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 	};
 	const ridges = createRidgeCollector(ridgePaths);
 	const detector = createPassageDetector();
+	const approach = createApproachDetector();
 	const staleJourneys = createStaleJourneyTracker();
 	const replay = createReplayWriter(day);
 	const observed = createJourneyCollector();
@@ -328,6 +332,7 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 			const point: Point = { t, lat, lon };
 			const journeyId = journeyKey(journey) ?? key;
 			detector.add(vehicle, journey, line, t, lat, lon);
+			approach.add(key, line, directionOf(journey), t, lat, lon);
 
 			const before = track.route;
 			const followed = before?.journey === journeyId && before.lineKey === lineKey;
@@ -394,6 +399,7 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 	}
 	await replay.finish();
 	summary.passages = detector.passages();
+	summary.approaches = approach.trips();
 	summary.ridges = ridges.rows();
 	summary.journeys = observed.rows();
 	summary.runs = tripRuns(day, coverage, summary.journeys, parisHour);
@@ -404,6 +410,9 @@ function store(summary: DaySummary): void {
 	const db = getTclDb();
 	const insertCrossing = db.prepare(
 		'INSERT INTO crossings (day, line, direction, entered_at, hour, seconds) VALUES (?, ?, ?, ?, ?, ?)',
+	);
+	const insertApproach = db.prepare(
+		'INSERT INTO approaches (day, line, direction, entered_at, hour, seconds) VALUES (?, ?, ?, ?, ?, ?)',
 	);
 	const insertDelay = db.prepare(
 		'INSERT INTO delays (line, direction, day, hour, count, total_s, histogram) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -434,6 +443,7 @@ function store(summary: DaySummary): void {
 	transaction(db, () => {
 		for (const table of [
 			'crossings',
+			'approaches',
 			'delays',
 			'ignored_delays',
 			'cells',
@@ -467,6 +477,16 @@ function store(summary: DaySummary): void {
 				crossing.enteredAt,
 				parisHour(crossing.enteredAt * 1000),
 				crossing.seconds,
+			);
+		}
+		for (const trip of summary.approaches) {
+			insertApproach.run(
+				summary.day,
+				trip.line,
+				trip.direction,
+				trip.enteredAt,
+				parisHour(trip.enteredAt * 1000),
+				trip.seconds,
 			);
 		}
 		for (const [lineKey, hours] of [...summary.delays, ...groupDelays(summary.delays)]) {

@@ -1397,21 +1397,27 @@
 				{/snippet}
 				{#snippet explain()}
 					<p>
-						Le temps est mesuré entre le passage d'un bus à l'arrêt {report.approach.stops.quay} et son
-						passage à l'arrêt {report.approach.stops.street}, ou l'inverse, pour les lignes
-						{report.approach.lines.join(', ')}. Un bus passe à un arrêt au moment où sa trajectoire
-						GPS en est la plus proche, à moins de 40 m. Le temps passé à l'arrêt intermédiaire est
-						compris. {numberFormat.format(report.approach.total)} trajets mesurés en tout.
+						Le temps est mesuré sur la trajectoire GPS des bus des lignes
+						{report.approach.lines.join(', ')}, du moment où un bus quitte l'arrêt
+						{report.approach.stops.quay} (la dernière position à moins de 40 m de l'arrêt) jusqu'à son
+						arrivée à l'arrêt {report.approach.stops.street}, ou l'inverse. L'arrêt au départ n'est
+						pas compté, celui à l'arrêt intermédiaire l'est. {numberFormat.format(
+							report.approach.total,
+						)} trajets mesurés en tout.
+					</p>
+					<p>
+						Comme la traversée, cette mesure ne dépend pas des horaires publiés : elle est
+						recalculée pour chaque jour dont les positions sont conservées.
 					</p>
 					<p>
 						Cette mesure complète la traversée des 250 m de la rue : si un bouchon remonte sur le
 						quai, il allonge ce trajet sans allonger la traversée elle-même.
 					</p>
 					<p>
-						Le temps prévu est la médiane des temps de l'horaire pour les mêmes courses ; les
-						horaires publiés sont arrondis à la minute. Le profil horaire suit les mêmes règles que
-						celui de la traversée, par tranche de {report.approach.slotMinutes} minutes selon l'heure
-						de passage au premier arrêt.
+						Le temps prévu est la médiane des temps entre ces deux arrêts dans l'horaire en vigueur
+						; les horaires publiés sont arrondis à la minute. Le profil horaire suit les mêmes
+						règles que celui de la traversée, par tranche de {report.approach.slotMinutes} minutes selon
+						l'heure de passage au premier arrêt.
 					</p>
 				{/snippet}
 				{@render crossingCards(

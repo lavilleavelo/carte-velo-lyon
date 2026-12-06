@@ -1,4 +1,5 @@
 import { addDays } from '$lib/server/counters/calendar';
+import { APPROACH, approachPairs, plannedSeconds } from './approach';
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
@@ -38,7 +39,6 @@ const MIN_HOURLY_SAMPLES = 3;
 const CROSSING_SLOT_MINUTES = [15, 30, 60];
 const CROSSING_SLOT_SAMPLES = 5;
 const CROSSING_SERVICE_HOURS = 18;
-const APPROACH = { quay: 'La Feuillée', street: 'Cordeliers' };
 const RECENT_CELL_DAYS = 28;
 const GRENETTE_SENS = 'est';
 const MAX_ROUTE_LINES = 8;
@@ -690,78 +690,23 @@ function crossingData(scope: Scope) {
 }
 
 function approachData(scope: Scope, grenette: string[]) {
-	const db = getTclDb();
 	const lines = (scope.selection.lines ?? grenette).filter((line) => grenette.includes(line));
-	const stopName = db.prepare(
-		'SELECT COALESCE(s.name, g.name) AS name FROM gtfs_stops g LEFT JOIN stops s ON s.id = g.id WHERE g.id = ?',
-	);
-	const pairs = new Map<
-		string,
-		{ direction: Direction; from: number; to: number; lines: string[] }
-	>();
-	for (const line of lines) {
-		for (const stopIds of mainPatterns(line).values()) {
-			const names = stopIds.map((id) => (stopName.get(id) as { name: string } | undefined)?.name);
-			const quay = names.indexOf(APPROACH.quay);
-			const street = names.indexOf(APPROACH.street);
-			if (quay < 0 || street < 0) {
-				continue;
-			}
-			const from = stopIds[Math.min(quay, street)];
-			const to = stopIds[Math.max(quay, street)];
-			const pair = pairs.get(`${from}|${to}`) ?? {
-				direction: quay < street ? 'east' : 'west',
-				from,
-				to,
-				lines: [],
-			};
-			pairs.set(`${from}|${to}`, pair);
-			pair.lines.push(line);
-		}
-	}
-
-	const all: CrossingRow[] = [];
-	const planned: Record<Direction, number[]> = { east: [], west: [] };
-	for (const pair of pairs.values()) {
-		const trips = db
-			.prepare(
-				`SELECT a.day, a.aimed AS a_aimed, a.actual AS a_actual, b.aimed AS b_aimed, b.actual AS b_actual
-				 FROM passages a
-				 JOIN passages b ON b.day = a.day AND b.journey = a.journey AND b.stop_id = ? AND b.stop_order > a.stop_order
-				 WHERE a.stop_id = ? AND a.line IN (${placeholders(pair.lines)})`,
-			)
-			.all(pair.to, pair.from, ...pair.lines) as {
-			day: string;
-			a_aimed: number;
-			a_actual: number;
-			b_aimed: number;
-			b_actual: number;
-		}[];
-		for (const trip of trips) {
-			const seconds = trip.b_actual - trip.a_actual;
-			const aimed = trip.b_aimed - trip.a_aimed;
-			if (seconds > 0 && seconds < aimed * 3 + 600) {
-				all.push({
-					day: trip.day,
-					direction: pair.direction,
-					enteredAt: trip.a_actual,
-					hour: parisHour(trip.a_actual * 1000),
-					seconds,
-				});
-				planned[pair.direction].push(aimed);
-			}
-		}
-	}
+	const pairs = approachPairs(lines);
+	const all =
+		lines.length === 0
+			? []
+			: (getTclDb()
+					.prepare(
+						`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM approaches WHERE line IN (${placeholders(lines)})`,
+					)
+					.all(...lines) as CrossingRow[]);
 
 	return {
 		...crossingSummary(all, scope),
 		...crossingHours(all, scope),
 		stops: APPROACH,
-		lines: [...new Set([...pairs.values()].flatMap((pair) => pair.lines))].sort(compareLines),
-		planned: {
-			east: quantiles(planned.east).median,
-			west: quantiles(planned.west).median,
-		},
+		lines: [...new Set(pairs.flatMap((pair) => pair.lines))].sort(compareLines),
+		planned: plannedSeconds(pairs),
 	};
 }
 

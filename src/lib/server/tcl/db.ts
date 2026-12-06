@@ -31,6 +31,17 @@ const SCHEMA = `
 	CREATE INDEX IF NOT EXISTS crossings_line_day ON crossings (line, day);
 	CREATE INDEX IF NOT EXISTS crossings_day ON crossings (day);
 
+	CREATE TABLE IF NOT EXISTS approaches (
+		day TEXT NOT NULL,
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		entered_at INTEGER NOT NULL,
+		hour INTEGER NOT NULL,
+		seconds INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS approaches_line_day ON approaches (line, day);
+	CREATE INDEX IF NOT EXISTS approaches_day ON approaches (day);
+
 	CREATE TABLE IF NOT EXISTS delays (
 		line TEXT NOT NULL,
 		direction TEXT NOT NULL,
