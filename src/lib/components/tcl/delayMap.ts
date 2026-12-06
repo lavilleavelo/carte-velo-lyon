@@ -40,7 +40,67 @@ export const HEATMAP_BINS: Record<'median' | 'p90', MapBin[]> = {
 	],
 };
 
+export const CROSSING_BINS: Record<'median' | 'p90', MapBin[]> = {
+	median: [
+		{ min: 60, color: '#ffd6a7', label: '60 à 70 s' },
+		{ min: 70, color: '#ffb86a', label: '70 à 80 s' },
+		{ min: 80, color: '#ff8904', label: '80 à 90 s' },
+		{ min: 90, color: '#f54900', label: '90 à 120 s' },
+		{ min: 120, color: '#9f2d00', label: '120 s et plus' },
+	],
+	p90: [
+		{ min: 90, color: '#ffd6a7', label: '90 à 105 s' },
+		{ min: 105, color: '#ffb86a', label: '105 à 120 s' },
+		{ min: 120, color: '#ff8904', label: '120 à 150 s' },
+		{ min: 150, color: '#f54900', label: '150 à 180 s' },
+		{ min: 180, color: '#9f2d00', label: '180 s et plus' },
+	],
+};
+
+export const APPROACH_BINS: Record<'median' | 'p90', MapBin[]> = {
+	median: [
+		{ min: 180, color: '#ffd6a7', label: '3 min à 3 min 30' },
+		{ min: 210, color: '#ffb86a', label: '3 min 30 à 4 min' },
+		{ min: 240, color: '#ff8904', label: '4 min à 4 min 30' },
+		{ min: 270, color: '#f54900', label: '4 min 30 à 5 min 30' },
+		{ min: 330, color: '#9f2d00', label: '5 min 30 et plus' },
+	],
+	p90: [
+		{ min: 240, color: '#ffd6a7', label: '4 min à 4 min 30' },
+		{ min: 270, color: '#ffb86a', label: '4 min 30 à 5 min' },
+		{ min: 300, color: '#ff8904', label: '5 à 6 min' },
+		{ min: 360, color: '#f54900', label: '6 à 7 min' },
+		{ min: 420, color: '#9f2d00', label: '7 min et plus' },
+	],
+};
+
 export const NEUTRAL = '#d1d5db';
+
+export type DeltaScale = { below: { color: string; label: string }; bins: MapBin[] };
+
+export const CROSSING_DELTA: DeltaScale = {
+	below: { color: '#3b82f6', label: '−15 s ou moins' },
+	bins: [
+		{ min: -15, color: '#bfdbfe', label: '−15 à −5 s' },
+		{ min: -5, color: NEUTRAL, label: 'à 5 s près' },
+		{ min: 5, color: '#ffd6a7', label: '+5 à +15 s' },
+		{ min: 15, color: '#ff8904', label: '+15 à +30 s' },
+		{ min: 30, color: '#f54900', label: '+30 à +60 s' },
+		{ min: 60, color: '#9f2d00', label: '+60 s ou plus' },
+	],
+};
+
+export const APPROACH_DELTA: DeltaScale = {
+	below: { color: '#3b82f6', label: '−30 s ou moins' },
+	bins: [
+		{ min: -30, color: '#bfdbfe', label: '−30 à −10 s' },
+		{ min: -10, color: NEUTRAL, label: 'à 10 s près' },
+		{ min: 10, color: '#ffd6a7', label: '+10 à +30 s' },
+		{ min: 30, color: '#ff8904', label: '+30 s à +1 min' },
+		{ min: 60, color: '#f54900', label: '+1 à +2 min' },
+		{ min: 120, color: '#9f2d00', label: '+2 min ou plus' },
+	],
+};
 
 export const RELIEF_GROUND = '#7cc5a1';
 

@@ -124,6 +124,10 @@ function weekdayOf(day: string): number {
 	return new Date(`${day}T12:00:00Z`).getUTCDay();
 }
 
+function dayTypeOf(day: string): DayType {
+	return (DAY_TYPES.weekend as readonly number[]).includes(weekdayOf(day)) ? 'weekend' : 'semaine';
+}
+
 export type Ranges = Record<Period, { from: string; to: string }>;
 
 type Scope = {
@@ -614,6 +618,67 @@ function crossingSummary(all: CrossingRow[], { days, counted, ranges, windows }:
 	};
 }
 
+function crossingHours(all: CrossingRow[], { days, counted, ranges }: Scope) {
+	const groups = new Map<string, number[]>();
+	const add = (key: string, seconds: number) => {
+		const values = groups.get(key) ?? [];
+		values.push(seconds);
+		groups.set(key, values);
+	};
+	for (const row of all) {
+		if (!counted.has(row.day)) {
+			continue;
+		}
+		add(`${row.direction}|${row.day}|${row.hour}`, row.seconds);
+		const period = periodOf(row.day, ranges);
+		if (period) {
+			add(`${row.direction}|${period}|${row.hour}`, row.seconds);
+		}
+		if (period === 'before') {
+			add(`${row.direction}|${dayTypeOf(row.day)}|${row.hour}`, row.seconds);
+		}
+	}
+	const stats = (key: string): Quantiles => {
+		const result = quantiles(groups.get(key) ?? []);
+		return result.n >= MIN_HOURLY_SAMPLES ? result : { n: result.n, median: null, p90: null };
+	};
+	const cells = (prefix: string) =>
+		Array.from({ length: 24 }, (_, hour) => {
+			const cell = stats(`${prefix}|${hour}`);
+			return cell.median === null ? null : cell;
+		});
+
+	return {
+		heatmap: Object.fromEntries(
+			DIRECTIONS.map((direction) => [
+				direction,
+				days.map((day) => ({ day, hours: cells(`${direction}|${day}`) })),
+			]),
+		) as Record<Direction, { day: string; hours: (Quantiles | null)[] }[]>,
+		baseline: Object.fromEntries(
+			DIRECTIONS.map((direction) => [
+				direction,
+				Object.fromEntries(
+					(Object.keys(DAY_TYPES) as DayType[]).map((type) => [
+						type,
+						cells(`${direction}|${type}`),
+					]),
+				),
+			]),
+		) as Record<Direction, Record<DayType, (Quantiles | null)[]>>,
+		hourly: Object.fromEntries(
+			DIRECTIONS.map((direction) => [
+				direction,
+				Array.from({ length: 24 }, (_, hour) => ({
+					hour,
+					before: stats(`${direction}|before|${hour}`),
+					after: stats(`${direction}|after|${hour}`),
+				})).filter((row) => row.before.n > 0 || row.after.n > 0),
+			]),
+		) as Record<Direction, { hour: number; before: Quantiles; after: Quantiles }[]>,
+	};
+}
+
 function crossingData(scope: Scope) {
 	const lines = scope.selection.lines;
 	const all = getTclDb()
@@ -621,7 +686,7 @@ function crossingData(scope: Scope) {
 			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
 		)
 		.all(...(lines ?? [])) as CrossingRow[];
-	return crossingSummary(all, scope);
+	return { ...crossingSummary(all, scope), ...crossingHours(all, scope) };
 }
 
 function approachData(scope: Scope, grenette: string[]) {
@@ -690,6 +755,7 @@ function approachData(scope: Scope, grenette: string[]) {
 
 	return {
 		...crossingSummary(all, scope),
+		...crossingHours(all, scope),
 		stops: APPROACH,
 		lines: [...new Set([...pairs.values()].flatMap((pair) => pair.lines))].sort(compareLines),
 		planned: {

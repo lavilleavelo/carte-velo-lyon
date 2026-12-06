@@ -14,6 +14,11 @@
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
 	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
 	import {
+		APPROACH_BINS,
+		APPROACH_DELTA,
+		CROSSING_BINS,
+		CROSSING_DELTA,
+		type DeltaScale,
 		durationLabel as formatDuration,
 		HEATMAP_BINS,
 		MAP_BINS,
@@ -40,6 +45,12 @@
 	type Metric = 'median' | 'p90';
 	type Period = 'before' | 'after';
 	type Delta = { text: string; tone: 'worse' | 'better' | 'same' };
+	type HeatCell = {
+		n: number;
+		median: number | null;
+		p90: number | null;
+		ref: { median: number | null; p90: number | null } | null;
+	};
 
 	const TABS = [
 		{ key: 'ensemble', label: 'Vue d’ensemble', short: 'Ensemble' },
@@ -56,6 +67,7 @@
 	];
 
 	const DEFAULT_HOURS = { from: 9, to: 16 };
+	const FAINT_SAMPLES = 8;
 	const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 	const SELECT =
 		'h-9 max-w-full appearance-none rounded-md border border-gray-300 bg-white bg-none py-0 pr-9 pl-3 text-sm text-gray-900';
@@ -167,6 +179,8 @@
 			mapView: params.get('carte') === 'relief' ? 'relief' : 'squares',
 			mapMetric: params.get('mesure') === 'retard' ? 'lost' : 'spent',
 			period: params.get('periode') === 'apres' ? 'after' : 'before',
+			crossing: params.get('traversee') === 'ouest' ? 'west' : 'east',
+			colorMode: params.get('couleur') === 'ecart' ? 'delta' : 'duration',
 		} as const;
 	}
 
@@ -192,12 +206,16 @@
 	let mapPeriod = $state<Period>(initialView.period);
 	let mapMetric = $state<'spent' | 'lost'>(initialView.mapMetric);
 	let mapView = $state<'squares' | 'relief'>(initialView.mapView);
+	let crossingDirection = $state<'east' | 'west'>(initialView.crossing);
+	let colorMode = $state<'duration' | 'delta'>(initialView.colorMode);
 	const viewParams = $derived({
 		plage: windowChoice === 'morning' ? 'matin' : windowChoice === 'evening' ? 'soir' : null,
 		retards: metric === 'p90' ? 'gros' : null,
 		carte: mapView === 'relief' ? 'relief' : null,
 		mesure: mapMetric === 'lost' ? 'retard' : null,
 		periode: mapPeriod === 'after' ? 'apres' : null,
+		traversee: crossingDirection === 'west' ? 'ouest' : null,
+		couleur: colorMode === 'delta' ? 'ecart' : null,
 	});
 	let liveFeeds = $state.raw<typeof report.collector.feeds | null>(null);
 	let requestedTab = $state(page.url.searchParams.get('vue'));
@@ -221,6 +239,8 @@
 			mapView = params.mapView;
 			mapMetric = params.mapMetric;
 			mapPeriod = params.period;
+			crossingDirection = params.crossing;
+			colorMode = params.colorMode;
 		}
 		if (followingSegment) {
 			followingSegment = false;
@@ -510,6 +530,47 @@
 		}));
 	});
 
+	function hourProfile(hourly: typeof report.crossings.hourly) {
+		const byHour = new Map(hourly[crossingDirection].map((row) => [row.hour, row]));
+		return beforeAfterSeries.map((item) => ({
+			...item,
+			shortLabel: item.key === 'before' ? 'Avant' : 'Après',
+			values: Array.from(
+				{ length: 24 },
+				(_, hour) => byHour.get(hour)?.[item.key as Period][metric] ?? null,
+			),
+		}));
+	}
+
+	function heatmapRows(source: Pick<typeof report.crossings, 'heatmap' | 'baseline'>) {
+		const baseline = source.baseline[crossingDirection];
+		return source.heatmap[crossingDirection]
+			.map((row) => {
+				const refs = baseline[[0, 6].includes(noonOf(row.day).getDay()) ? 'weekend' : 'semaine'];
+				return {
+					day: row.day,
+					hours: row.hours.map((cell, hour): HeatCell | null =>
+						cell ? { ...cell, ref: refs[hour] } : null,
+					),
+				};
+			})
+			.reverse();
+	}
+
+	function cellDelta(cell: HeatCell): number | null {
+		const value = cell[metric];
+		const ref = cell.ref?.[metric] ?? null;
+		return value === null || ref === null ? null : value - ref;
+	}
+
+	function heatCellDetail(cell: HeatCell, trips: string): string {
+		const shift = (key: Metric, suffix = '') => {
+			const delta = secondsDelta(cell[key], cell.ref?.[key] ?? null);
+			return delta ? ` (${delta.text}${suffix})` : '';
+		};
+		return `${numberFormat.format(cell.n)} ${trips}, temps habituel ${formatDuration(cell.median)}${shift('median', ' par rapport à la période avant')}, 1 bus sur 10 au-delà de ${formatDuration(cell.p90)}${shift('p90')}`;
+	}
+
 	const delayPeriods = $derived(report.delays.periods[timeWindow]);
 	const crossingPeriods = $derived(report.crossings.periods[timeWindow]);
 	const approachCards = $derived([
@@ -713,7 +774,7 @@
 {/snippet}
 
 {#snippet crossingCards(
-	source: typeof report.crossings,
+	source: Pick<typeof report.crossings, 'slotMinutes' | 'periods' | 'daily' | 'slots'>,
 	cards: readonly {
 		key: 'east' | 'west';
 		label: string;
@@ -788,6 +849,86 @@
 				{/if}
 			</div>
 		{/each}
+	</div>
+{/snippet}
+
+{#snippet heatmapToggles(cards: readonly { key: 'east' | 'west'; label: string }[], slow: string)}
+	<TclToggle
+		label="Couleur des cases"
+		options={[
+			{ key: 'duration', label: 'Durée' },
+			{ key: 'delta', label: 'Écart à avant' },
+		]}
+		value={colorMode}
+		onChange={(key) => setViewOption(() => (colorMode = key as 'duration' | 'delta'))}
+	/>
+	<TclToggle
+		label="Sens"
+		options={cards.map(({ key, label }) => ({ key, label }))}
+		value={crossingDirection}
+		onChange={(key) => setViewOption(() => (crossingDirection = key as 'east' | 'west'))}
+	/>
+	<TclToggle
+		label="Mesure affichée"
+		options={[
+			{ key: 'median', label: 'Temps habituel' },
+			{ key: 'p90', label: capitalize(slow) },
+		]}
+		value={metric}
+		onChange={(key) => setViewOption(() => (metric = key as Metric))}
+	/>
+{/snippet}
+
+{#snippet durationHeatmap(
+	source: Pick<typeof report.crossings, 'heatmap' | 'hourly' | 'baseline'>,
+	scale: { bins: typeof CROSSING_BINS; neutral: Record<Metric, string>; delta: DeltaScale },
+	words: { trips: string; slow: string; usual: string },
+)}
+	{@const delta = colorMode === 'delta'}
+	<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
+		<TclHeatmap
+			rows={heatmapRows(source)}
+			{metric}
+			bins={delta ? scale.delta.bins : scale.bins[metric]}
+			neutralColor={delta ? scale.delta.below.color : NEUTRAL}
+			dividerDay={ranges.after.from}
+			formatDay={(day) => shortDayFormat.format(noonOf(day))}
+			formatDayShort={(day) => tinyDayFormat.format(noonOf(day))}
+			formatValue={formatClock}
+			profile={{
+				title: `Profil d'une journée${hasAfter ? ', avant et après' : ''}`,
+				series: hourProfile(source.hourly),
+			}}
+			metricLabels={{ median: 'temps habituel', p90: words.slow }}
+			cellDetail={(cell) => heatCellDetail(cell, words.trips)}
+			colorValue={delta ? cellDelta : undefined}
+			faint={(cell) => cell.n < FAINT_SAMPLES}
+		>
+			{#snippet legend()}
+				{#if delta}
+					<TclMapLegend
+						bins={scale.delta.bins}
+						neutral={scale.delta.below.label}
+						swatch={scale.delta.below.color}
+						unit={`${metric === 'median' ? 'sur le temps habituel' : `sur les ${words.slow}`}, par rapport à la même heure avant`}
+					/>
+				{:else}
+					<TclMapLegend
+						bins={scale.bins[metric]}
+						neutral={scale.neutral[metric]}
+						unit={metric === 'median' ? `de ${words.usual}` : `pour les ${words.slow}`}
+					/>
+				{/if}
+				<p class="mt-2 flex items-center gap-1.5 text-xs text-gray-700">
+					<span
+						class="size-3 shrink-0 rounded-[2px]"
+						style:background="repeating-linear-gradient(135deg, #9ca3af 0 3px, #fff 3px 5px)"
+					></span>
+					Case hachurée : moins de {FAINT_SAMPLES}
+					{words.trips} dans l'heure, valeur peu sûre
+				</p>
+			{/snippet}
+		</TclHeatmap>
 	</div>
 {/snippet}
 
@@ -1199,6 +1340,50 @@
 			)}
 		</TclSection>
 
+		<TclSection title="Traversée heure par heure">
+			{#snippet intro()}
+				<p>
+					Une ligne par jour, une case par heure : {colorMode === 'delta'
+						? 'en rouge, les bus ont mis plus de temps qu’avant à la même heure ; en bleu, moins.'
+						: 'plus la case est foncée, plus les bus ont mis de temps à parcourir la rue.'}
+				</p>
+			{/snippet}
+			{#snippet actions()}
+				{@render heatmapToggles(DIRECTIONS, 'traversées lentes')}
+			{/snippet}
+			{#snippet explain()}
+				<p>
+					Chaque case regroupe les traversées commencées pendant l'heure, toutes lignes confondues.
+					Elle montre le temps habituel (médiane) ou celui des traversées lentes, dépassé par 1 bus
+					sur 10. Une case vide correspond à une heure avec moins de 3 traversées. Le trait
+					horizontal sépare les jours «&nbsp;après&nbsp;» de ceux qui les précèdent.
+				</p>
+				<p>
+					En mode «&nbsp;Écart à avant&nbsp;», chaque case est comparée à la même heure de la
+					période «&nbsp;avant&nbsp;» ({rangeLabels.before}), en semaine ou le week-end selon le
+					jour. Les jours d'avant restent proches du gris, sauf incident ; un ralentissement après
+					la réouverture apparaît en rouge, aux heures où il se produit.
+				</p>
+				<p>
+					Une case hachurée compte moins de {FAINT_SAMPLES} traversées : son temps, et donc son écart,
+					peut venir du hasard.
+				</p>
+				<p>
+					Le profil horaire regroupe tous les jours de chaque période : il montre à quelle heure la
+					traversée s'allonge en temps normal, et si la réouverture aux voitures change ce profil.
+				</p>
+			{/snippet}
+			{@render durationHeatmap(
+				report.crossings,
+				{
+					bins: CROSSING_BINS,
+					neutral: { median: 'moins de 60 s', p90: 'moins de 90 s' },
+					delta: CROSSING_DELTA,
+				},
+				{ trips: 'traversées', slow: 'traversées lentes', usual: 'traversée habituelle' },
+			)}
+		</TclSection>
+
 		{#if report.approach.total > 0}
 			<TclSection
 				title={`De ${report.approach.stops.quay} à ${report.approach.stops.street}, quai compris`}
@@ -1234,6 +1419,51 @@
 					approachCards,
 					'Selon l’heure de passage au premier arrêt',
 					'Pas encore assez de trajets.',
+				)}
+			</TclSection>
+
+			<TclSection
+				title={`De ${report.approach.stops.quay} à ${report.approach.stops.street}, heure par heure`}
+			>
+				{#snippet intro()}
+					<p>
+						Une ligne par jour, une case par heure : {colorMode === 'delta'
+							? 'en rouge, les bus ont mis plus de temps qu’avant à la même heure ; en bleu, moins.'
+							: 'plus la case est foncée, plus les bus ont mis de temps à aller d’un arrêt à l’autre, quai compris.'}
+					</p>
+				{/snippet}
+				{#snippet actions()}
+					{@render heatmapToggles(approachCards, 'trajets lents')}
+				{/snippet}
+				{#snippet explain()}
+					<p>
+						Chaque case regroupe les trajets commencés au premier arrêt pendant l'heure, toutes
+						lignes confondues. Elle montre le temps habituel (médiane) ou celui des trajets lents,
+						dépassé par 1 bus sur 10. Une case vide correspond à une heure avec moins de 3 trajets.
+						Le trait horizontal sépare les jours «&nbsp;après&nbsp;» de ceux qui les précèdent.
+					</p>
+					<p>
+						Les deux sens n'ont pas le même temps prévu ({formatDuration(
+							report.approach.planned.east,
+						)} vers {report.approach.stops.street}, {formatDuration(report.approach.planned.west)} vers
+						{report.approach.stops.quay}) : en mode «&nbsp;Durée&nbsp;», les couleurs se comparent
+						d'un jour à l'autre dans un même sens. Le mode «&nbsp;Écart à avant&nbsp;» compare
+						chaque case à la même heure de la période «&nbsp;avant&nbsp;» ({rangeLabels.before}), en
+						semaine ou le week-end selon le jour, et efface cette différence entre les sens.
+					</p>
+					<p>
+						Une case hachurée compte moins de {FAINT_SAMPLES} trajets : son temps, et donc son écart,
+						peut venir du hasard.
+					</p>
+				{/snippet}
+				{@render durationHeatmap(
+					report.approach,
+					{
+						bins: APPROACH_BINS,
+						neutral: { median: 'moins de 3 min', p90: 'moins de 4 min' },
+						delta: APPROACH_DELTA,
+					},
+					{ trips: 'trajets', slow: 'trajets lents', usual: 'trajet habituel' },
 				)}
 			</TclSection>
 		{/if}

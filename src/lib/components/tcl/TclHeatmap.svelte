@@ -1,8 +1,7 @@
-<script lang="ts">
+<script lang="ts" generics="Cell extends { n: number; median: number | null; p90: number | null }">
 	import type { Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
-	type Quantiles = { n: number; median: number | null; p90: number | null };
 	type ProfileSeries = {
 		key: string;
 		label: string;
@@ -12,7 +11,7 @@
 	};
 
 	interface Props {
-		rows: { day: string; hours: (Quantiles | null)[] }[];
+		rows: { day: string; hours: (Cell | null)[] }[];
 		metric: 'median' | 'p90';
 		bins: { min: number; color: string; label: string }[];
 		neutralColor: string;
@@ -22,6 +21,10 @@
 		formatValue: (minutes: number) => string;
 		legend?: Snippet;
 		profile?: { title: string; series: ProfileSeries[] };
+		metricLabels?: Record<'median' | 'p90', string>;
+		cellDetail?: (cell: Cell) => string;
+		colorValue?: (cell: Cell) => number | null;
+		faint?: (cell: Cell) => boolean;
 	}
 
 	let {
@@ -35,7 +38,17 @@
 		formatValue,
 		legend,
 		profile,
+		metricLabels = { median: 'retard habituel', p90: 'gros retards' },
+		cellDetail,
+		colorValue = (cell) => cell[metric],
+		faint = () => false,
 	}: Props = $props();
+
+	function describe(cell: Cell): string {
+		return cellDetail
+			? cellDetail(cell)
+			: `retard habituel ${formatValue(cell.median ?? 0)}, 1 véhicule sur 10 au-delà de ${formatValue(cell.p90 ?? 0)} (${cell.n.toLocaleString('fr-FR')} positions)`;
+	}
 
 	const CHART_HEIGHT = 150;
 	const CHART_PADDING = 8;
@@ -101,18 +114,20 @@
 		return `de ${hour} h à ${(hour + 1) % 24} h`;
 	}
 
-	function color(value: Quantiles | null): string {
-		const minutes = value?.[metric];
-		if (minutes === null || minutes === undefined) {
+	function color(cell: Cell): string {
+		const value = colorValue(cell);
+		if (value === null) {
 			return 'transparent';
 		}
 		let result = neutralColor;
 		for (const bin of bins) {
-			if (minutes >= bin.min) {
+			if (value >= bin.min) {
 				result = bin.color;
 			}
 		}
-		return result;
+		return faint(cell)
+			? `repeating-linear-gradient(135deg, ${result} 0 3px, #fff 3px 5px)`
+			: result;
 	}
 </script>
 
@@ -161,7 +176,7 @@
 							shown?.day === row.day && shown?.hour === hour && 'ring-2 ring-gray-900',
 						]}
 						style:background={color(value)}
-						aria-label={`${formatDay(row.day)}, ${hour} h : ${formatValue(value[metric] ?? 0)}`}
+						aria-label={`${formatDay(row.day)}, ${hour} h : ${describe(value)}`}
 						aria-pressed={pinned?.day === row.day && pinned?.hour === hour}
 						onmouseenter={() => (hovered = { day: row.day, hour })}
 						onmouseleave={() => (hovered = null)}
@@ -275,11 +290,10 @@
 	<p class="mt-2 min-h-8 text-xs text-gray-700 sm:min-h-5" aria-live="polite">
 		{#if shown?.day && shownCell}
 			<span class="font-medium">{formatDay(shown.day)}, {hourRange(shown.hour)}</span>
-			: retard habituel {formatValue(shownCell.median ?? 0)}, 1 véhicule sur 10 au-delà de
-			{formatValue(shownCell.p90 ?? 0)} ({shownCell.n.toLocaleString('fr-FR')} positions)
+			: {describe(shownCell)}
 		{:else if shown && shown.day === null}
 			<span class="font-medium">De {shown.hour} h à {(shown.hour + 1) % 24} h, tous les jours</span>
-			: {metric === 'median' ? 'retard habituel' : 'gros retards'}
+			: {metricLabels[metric]}
 			{profileSeries
 				.map((item) => {
 					const value = item.values[shown.hour];
