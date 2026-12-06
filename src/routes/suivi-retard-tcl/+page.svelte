@@ -2171,7 +2171,9 @@
 				<h3 class="mt-8 font-semibold text-gray-900">Versions des horaires théoriques</h3>
 				<p class="mt-1 mb-3 max-w-3xl text-sm text-gray-600">
 					Une ligne apparaît quand des courses, des arrêts ou des calendriers changent. Chaque
-					version est archivée, et les 14 derniers jours qu'elle couvre sont recalculés.
+					version est archivée. Parmi les 14 derniers jours, seuls ceux qu'elle couvre encore autant
+					que la précédente sont recalculés : le fichier publié retire vite les courses passées, et
+					un recalcul effacerait les passages déjà mesurés.
 				</p>
 				<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
 					<table class="min-w-full text-sm">

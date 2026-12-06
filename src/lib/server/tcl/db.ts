@@ -16,7 +16,8 @@ const SCHEMA = `
 		vm_bytes INTEGER NOT NULL,
 		et_bytes INTEGER NOT NULL,
 		sx_bytes INTEGER NOT NULL,
-		stops_bytes INTEGER NOT NULL
+		stops_bytes INTEGER NOT NULL,
+		gtfs_trips INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS crossings (
@@ -231,6 +232,10 @@ export function getTclDb(): DatabaseSync {
 			}
 		}
 		db.exec(SCHEMA);
+		const days = db.prepare('PRAGMA table_info(days)').all() as { name: string }[];
+		if (!days.some((column) => column.name === 'gtfs_trips')) {
+			db.exec('ALTER TABLE days ADD COLUMN gtfs_trips INTEGER');
+		}
 		const passages = db.prepare('PRAGMA table_info(passages)').all() as { name: string }[];
 		if (!passages.some((column) => column.name === 'near')) {
 			db.exec('ALTER TABLE passages ADD COLUMN near INTEGER');

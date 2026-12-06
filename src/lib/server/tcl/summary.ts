@@ -5,7 +5,7 @@ import { transaction } from '$lib/server/counters/db';
 import { grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { readRecords, tclDataDir } from './files';
-import { refreshGtfs } from './gtfs';
+import { activeTrips, refreshGtfs, stillCovers } from './gtfs';
 import {
 	createCoverage,
 	createJourneyCollector,
@@ -98,6 +98,7 @@ type DaySummary = {
 	passages: Passage[];
 	journeys: JourneyRow[];
 	runs: RunRow[];
+	gtfsTrips: number;
 };
 
 const state = {
@@ -232,6 +233,7 @@ async function summarizeDay(day: string, ridgePaths: Map<string, RidgeTrack>): P
 		passages: [],
 		journeys: [],
 		runs: [],
+		gtfsTrips: activeTrips([day]).get(day) ?? 0,
 	};
 	const ridges = createRidgeCollector(ridgePaths);
 	const detector = createPassageDetector();
@@ -422,6 +424,13 @@ function store(summary: DaySummary): void {
 	const insertRun = db.prepare(
 		'INSERT INTO runs (line, direction, day, hour, planned, seen, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?)',
 	);
+	const previous = db
+		.prepare('SELECT gtfs_trips AS trips FROM days WHERE day = ?')
+		.get(summary.day) as { trips: number | null } | undefined;
+	const keepMatched =
+		previous?.trips !== null &&
+		previous?.trips !== undefined &&
+		!stillCovers(summary.gtfsTrips, previous.trips);
 	transaction(db, () => {
 		for (const table of [
 			'crossings',
@@ -429,16 +438,14 @@ function store(summary: DaySummary): void {
 			'ignored_delays',
 			'cells',
 			'ridges',
-			'passages',
-			'journeys',
-			'runs',
+			...(keepMatched ? [] : ['passages', 'journeys', 'runs']),
 			'days',
 		]) {
 			db.prepare(`DELETE FROM ${table} WHERE day = ?`).run(summary.day);
 		}
 		db.prepare(
-			`INSERT INTO days (day, version, computed_at, complete, vm_records, vm_max_gap_s, vm_bytes, et_bytes, sx_bytes, stops_bytes)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO days (day, version, computed_at, complete, vm_records, vm_max_gap_s, vm_bytes, et_bytes, sx_bytes, stops_bytes, gtfs_trips)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			summary.day,
 			SUMMARY_VERSION,
@@ -450,6 +457,7 @@ function store(summary: DaySummary): void {
 			summary.bytes.et,
 			summary.bytes.sx,
 			summary.bytes.stops,
+			keepMatched ? (previous?.trips ?? null) : summary.gtfsTrips,
 		);
 		for (const crossing of summary.crossings) {
 			insertCrossing.run(
@@ -503,7 +511,7 @@ function store(summary: DaySummary): void {
 			}
 		}
 		storeRidges(summary.day, summary.ridges);
-		for (const passage of summary.passages) {
+		for (const passage of keepMatched ? [] : summary.passages) {
 			insertPassage.run(
 				summary.day,
 				passage.line,
@@ -516,7 +524,7 @@ function store(summary: DaySummary): void {
 				passage.near === null ? null : Math.round(passage.near),
 			);
 		}
-		for (const journey of summary.journeys) {
+		for (const journey of keepMatched ? [] : summary.journeys) {
 			insertJourney.run(
 				summary.day,
 				journey.vehicle,
@@ -532,7 +540,7 @@ function store(summary: DaySummary): void {
 				journey.cancelled ? 1 : 0,
 			);
 		}
-		for (const run of summary.runs) {
+		for (const run of keepMatched ? [] : summary.runs) {
 			insertRun.run(
 				run.line,
 				run.direction,

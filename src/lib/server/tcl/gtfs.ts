@@ -13,6 +13,7 @@ const GTFS_URLS = [
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 50_000;
 const RECOMPUTE_DAYS = 14;
+const COVERAGE_KEPT = 0.9;
 const CONTENT_FILES = [
 	'routes.txt',
 	'stops.txt',
@@ -350,10 +351,38 @@ function tripsPerLine(db: DatabaseSync): Map<string, number> {
 	);
 }
 
+function recentDays(): string[] {
+	const today = parisToday();
+	return Array.from({ length: RECOMPUTE_DAYS }, (_, index) =>
+		shiftDay(today, index - RECOMPUTE_DAYS),
+	);
+}
+
+export function activeTrips(days: string[]): Map<string, number> {
+	const perService = new Map(
+		(
+			getTclDb()
+				.prepare('SELECT service_id AS id, COUNT(*) AS n FROM gtfs_trips GROUP BY service_id')
+				.all() as { id: string; n: number }[]
+		).map((row) => [row.id, row.n]),
+	);
+	return new Map(
+		days.map((day) => [
+			day,
+			[...activeServices(day)].reduce((sum, id) => sum + (perService.get(id) ?? 0), 0),
+		]),
+	);
+}
+
+export function stillCovers(trips: number, previous: number | null | undefined): boolean {
+	return trips > 0 && trips >= COVERAGE_KEPT * (previous ?? 0);
+}
+
 function recordVersion(
 	db: DatabaseSync,
 	hash: string,
 	before: Map<string, number>,
+	covered: Map<string, number>,
 	archive: string,
 ): void {
 	const after = tripsPerLine(db);
@@ -363,25 +392,22 @@ function recordVersion(
 		.sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before));
 	const validFrom = isoDate(meta(db, 'valid_from'));
 	const validTo = isoDate(meta(db, 'valid_to'));
-	const today = parisToday();
 	let recomputedFrom: string | null = null;
 	let recomputedTo: string | null = null;
 	if (before.size > 0) {
-		const lowest = shiftDay(today, -RECOMPUTE_DAYS);
-		recomputedFrom = validFrom && validFrom > lowest ? validFrom : lowest;
-		recomputedTo = shiftDay(today, -1);
-		if (validTo && validTo < recomputedTo) {
-			recomputedTo = validTo;
+		const after = activeTrips([...covered.keys()]);
+		const recomputed = [...covered.keys()].filter(
+			(day) =>
+				(!validFrom || day >= validFrom) &&
+				(!validTo || day <= validTo) &&
+				stillCovers(after.get(day) ?? 0, covered.get(day)),
+		);
+		const mark = db.prepare('UPDATE days SET complete = 0 WHERE day = ?');
+		for (const day of recomputed) {
+			mark.run(day);
 		}
-		if (recomputedFrom <= recomputedTo) {
-			db.prepare('UPDATE days SET complete = 0 WHERE day >= ? AND day <= ?').run(
-				recomputedFrom,
-				recomputedTo,
-			);
-		} else {
-			recomputedFrom = null;
-			recomputedTo = null;
-		}
+		recomputedFrom = recomputed[0] ?? null;
+		recomputedTo = recomputed.at(-1) ?? null;
 	}
 	db.prepare(
 		`INSERT INTO gtfs_versions (imported_at, content_hash, feed_version, valid_from, valid_to, trips, lines, changes, recomputed_from, recomputed_to, archive)
@@ -445,11 +471,12 @@ export async function refreshGtfs(): Promise<void> {
 			await rm(temporary, { force: true });
 		} else {
 			const before = tripsPerLine(db);
+			const covered = activeTrips(recentDays());
 			await importArchive(temporary);
 			const archive = join(dir, 'archive', `${parisToday()}-${hash.slice(0, 8)}.zip`);
 			await rename(temporary, archive);
 			setMeta(db, 'content_hash', hash);
-			recordVersion(db, hash, before, archive);
+			recordVersion(db, hash, before, covered, archive);
 			console.log('[tcl] GTFS imported');
 		}
 		status.lastError = null;
