@@ -436,10 +436,18 @@ function store(summary: DaySummary): void {
 	const previous = db
 		.prepare('SELECT gtfs_trips AS trips FROM days WHERE day = ?')
 		.get(summary.day) as { trips: number | null } | undefined;
+	const storedPassages =
+		previous && previous.trips === null
+			? (
+					db.prepare('SELECT COUNT(*) AS n FROM passages WHERE day = ?').get(summary.day) as {
+						n: number;
+					}
+				).n
+			: 0;
 	const keepMatched =
-		previous?.trips !== null &&
-		previous?.trips !== undefined &&
-		!stillCovers(summary.gtfsTrips, previous.trips);
+		previous?.trips !== null && previous?.trips !== undefined
+			? !stillCovers(summary.gtfsTrips, previous.trips)
+			: storedPassages > 0 && !stillCovers(summary.passages.length, storedPassages);
 	transaction(db, () => {
 		for (const table of [
 			'crossings',
