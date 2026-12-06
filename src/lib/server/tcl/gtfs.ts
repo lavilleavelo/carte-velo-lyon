@@ -31,6 +31,8 @@ const SCHOOL_AGENCY = 'TCL_JD';
 export type TripStop = { seq: number; stopId: number; arrival: number; lat: number; lon: number };
 
 export type GtfsVersion = {
+	id: number;
+	archived: boolean;
 	importedAt: string;
 	validFrom: string | null;
 	validTo: string | null;
@@ -67,7 +69,7 @@ let lastCheck = 0;
 const activeCache = new Map<string, Set<string>>();
 let lineMaps: { byRoute: Map<string, string>; byLine: Map<string, string> } | null = null;
 
-function routeLine(route: Record<string, string>): string {
+export function routeLine(route: Record<string, string>): string {
 	const short = (route.route_short_name ?? '').toUpperCase();
 	if (!/^[A-Z0-9]+$/.test(short)) {
 		return route.route_id.toUpperCase();
@@ -288,10 +290,12 @@ function loadStatus(): void {
 	status.versions = (
 		db
 			.prepare(
-				`SELECT imported_at, valid_from, valid_to, trips, lines, changes, recomputed_from, recomputed_to
+				`SELECT id, archive IS NOT NULL AS archived, imported_at, valid_from, valid_to, trips, lines, changes, recomputed_from, recomputed_to
 				 FROM gtfs_versions ORDER BY id DESC LIMIT 20`,
 			)
 			.all() as {
+			id: number;
+			archived: number;
 			imported_at: string;
 			valid_from: string | null;
 			valid_to: string | null;
@@ -302,6 +306,8 @@ function loadStatus(): void {
 			recomputed_to: string | null;
 		}[]
 	).map((row) => ({
+		id: row.id,
+		archived: row.archived === 1,
 		importedAt: row.imported_at,
 		validFrom: row.valid_from,
 		validTo: row.valid_to,
@@ -313,13 +319,13 @@ function loadStatus(): void {
 	}));
 }
 
-function isoDate(value: string | null): string | null {
+export function isoDate(value: string | null): string | null {
 	return value && /^\d{8}$/.test(value)
 		? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}`
 		: null;
 }
 
-function shiftDay(day: string, days: number): string {
+export function shiftDay(day: string, days: number): string {
 	const date = new Date(`${day}T12:00:00Z`);
 	date.setUTCDate(date.getUTCDate() + days);
 	return date.toISOString().slice(0, 10);

@@ -9,6 +9,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
+	import TclGtfsComparison from '$lib/components/tcl/TclGtfsComparison.svelte';
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
@@ -2235,6 +2236,7 @@
 				<p class="mt-2 text-xs text-gray-500">
 					Changements : écart du nombre de courses par ligne avec la version précédente.
 				</p>
+				<TclGtfsComparison versions={report.gtfs.versions} colors={data.colors} />
 			{/if}
 		</TclSection>
 	{/if}
