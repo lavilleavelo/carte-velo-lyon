@@ -1,8 +1,9 @@
 import { addDays } from '$lib/server/counters/calendar';
-import { APPROACH, approachPairs, plannedSeconds } from './approach';
+import { APPROACH, approachPairs, plannedSeconds, type ApproachPair } from './approach';
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
+import { plannedHours } from './planned';
 import { mainPatterns, routeProfiles } from './profiles';
 import { ridgeProfiles } from './ridges';
 import { getTclRoutes, type RouteCollection } from './routes';
@@ -679,19 +680,43 @@ function crossingHours(all: CrossingRow[], { days, counted, ranges }: Scope) {
 	};
 }
 
-function crossingData(scope: Scope) {
+function withPlanned(
+	hours: ReturnType<typeof crossingHours>,
+	pairs: ApproachPair[],
+	days: string[],
+) {
+	const planned = plannedHours(pairs, days);
+	return {
+		...hours,
+		heatmap: Object.fromEntries(
+			DIRECTIONS.map((direction) => [
+				direction,
+				hours.heatmap[direction].map((row) => ({
+					...row,
+					planned: planned[direction].get(row.day) ?? null,
+				})),
+			]),
+		) as Record<
+			Direction,
+			{ day: string; hours: (Quantiles | null)[]; planned: number[] | null }[]
+		>,
+	};
+}
+
+function crossingData(scope: Scope, pairs: ApproachPair[]) {
 	const lines = scope.selection.lines;
 	const all = getTclDb()
 		.prepare(
 			`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM crossings ${lines ? `WHERE line IN (${placeholders(lines)})` : ''}`,
 		)
 		.all(...(lines ?? [])) as CrossingRow[];
-	return { ...crossingSummary(all, scope), ...crossingHours(all, scope) };
+	return {
+		...crossingSummary(all, scope),
+		...withPlanned(crossingHours(all, scope), pairs, scope.days),
+	};
 }
 
-function approachData(scope: Scope, grenette: string[]) {
-	const lines = (scope.selection.lines ?? grenette).filter((line) => grenette.includes(line));
-	const pairs = approachPairs(lines);
+function approachData(scope: Scope, lines: string[], pairs: ApproachPair[]) {
 	const all =
 		lines.length === 0
 			? []
@@ -703,7 +728,7 @@ function approachData(scope: Scope, grenette: string[]) {
 
 	return {
 		...crossingSummary(all, scope),
-		...crossingHours(all, scope),
+		...withPlanned(crossingHours(all, scope), pairs, scope.days),
 		stops: APPROACH,
 		lines: [...new Set(pairs.flatMap((pair) => pair.lines))].sort(compareLines),
 		planned: plannedSeconds(pairs),
@@ -1096,6 +1121,8 @@ export async function buildTclReport(params: URLSearchParams) {
 	const minJourneys = minJourneysFor(counted.size);
 	const collector = getTclStatus();
 	const showRoutes = selection.lines !== null && selection.lines.length <= MAX_ROUTE_LINES;
+	const approachLines = (selection.lines ?? grenette).filter((line) => grenette.includes(line));
+	const approachStops = approachPairs(approachLines);
 	const routes: RouteCollection = showRoutes
 		? filterRoutes(await getTclRoutes(selection.lines ?? []), selection.directions)
 		: { type: 'FeatureCollection', features: [] };
@@ -1130,8 +1157,8 @@ export async function buildTclReport(params: URLSearchParams) {
 		})),
 		delays: delayData(scope),
 		ignored: ignoredData(scope, grenette),
-		crossings: crossingData(scope),
-		approach: approachData(scope, grenette),
+		crossings: crossingData(scope, approachStops),
+		approach: approachData(scope, approachLines, approachStops),
 		cells: {
 			before: cells(selection, ranges.before, minJourneys, stamp, dayType),
 			after: cells(selection, ranges.after, minJourneys, stamp, dayType),

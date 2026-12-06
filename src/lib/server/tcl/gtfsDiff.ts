@@ -1,9 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { APPROACH } from './approach';
 import { getTclDb } from './db';
 import { isoDate, routeLine, shiftDay, type VersionDiff } from './gtfs';
 import { readZipCsv } from './zip';
 
-const FORMAT = 2;
+const FORMAT = 3;
 const PAST_DAYS = 3;
 const AHEAD_DAYS = 42;
 const COMMON_DAYS = 28;
@@ -44,6 +45,7 @@ type StoredFeed = {
 	patterns: number[][];
 	trips: StoredTrip[];
 	stops: Record<string, [name: string, lat: number, lon: number]>;
+	calls: [trip: number, stop: number, arrival: number][];
 };
 
 type Service = Omit<StoredService, 'added' | 'removed'> & {
@@ -115,6 +117,8 @@ type LineDirection = {
 	stops: { name: string; before: number; after: number }[];
 	steady: number;
 };
+
+export type PlannedCall = { day: string; line: string; stop: number; hour: number; trips: number };
 
 export type GtfsLineComparison = {
 	line: string;
@@ -216,6 +220,19 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		trips.push([index, row.direction_id === '1' ? 1 : 0, serviceOf(row.service_id), 0, 0, 0]);
 	}
 
+	const stops: StoredFeed['stops'] = {};
+	const watchedNames = new Set([APPROACH.quay, APPROACH.street]);
+	const watched = new Set<number>();
+	for await (const row of readZipCsv(path, 'stops.txt')) {
+		if (/^\d+$/.test(row.stop_id)) {
+			stops[row.stop_id] = [row.stop_name, Number(row.stop_lat), Number(row.stop_lon)];
+			if (watchedNames.has(row.stop_name)) {
+				watched.add(Number(row.stop_id));
+			}
+		}
+	}
+
+	const calls: StoredFeed['calls'] = [];
 	let rows = 0;
 	let rowTrip: Int32Array = new Int32Array(1 << 20);
 	let rowSeq: Int32Array = new Int32Array(1 << 20);
@@ -240,6 +257,12 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		rowSeq[rows] = seq;
 		rowStop[rows] = stop;
 		rows++;
+		if (watched.has(stop)) {
+			const time = seconds(row.arrival_time || row.departure_time);
+			if (time !== null) {
+				calls.push([trip, stop, time]);
+			}
+		}
 		if (seq < firstSeq[trip]) {
 			const time = seconds(row.departure_time || row.arrival_time);
 			if (time !== null) {
@@ -286,20 +309,13 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		trip[5] = lastTime[index] - firstTime[index];
 	});
 
-	const stops: StoredFeed['stops'] = {};
-	for await (const row of readZipCsv(path, 'stops.txt')) {
-		if (/^\d+$/.test(row.stop_id)) {
-			stops[row.stop_id] = [row.stop_name, Number(row.stop_lat), Number(row.stop_lon)];
-		}
-	}
-
 	let validFrom: string | null = null;
 	let validTo: string | null = null;
 	for await (const row of readZipCsv(path, 'feed_info.txt')) {
 		validFrom = isoDate(row.feed_start_date ?? null);
 		validTo = isoDate(row.feed_end_date ?? null);
 	}
-	return { format: FORMAT, validFrom, validTo, lines, services, patterns, trips, stops };
+	return { format: FORMAT, validFrom, validTo, lines, services, patterns, trips, stops, calls };
 }
 
 function prepare(stored: StoredFeed): Feed {
@@ -766,6 +782,32 @@ function digest(comparison: GtfsComparison): VersionDiff {
 			.map((line) => ({ line: line.line, delta: line.after - line.before })),
 		stops: comparison.stops.counts,
 	};
+}
+
+export async function plannedCalls(archive: string, days: string[]): Promise<PlannedCall[]> {
+	const feed = await loadFeed(archive);
+	const wanted = new Set(days);
+	const counts = new Map<string, PlannedCall>();
+	for (const serviceDay of [shiftDay(days[0], -1), ...days]) {
+		const active = activeServices(feed, serviceDay);
+		for (const [trip, stop, arrival] of feed.calls) {
+			const [line, , service] = feed.trips[trip];
+			if (!active.has(service)) {
+				continue;
+			}
+			const hours = Math.floor(arrival / 3600);
+			const day = shiftDay(serviceDay, Math.floor(hours / 24));
+			if (!wanted.has(day)) {
+				continue;
+			}
+			const hour = hours % 24;
+			const key = `${day}|${line}|${stop}|${hour}`;
+			const call = counts.get(key) ?? { day, line: feed.lines[line], stop, hour, trips: 0 };
+			call.trips++;
+			counts.set(key, call);
+		}
+	}
+	return [...counts.values()];
 }
 
 export async function recordVersionDiffs(): Promise<boolean> {

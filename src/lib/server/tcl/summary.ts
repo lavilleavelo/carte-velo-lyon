@@ -16,6 +16,7 @@ import {
 	type RunRow,
 } from './journeys';
 import { createPassageDetector, refreshStops, type Passage } from './passages';
+import { recordPlanned } from './planned';
 import { createReplayWriter } from './replay';
 import {
 	createRidgeCollector,
@@ -635,6 +636,7 @@ export async function refreshTclSummaries(): Promise<void> {
 		if (await recordVersionDiffs()) {
 			loadGtfsStatus();
 		}
+		await recordPlanned();
 		state.lastError = null;
 	} catch (error) {
 		state.lastError = error instanceof Error ? error.message : String(error);

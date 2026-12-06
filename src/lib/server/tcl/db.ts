@@ -170,8 +170,23 @@ const SCHEMA = `
 		recomputed_from TEXT,
 		recomputed_to TEXT,
 		archive TEXT,
-		diff TEXT
+		diff TEXT,
+		planned INTEGER
 	);
+
+	CREATE TABLE IF NOT EXISTS planned_days (
+		day TEXT PRIMARY KEY,
+		version INTEGER NOT NULL
+	) WITHOUT ROWID;
+
+	CREATE TABLE IF NOT EXISTS planned_calls (
+		day TEXT NOT NULL,
+		stop_id INTEGER NOT NULL,
+		line TEXT NOT NULL,
+		hour INTEGER NOT NULL,
+		trips INTEGER NOT NULL,
+		PRIMARY KEY (day, stop_id, line, hour)
+	) WITHOUT ROWID;
 
 	CREATE TABLE IF NOT EXISTS gtfs_lines (
 		route_id TEXT PRIMARY KEY,
@@ -249,8 +264,13 @@ export function getTclDb(): DatabaseSync {
 			db.exec('ALTER TABLE days ADD COLUMN gtfs_trips INTEGER');
 		}
 		const versions = db.prepare('PRAGMA table_info(gtfs_versions)').all() as { name: string }[];
-		if (!versions.some((column) => column.name === 'diff')) {
-			db.exec('ALTER TABLE gtfs_versions ADD COLUMN diff TEXT');
+		for (const [column, type] of [
+			['diff', 'TEXT'],
+			['planned', 'INTEGER'],
+		]) {
+			if (!versions.some((item) => item.name === column)) {
+				db.exec(`ALTER TABLE gtfs_versions ADD COLUMN ${column} ${type}`);
+			}
 		}
 		const passages = db.prepare('PRAGMA table_info(passages)').all() as { name: string }[];
 		if (!passages.some((column) => column.name === 'near')) {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import TclLineChart from '$lib/components/tcl/TclLineChart.svelte';
 	import TclDelayMap from '$lib/components/tcl/TclDelayMap.svelte';
-	import TclHeatmap from '$lib/components/tcl/TclHeatmap.svelte';
+	import TclHeatmap, { UNPLANNED_BACKGROUND } from '$lib/components/tcl/TclHeatmap.svelte';
 	import TclLineSelect from '$lib/components/tcl/TclLineSelect.svelte';
 	import TclStopSelect from '$lib/components/tcl/TclStopSelect.svelte';
 	import TclSection from '$lib/components/tcl/TclSection.svelte';
@@ -553,9 +553,14 @@
 					hours: row.hours.map((cell, hour): HeatCell | null =>
 						cell ? { ...cell, ref: refs[hour] } : null,
 					),
+					planned: row.planned,
 				};
 			})
 			.reverse();
+	}
+
+	function hasUnplanned(row: ReturnType<typeof heatmapRows>[number]): boolean {
+		return row.planned?.some((trips, hour) => trips === 0 && !row.hours[hour]) ?? false;
 	}
 
 	function cellDelta(cell: HeatCell): number | null {
@@ -886,9 +891,10 @@
 	words: { trips: string; slow: string; usual: string },
 )}
 	{@const delta = colorMode === 'delta'}
+	{@const rows = heatmapRows(source)}
 	<div class="rounded-xl border border-gray-200 bg-white p-3 shadow-xs md:p-4">
 		<TclHeatmap
-			rows={heatmapRows(source)}
+			{rows}
 			{metric}
 			bins={delta ? scale.delta.bins : scale.bins[metric]}
 			neutralColor={delta ? scale.delta.below.color : NEUTRAL}
@@ -928,6 +934,14 @@
 					Case hachurée : moins de {FAINT_SAMPLES}
 					{words.trips} dans l'heure, valeur peu sûre
 				</p>
+				{#if rows.some(hasUnplanned)}
+					<p class="mt-1 flex items-center gap-1.5 text-xs text-gray-700">
+						<span class="size-3 shrink-0 rounded-[2px]" style:background={UNPLANNED_BACKGROUND}
+						></span>
+						Case grise rayée : aucun passage prévu dans l'heure par les horaires théoriques (déviation,
+						début ou fin de service)
+					</p>
+				{/if}
 			{/snippet}
 		</TclHeatmap>
 	</div>

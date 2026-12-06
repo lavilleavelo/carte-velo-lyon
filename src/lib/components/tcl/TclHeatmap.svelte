@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	export const UNPLANNED_BACKGROUND =
+		'repeating-linear-gradient(45deg, #d1d5db 0 1.5px, #f9fafb 1.5px 5px)';
+</script>
+
 <script lang="ts" generics="Cell extends { n: number; median: number | null; p90: number | null }">
 	import type { Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -11,7 +16,7 @@
 	};
 
 	interface Props {
-		rows: { day: string; hours: (Cell | null)[] }[];
+		rows: { day: string; hours: (Cell | null)[]; planned?: number[] | null }[];
 		metric: 'median' | 'p90';
 		bins: { min: number; color: string; label: string }[];
 		neutralColor: string;
@@ -73,8 +78,12 @@
 		),
 	);
 
-	const shownCell = $derived(
-		shown?.day ? (rows.find((row) => row.day === shown.day)?.hours[shown.hour] ?? null) : null,
+	const shownRow = $derived(
+		shown?.day ? (rows.find((row) => row.day === shown.day) ?? null) : null,
+	);
+	const shownCell = $derived(shown && shownRow ? (shownRow.hours[shown.hour] ?? null) : null);
+	const shownUnplanned = $derived(
+		shown !== null && shownCell === null && shownRow?.planned?.[shown.hour] === 0,
 	);
 	const activeIndex = $derived(shown ? hours.indexOf(shown.hour) : -1);
 
@@ -177,6 +186,20 @@
 						]}
 						style:background={color(value)}
 						aria-label={`${formatDay(row.day)}, ${hour} h : ${describe(value)}`}
+						aria-pressed={pinned?.day === row.day && pinned?.hour === hour}
+						onmouseenter={() => (hovered = { day: row.day, hour })}
+						onmouseleave={() => (hovered = null)}
+						onclick={() => pin({ day: row.day, hour })}
+					></button>
+				{:else if row.planned?.[hour] === 0}
+					<button
+						type="button"
+						class={[
+							'h-5 cursor-pointer rounded-[2px] focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none sm:h-6',
+							shown?.day === row.day && shown?.hour === hour && 'ring-2 ring-gray-900',
+						]}
+						style:background={UNPLANNED_BACKGROUND}
+						aria-label={`${formatDay(row.day)}, ${hour} h : aucun passage prévu`}
 						aria-pressed={pinned?.day === row.day && pinned?.hour === hour}
 						onmouseenter={() => (hovered = { day: row.day, hour })}
 						onmouseleave={() => (hovered = null)}
@@ -291,6 +314,9 @@
 		{#if shown?.day && shownCell}
 			<span class="font-medium">{formatDay(shown.day)}, {hourRange(shown.hour)}</span>
 			: {describe(shownCell)}
+		{:else if shown?.day && shownUnplanned}
+			<span class="font-medium">{formatDay(shown.day)}, {hourRange(shown.hour)}</span>
+			: aucun passage prévu par les horaires théoriques (déviation, début ou fin de service)
 		{:else if shown && shown.day === null}
 			<span class="font-medium">De {shown.hour} h à {(shown.hour + 1) % 24} h, tous les jours</span>
 			: {metricLabels[metric]}
