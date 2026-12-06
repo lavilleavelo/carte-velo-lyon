@@ -169,7 +169,8 @@ const SCHEMA = `
 		changes TEXT,
 		recomputed_from TEXT,
 		recomputed_to TEXT,
-		archive TEXT
+		archive TEXT,
+		diff TEXT
 	);
 
 	CREATE TABLE IF NOT EXISTS gtfs_lines (
@@ -246,6 +247,10 @@ export function getTclDb(): DatabaseSync {
 		const days = db.prepare('PRAGMA table_info(days)').all() as { name: string }[];
 		if (!days.some((column) => column.name === 'gtfs_trips')) {
 			db.exec('ALTER TABLE days ADD COLUMN gtfs_trips INTEGER');
+		}
+		const versions = db.prepare('PRAGMA table_info(gtfs_versions)').all() as { name: string }[];
+		if (!versions.some((column) => column.name === 'diff')) {
+			db.exec('ALTER TABLE gtfs_versions ADD COLUMN diff TEXT');
 		}
 		const passages = db.prepare('PRAGMA table_info(passages)').all() as { name: string }[];
 		if (!passages.some((column) => column.name === 'near')) {

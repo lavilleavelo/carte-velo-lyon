@@ -6,7 +6,8 @@ import { createApproachDetector, type ApproachTrip } from './approach';
 import { grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { readRecords, tclDataDir } from './files';
-import { activeTrips, refreshGtfs, stillCovers } from './gtfs';
+import { activeTrips, loadGtfsStatus, refreshGtfs, stillCovers } from './gtfs';
+import { recordVersionDiffs } from './gtfsDiff';
 import {
 	createCoverage,
 	createJourneyCollector,
@@ -630,6 +631,9 @@ export async function refreshTclSummaries(): Promise<void> {
 				ridgePaths ??= await ridgeTracks();
 				store(await summarizeDay(day, ridgePaths));
 			}
+		}
+		if (await recordVersionDiffs()) {
+			loadGtfsStatus();
 		}
 		state.lastError = null;
 	} catch (error) {

@@ -30,6 +30,17 @@ const SCHOOL_AGENCY = 'TCL_JD';
 
 export type TripStop = { seq: number; stopId: number; arrival: number; lat: number; lon: number };
 
+export type VersionDiff =
+	| {
+			lines: number;
+			names: string[];
+			durations: number;
+			days: { day: string; lines: number }[];
+			top: { line: string; delta: number }[];
+			stops: { added: number; removed: number; renamed: number; moved: number };
+	  }
+	| { error: string };
+
 export type GtfsVersion = {
 	id: number;
 	archived: boolean;
@@ -38,7 +49,7 @@ export type GtfsVersion = {
 	validTo: string | null;
 	trips: number;
 	lines: number;
-	changes: { line: string; before: number; after: number }[] | null;
+	diff: VersionDiff | null;
 	recomputedFrom: string | null;
 	recomputedTo: string | null;
 };
@@ -280,7 +291,7 @@ async function importArchive(path: string): Promise<void> {
 	activeCache.clear();
 }
 
-function loadStatus(): void {
+export function loadGtfsStatus(): void {
 	const db = getTclDb();
 	status.importedAt = meta(db, 'imported_at');
 	status.feedVersion = meta(db, 'feed_version');
@@ -290,7 +301,7 @@ function loadStatus(): void {
 	status.versions = (
 		db
 			.prepare(
-				`SELECT id, archive IS NOT NULL AS archived, imported_at, valid_from, valid_to, trips, lines, changes, recomputed_from, recomputed_to
+				`SELECT id, archive IS NOT NULL AS archived, imported_at, valid_from, valid_to, trips, lines, diff, recomputed_from, recomputed_to
 				 FROM gtfs_versions ORDER BY id DESC LIMIT 20`,
 			)
 			.all() as {
@@ -301,7 +312,7 @@ function loadStatus(): void {
 			valid_to: string | null;
 			trips: number;
 			lines: number;
-			changes: string | null;
+			diff: string | null;
 			recomputed_from: string | null;
 			recomputed_to: string | null;
 		}[]
@@ -313,7 +324,7 @@ function loadStatus(): void {
 		validTo: row.valid_to,
 		trips: row.trips,
 		lines: row.lines,
-		changes: row.changes ? JSON.parse(row.changes) : null,
+		diff: row.diff ? JSON.parse(row.diff) : null,
 		recomputedFrom: row.recomputed_from,
 		recomputedTo: row.recomputed_to,
 	}));
@@ -455,7 +466,7 @@ async function upgradeImport(): Promise<void> {
 }
 
 export async function refreshGtfs(): Promise<void> {
-	loadStatus();
+	loadGtfsStatus();
 	await upgradeImport();
 	if (Date.now() - lastCheck < CHECK_INTERVAL_MS) {
 		return;
@@ -491,7 +502,7 @@ export async function refreshGtfs(): Promise<void> {
 		console.error('[tcl] GTFS refresh failed:', error);
 		await rm(temporary, { force: true }).catch(() => undefined);
 	} finally {
-		loadStatus();
+		loadGtfsStatus();
 	}
 }
 

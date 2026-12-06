@@ -9,7 +9,7 @@
 	import TclToggle from '$lib/components/tcl/TclToggle.svelte';
 	import TclPeriodSelect from '$lib/components/tcl/TclPeriodSelect.svelte';
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
-	import TclGtfsComparison from '$lib/components/tcl/TclGtfsComparison.svelte';
+	import TclGtfsVersions from '$lib/components/tcl/TclGtfsVersions.svelte';
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
@@ -2174,70 +2174,11 @@
 				minShare={report.ignored.minShare}
 			/>
 
-			{#if report.gtfs.versions.length > 0}
-				<h3 class="mt-8 font-semibold text-gray-900">Versions des horaires théoriques</h3>
-				<p class="mt-1 mb-3 max-w-3xl text-sm text-gray-600">
-					Une ligne apparaît quand des courses, des arrêts ou des calendriers changent. Chaque
-					version est archivée. Parmi les 14 derniers jours, seuls ceux qu'elle couvre encore autant
-					que la précédente sont recalculés : le fichier publié retire vite les courses passées, et
-					un recalcul effacerait les passages déjà mesurés.
-				</p>
-				<div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-xs">
-					<table class="min-w-full text-sm">
-						<thead class="bg-gray-50 text-left text-gray-600">
-							<tr>
-								<th class="sticky left-0 bg-gray-50 px-3 py-2 font-medium">Chargée le</th>
-								<th class="px-3 py-2 font-medium">Valable</th>
-								<th class="px-3 py-2 text-right font-medium">Courses</th>
-								<th class="px-3 py-2 font-medium">Changements</th>
-								<th class="px-3 py-2 font-medium">Jours recalculés</th>
-							</tr>
-						</thead>
-						<tbody class="divide-y divide-gray-100">
-							{#each report.gtfs.versions as version (version.importedAt)}
-								<tr>
-									<td class="sticky left-0 bg-white px-3 py-2 whitespace-nowrap text-gray-900">
-										{formatTime(version.importedAt)}
-									</td>
-									<td class="px-3 py-2 whitespace-nowrap text-gray-700">
-										{version.validFrom && version.validTo
-											? `du ${yearDayFormat.format(noonOf(version.validFrom))} au ${yearDayFormat.format(noonOf(version.validTo))}`
-											: '—'}
-									</td>
-									<td class="px-3 py-2 text-right text-gray-700 tabular-nums">
-										{numberFormat.format(version.trips)}
-									</td>
-									<td class="px-3 py-2 text-gray-700">
-										{#if version.changes === null}
-											première version chargée
-										{:else if version.changes.length === 0}
-											même nombre de courses par ligne
-										{:else}
-											{version.changes.length} ligne{version.changes.length > 1 ? 's' : ''} :
-											{version.changes
-												.slice(0, 8)
-												.map(
-													(change) =>
-														`${change.line} ${change.after - change.before > 0 ? '+' : '−'}${numberFormat.format(Math.abs(change.after - change.before))}`,
-												)
-												.join(', ')}{version.changes.length > 8 ? '…' : ''}
-										{/if}
-									</td>
-									<td class="px-3 py-2 whitespace-nowrap text-gray-700">
-										{version.recomputedFrom && version.recomputedTo
-											? `du ${dayFormat.format(noonOf(version.recomputedFrom))} au ${dayFormat.format(noonOf(version.recomputedTo))}`
-											: '—'}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-				<p class="mt-2 text-xs text-gray-500">
-					Changements : écart du nombre de courses par ligne avec la version précédente.
-				</p>
-				<TclGtfsComparison versions={report.gtfs.versions} colors={data.colors} />
-			{/if}
+			<TclGtfsVersions
+				versions={report.gtfs.versions}
+				colors={data.colors}
+				followed={report.selection.lines ?? []}
+			/>
 		</TclSection>
 	{/if}
 </div>

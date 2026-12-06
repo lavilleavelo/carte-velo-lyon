@@ -1,17 +1,22 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { getTclDb } from './db';
-import { isoDate, routeLine, shiftDay } from './gtfs';
+import { isoDate, routeLine, shiftDay, type VersionDiff } from './gtfs';
 import { readZipCsv } from './zip';
 
-const FORMAT = 1;
-const PAST_DAYS = 14;
+const FORMAT = 2;
+const PAST_DAYS = 3;
 const AHEAD_DAYS = 42;
 const COMMON_DAYS = 28;
 const MOVED_M = 25;
-const DURATION_STEP_S = 30;
+const STOP_SHARE_STEP = 0.1;
+const STOP_MIN_GAP = 3;
 const MAX_LISTED = 40;
-const MAX_CACHED = 4;
+const MAX_TOP = 8;
+const MAX_CACHED = 3;
 const METERS_PER_DEGREE = 111_320;
+const LON_SCALE = Math.cos((45.76 * Math.PI) / 180);
+
+type Direction = 'outbound' | 'inbound';
 
 type StoredService = {
 	weekdays: string;
@@ -21,20 +26,23 @@ type StoredService = {
 	removed: string[];
 };
 
+type StoredTrip = [
+	line: number,
+	inbound: number,
+	service: number,
+	pattern: number,
+	start: number,
+	seconds: number,
+];
+
 type StoredFeed = {
 	format: number;
 	validFrom: string | null;
 	validTo: string | null;
 	lines: string[];
 	services: StoredService[];
-	trips: [
-		line: number,
-		inbound: number,
-		service: number,
-		first: number,
-		last: number,
-		seconds: number,
-	][];
+	patterns: number[][];
+	trips: StoredTrip[];
 	stops: Record<string, [name: string, lat: number, lon: number]>;
 };
 
@@ -46,11 +54,31 @@ type Service = Omit<StoredService, 'added' | 'removed'> & {
 type Feed = Omit<StoredFeed, 'services'> & {
 	services: Service[];
 	perService: Map<number, Map<number, number>>;
+	lineIndex: Map<string, number>;
+	byLine: Map<number, number[]>;
+	active: Map<string, Set<number>>;
+	served: Map<number, Set<string>> | null;
 };
 
-type Version = { id: number; importedAt: string; validFrom: string | null; validTo: string | null };
+type VersionRow = { id: number; importedAt: string; archive: string };
 
-type Direction = 'outbound' | 'inbound';
+type Pair = {
+	before: Feed;
+	after: Feed;
+	beforeRow: VersionRow;
+	afterRow: VersionRow;
+	importDays: [string, string];
+	common: string[];
+};
+
+type Version = {
+	id: number;
+	importedAt: string;
+	validFrom: string | null;
+	validTo: string | null;
+};
+
+type StopGroup = { name: string; ids: number[]; lines: string[] };
 
 export type GtfsComparison = {
 	before: Version;
@@ -73,11 +101,29 @@ export type GtfsComparison = {
 	unchanged: number;
 	stops: {
 		counts: { added: number; removed: number; renamed: number; moved: number };
-		added: { id: number; name: string }[];
-		removed: { id: number; name: string }[];
-		renamed: { id: number; before: string; after: string }[];
-		moved: { id: number; name: string; meters: number }[];
+		added: StopGroup[];
+		removed: StopGroup[];
+		renamed: { id: number; before: string; after: string; lines: string[] }[];
+		moved: { id: number; name: string; meters: number; lines: string[] }[];
 	};
+};
+
+type LineDirection = {
+	direction: Direction;
+	terminus: string;
+	trips: { before: number; after: number };
+	stops: { name: string; before: number; after: number }[];
+	steady: number;
+};
+
+export type GtfsLineComparison = {
+	line: string;
+	days: { day: string; before: number; after: number }[];
+	changes: {
+		day: string;
+		hours: { hour: number; before: number; after: number }[];
+		directions: LineDirection[];
+	}[];
 };
 
 const feeds = new Map<string, Promise<Feed>>();
@@ -106,6 +152,16 @@ function median(values: number[]): number | null {
 	const sorted = [...values].sort((a, b) => a - b);
 	const middle = (sorted.length - 1) / 2;
 	return Math.round((sorted[Math.floor(middle)] + sorted[Math.ceil(middle)]) / 2);
+}
+
+function compareLineNames(a: string, b: string): number {
+	return a.localeCompare(b, 'fr', { numeric: true });
+}
+
+function grow(array: Int32Array): Int32Array {
+	const next = new Int32Array(array.length * 2);
+	next.set(array);
+	return next;
 }
 
 async function parseFeed(path: string): Promise<StoredFeed> {
@@ -147,7 +203,7 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 	const lines: string[] = [];
 	const lineIndex = new Map<string, number>();
 	const tripIndex = new Map<string, number>();
-	const trips: StoredFeed['trips'] = [];
+	const trips: StoredTrip[] = [];
 	for await (const row of readZipCsv(path, 'trips.txt')) {
 		const line = lineOfRoute.get(row.route_id) ?? row.route_id.toUpperCase();
 		let index = lineIndex.get(line);
@@ -160,34 +216,75 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		trips.push([index, row.direction_id === '1' ? 1 : 0, serviceOf(row.service_id), 0, 0, 0]);
 	}
 
+	let rows = 0;
+	let rowTrip: Int32Array = new Int32Array(1 << 20);
+	let rowSeq: Int32Array = new Int32Array(1 << 20);
+	let rowStop: Int32Array = new Int32Array(1 << 20);
 	const firstSeq = new Float64Array(trips.length).fill(Infinity);
 	const lastSeq = new Float64Array(trips.length).fill(-Infinity);
 	const firstTime = new Int32Array(trips.length);
 	const lastTime = new Int32Array(trips.length);
 	for await (const row of readZipCsv(path, 'stop_times.txt')) {
-		const index = tripIndex.get(row.trip_id);
+		const trip = tripIndex.get(row.trip_id);
 		const seq = Number(row.stop_sequence);
-		if (index === undefined || !Number.isFinite(seq)) {
+		const stop = Number(row.stop_id);
+		if (trip === undefined || !Number.isInteger(seq) || !Number.isInteger(stop)) {
 			continue;
 		}
-		if (seq < firstSeq[index]) {
+		if (rows === rowTrip.length) {
+			rowTrip = grow(rowTrip);
+			rowSeq = grow(rowSeq);
+			rowStop = grow(rowStop);
+		}
+		rowTrip[rows] = trip;
+		rowSeq[rows] = seq;
+		rowStop[rows] = stop;
+		rows++;
+		if (seq < firstSeq[trip]) {
 			const time = seconds(row.departure_time || row.arrival_time);
 			if (time !== null) {
-				firstSeq[index] = seq;
-				firstTime[index] = time;
-				trips[index][3] = Number(row.stop_id);
+				firstSeq[trip] = seq;
+				firstTime[trip] = time;
 			}
 		}
-		if (seq > lastSeq[index]) {
+		if (seq > lastSeq[trip]) {
 			const time = seconds(row.arrival_time || row.departure_time);
 			if (time !== null) {
-				lastSeq[index] = seq;
-				lastTime[index] = time;
-				trips[index][4] = Number(row.stop_id);
+				lastSeq[trip] = seq;
+				lastTime[trip] = time;
 			}
 		}
 	}
-	trips.forEach((trip, index) => (trip[5] = lastTime[index] - firstTime[index]));
+
+	const offsets = new Int32Array(trips.length + 1);
+	for (let row = 0; row < rows; row++) {
+		offsets[rowTrip[row] + 1]++;
+	}
+	for (let trip = 0; trip < trips.length; trip++) {
+		offsets[trip + 1] += offsets[trip];
+	}
+	const cursor = offsets.slice(0, trips.length);
+	const order = new Int32Array(rows);
+	for (let row = 0; row < rows; row++) {
+		order[cursor[rowTrip[row]]++] = row;
+	}
+	const patterns: number[][] = [];
+	const patternIndex = new Map<string, number>();
+	trips.forEach((trip, index) => {
+		const stops = Array.from(order.subarray(offsets[index], offsets[index + 1]))
+			.sort((a, b) => rowSeq[a] - rowSeq[b])
+			.map((row) => rowStop[row]);
+		const key = stops.join(',');
+		let pattern = patternIndex.get(key);
+		if (pattern === undefined) {
+			pattern = patterns.length;
+			patternIndex.set(key, pattern);
+			patterns.push(stops);
+		}
+		trip[3] = pattern;
+		trip[4] = firstTime[index];
+		trip[5] = lastTime[index] - firstTime[index];
+	});
 
 	const stops: StoredFeed['stops'] = {};
 	for await (const row of readZipCsv(path, 'stops.txt')) {
@@ -202,16 +299,20 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		validFrom = isoDate(row.feed_start_date ?? null);
 		validTo = isoDate(row.feed_end_date ?? null);
 	}
-	return { format: FORMAT, validFrom, validTo, lines, services, trips, stops };
+	return { format: FORMAT, validFrom, validTo, lines, services, patterns, trips, stops };
 }
 
 function prepare(stored: StoredFeed): Feed {
 	const perService = new Map<number, Map<number, number>>();
-	for (const [line, , service] of stored.trips) {
+	const byLine = new Map<number, number[]>();
+	stored.trips.forEach(([line, , service], index) => {
 		const counts = perService.get(service) ?? new Map<number, number>();
 		perService.set(service, counts);
 		counts.set(line, (counts.get(line) ?? 0) + 1);
-	}
+		const trips = byLine.get(line) ?? [];
+		byLine.set(line, trips);
+		trips.push(index);
+	});
 	return {
 		...stored,
 		services: stored.services.map((service) => ({
@@ -220,6 +321,10 @@ function prepare(stored: StoredFeed): Feed {
 			removed: new Set(service.removed),
 		})),
 		perService,
+		lineIndex: new Map(stored.lines.map((line, index) => [line, index])),
+		byLine,
+		active: new Map(),
+		served: null,
 	};
 }
 
@@ -249,17 +354,22 @@ function loadFeed(archive: string): Promise<Feed> {
 	return feed;
 }
 
-function activeServices(feed: Feed, day: string): number[] {
+function activeServices(feed: Feed, day: string): Set<number> {
+	const cached = feed.active.get(day);
+	if (cached) {
+		return cached;
+	}
 	const date = day.replaceAll('-', '');
 	const weekday = (new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7;
-	const active: number[] = [];
+	const active = new Set<number>();
 	feed.services.forEach((service, index) => {
 		const regular =
 			service.start <= date && date <= service.end && service.weekdays[weekday] === '1';
 		if ((regular && !service.removed.has(date)) || service.added.has(date)) {
-			active.push(index);
+			active.add(index);
 		}
 	});
+	feed.active.set(day, active);
 	return active;
 }
 
@@ -274,17 +384,29 @@ function tripsByLine(feed: Feed, day: string): Map<string, number> {
 	return result;
 }
 
+function lineTrips(feed: Feed, line: string, day: string): StoredTrip[] {
+	const index = feed.lineIndex.get(line);
+	if (index === undefined) {
+		return [];
+	}
+	const active = activeServices(feed, day);
+	return (feed.byLine.get(index) ?? [])
+		.map((trip) => feed.trips[trip])
+		.filter((trip) => active.has(trip[2]));
+}
+
 function routeDurations(feed: Feed, days: string[]): Map<string, Map<string, number[]>> {
-	const active = new Set(days.flatMap((day) => activeServices(feed, day)));
+	const active = new Set(days.flatMap((day) => [...activeServices(feed, day)]));
 	const result = new Map<string, Map<string, number[]>>();
-	for (const [line, inbound, service, first, last, duration] of feed.trips) {
-		if (!active.has(service) || first === last) {
+	for (const [line, inbound, service, pattern, , duration] of feed.trips) {
+		const stops = feed.patterns[pattern];
+		if (!active.has(service) || stops.length < 2) {
 			continue;
 		}
 		const key = `${feed.lines[line]}|${inbound ? 'inbound' : 'outbound'}`;
 		const routes = result.get(key) ?? new Map<string, number[]>();
 		result.set(key, routes);
-		const route = `${first}>${last}`;
+		const route = `${stops[0]}>${stops.at(-1)}`;
 		const durations = routes.get(route) ?? [];
 		routes.set(route, durations);
 		durations.push(duration);
@@ -306,12 +428,50 @@ function stopName(before: Feed, after: Feed, id: number): string {
 	return after.stops[id]?.[0] ?? before.stops[id]?.[0] ?? String(id);
 }
 
+function servedBy(feed: Feed): Map<number, Set<string>> {
+	if (feed.served) {
+		return feed.served;
+	}
+	const byPattern = new Map<number, Set<number>>();
+	for (const [line, , , pattern] of feed.trips) {
+		const lines = byPattern.get(pattern) ?? new Set<number>();
+		byPattern.set(pattern, lines);
+		lines.add(line);
+	}
+	const served = new Map<number, Set<string>>();
+	for (const [pattern, lines] of byPattern) {
+		for (const stop of feed.patterns[pattern]) {
+			const names = served.get(stop) ?? new Set<string>();
+			served.set(stop, names);
+			for (const line of lines) {
+				names.add(feed.lines[line]);
+			}
+		}
+	}
+	feed.served = served;
+	return served;
+}
+
+function linesAt(feed: Feed, ids: number[]): string[] {
+	const served = servedBy(feed);
+	return [...new Set(ids.flatMap((id) => [...(served.get(id) ?? [])]))].sort(compareLineNames);
+}
+
+function groupStops(feed: Feed, stops: { id: number; name: string }[]): StopGroup[] {
+	const groups = new Map<string, number[]>();
+	for (const stop of stops) {
+		groups.set(stop.name, [...(groups.get(stop.name) ?? []), stop.id]);
+	}
+	return [...groups]
+		.map(([name, ids]) => ({ name, ids, lines: linesAt(feed, ids) }))
+		.sort((a, b) => b.lines.length - a.lines.length || a.name.localeCompare(b.name, 'fr'));
+}
+
 function compareStops(before: Feed, after: Feed): GtfsComparison['stops'] {
-	const added: GtfsComparison['stops']['added'] = [];
-	const removed: GtfsComparison['stops']['removed'] = [];
+	const added: { id: number; name: string }[] = [];
+	const removed: { id: number; name: string }[] = [];
 	const renamed: GtfsComparison['stops']['renamed'] = [];
 	const moved: GtfsComparison['stops']['moved'] = [];
-	const lonScale = Math.cos((45.76 * Math.PI) / 180);
 	for (const [id, [name, lat, lon]] of Object.entries(after.stops)) {
 		const previous = before.stops[id];
 		if (!previous) {
@@ -319,16 +479,21 @@ function compareStops(before: Feed, after: Feed): GtfsComparison['stops'] {
 			continue;
 		}
 		if (previous[0] !== name) {
-			renamed.push({ id: Number(id), before: previous[0], after: name });
+			renamed.push({
+				id: Number(id),
+				before: previous[0],
+				after: name,
+				lines: linesAt(after, [Number(id)]),
+			});
 		}
 		const meters = Math.round(
 			Math.hypot(
 				(lat - previous[1]) * METERS_PER_DEGREE,
-				(lon - previous[2]) * METERS_PER_DEGREE * lonScale,
+				(lon - previous[2]) * METERS_PER_DEGREE * LON_SCALE,
 			),
 		);
 		if (meters >= MOVED_M) {
-			moved.push({ id: Number(id), name, meters });
+			moved.push({ id: Number(id), name, meters, lines: linesAt(after, [Number(id)]) });
 		}
 	}
 	for (const [id, [name]] of Object.entries(before.stops)) {
@@ -336,22 +501,47 @@ function compareStops(before: Feed, after: Feed): GtfsComparison['stops'] {
 			removed.push({ id: Number(id), name });
 		}
 	}
-	const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'fr');
+	const addedGroups = groupStops(after, added);
+	const removedGroups = groupStops(before, removed);
 	return {
 		counts: {
-			added: added.length,
-			removed: removed.length,
+			added: addedGroups.length,
+			removed: removedGroups.length,
 			renamed: renamed.length,
 			moved: moved.length,
 		},
-		added: added.sort(byName).slice(0, MAX_LISTED),
-		removed: removed.sort(byName).slice(0, MAX_LISTED),
+		added: addedGroups.slice(0, MAX_LISTED),
+		removed: removedGroups.slice(0, MAX_LISTED),
 		renamed: renamed.sort((a, b) => a.after.localeCompare(b.after, 'fr')).slice(0, MAX_LISTED),
 		moved: moved.sort((a, b) => b.meters - a.meters).slice(0, MAX_LISTED),
 	};
 }
 
-function versionOf(row: { id: number; importedAt: string }, feed: Feed): Version {
+async function loadPair(beforeId: number, afterId: number): Promise<Pair | null> {
+	const select = getTclDb().prepare(
+		'SELECT id, imported_at AS importedAt, archive FROM gtfs_versions WHERE id = ? AND archive IS NOT NULL',
+	);
+	const beforeRow = select.get(beforeId) as VersionRow | undefined;
+	const afterRow = select.get(afterId) as VersionRow | undefined;
+	if (!beforeRow || !afterRow) {
+		return null;
+	}
+	const [before, after] = await Promise.all([
+		loadFeed(beforeRow.archive),
+		loadFeed(afterRow.archive),
+	]);
+	const importDays = [parisDay(beforeRow.importedAt), parisDay(afterRow.importedAt)].sort() as [
+		string,
+		string,
+	];
+	const ends = [shiftDay(importDays[1], COMMON_DAYS), before.validTo, after.validTo].filter(
+		(day): day is string => day !== null,
+	);
+	const common = daysBetween(shiftDay(importDays[1], 1), ends.sort()[0]);
+	return { before, after, beforeRow, afterRow, importDays, common };
+}
+
+function versionOf(row: VersionRow, feed: Feed): Version {
 	return {
 		id: row.id,
 		importedAt: row.importedAt,
@@ -364,36 +554,20 @@ export async function compareGtfs(
 	beforeId: number,
 	afterId: number,
 ): Promise<GtfsComparison | null> {
-	const select = getTclDb().prepare(
-		'SELECT id, imported_at AS importedAt, archive FROM gtfs_versions WHERE id = ? AND archive IS NOT NULL',
-	);
-	const rows = [beforeId, afterId].map(
-		(id) => select.get(id) as { id: number; importedAt: string; archive: string } | undefined,
-	);
-	if (!rows[0] || !rows[1]) {
+	const pair = await loadPair(beforeId, afterId);
+	if (!pair) {
 		return null;
 	}
-	const [beforeRow, afterRow] = rows as { id: number; importedAt: string; archive: string }[];
-	const [before, after] = await Promise.all([
-		loadFeed(beforeRow.archive),
-		loadFeed(afterRow.archive),
-	]);
-
-	const importDays = [parisDay(beforeRow.importedAt), parisDay(afterRow.importedAt)].sort();
-	const later = importDays[1];
+	const { before, after, importDays, common } = pair;
 	const coverage = daysBetween(
-		shiftDay(importDays[0], -PAST_DAYS),
-		shiftDay(later, AHEAD_DAYS),
+		shiftDay(importDays[1], -PAST_DAYS),
+		shiftDay(importDays[1], AHEAD_DAYS),
 	).map((day) => ({
 		day,
 		before: [...tripsByLine(before, day).values()].reduce((sum, n) => sum + n, 0),
 		after: [...tripsByLine(after, day).values()].reduce((sum, n) => sum + n, 0),
 	}));
 
-	const ends = [shiftDay(later, COMMON_DAYS), before.validTo, after.validTo].filter(
-		(day): day is string => day !== null,
-	);
-	const common = daysBetween(shiftDay(later, 1), ends.sort()[0]);
 	const totals = new Map<string, { before: number; after: number; days: string[] }>();
 	for (const day of common) {
 		const was = tripsByLine(before, day);
@@ -425,7 +599,7 @@ export async function compareGtfs(
 			const [from, to] = route.split('>').map(Number);
 			const then = median(was?.get(route) ?? []);
 			const now = median(is?.get(route) ?? []);
-			if (then === null || now === null || Math.abs(now - then) >= DURATION_STEP_S) {
+			if (then === null || now === null || Math.round(now / 60) !== Math.round(then / 60)) {
 				durations.push({
 					direction,
 					from: stopName(before, after, from),
@@ -445,16 +619,179 @@ export async function compareGtfs(
 		(a, b) =>
 			Math.abs(b.after - b.before) - Math.abs(a.after - a.before) ||
 			b.durations.length - a.durations.length ||
-			a.line.localeCompare(b.line, 'fr', { numeric: true }),
+			compareLineNames(a.line, b.line),
 	);
 
 	return {
-		before: versionOf(beforeRow, before),
-		after: versionOf(afterRow, after),
+		before: versionOf(pair.beforeRow, before),
+		after: versionOf(pair.afterRow, after),
 		coverage,
 		common: common.length > 0 ? { from: common[0], to: common.at(-1)! } : null,
 		lines,
 		unchanged,
 		stops: compareStops(before, after),
 	};
+}
+
+function hourCounts(feed: Feed, line: string, day: string): Map<number, number> {
+	const counts = new Map<number, number>();
+	for (const trip of lineTrips(feed, line, day)) {
+		const hour = Math.floor(trip[4] / 3600);
+		counts.set(hour, (counts.get(hour) ?? 0) + 1);
+	}
+	return counts;
+}
+
+function stopService(feed: Feed, line: string, inbound: number, days: string[]) {
+	const perPattern = new Map<number, number>();
+	for (const day of days) {
+		for (const trip of lineTrips(feed, line, day)) {
+			if (trip[1] === inbound) {
+				perPattern.set(trip[3], (perPattern.get(trip[3]) ?? 0) + 1);
+			}
+		}
+	}
+	const stops = new Map<string, number>();
+	let trips = 0;
+	let main: number[] = [];
+	let mainTrips = 0;
+	for (const [pattern, count] of perPattern) {
+		const ids = feed.patterns[pattern];
+		trips += count;
+		for (const name of new Set(ids.map((id) => feed.stops[id]?.[0] ?? String(id)))) {
+			stops.set(name, (stops.get(name) ?? 0) + count);
+		}
+		if (count > mainTrips) {
+			main = ids;
+			mainTrips = count;
+		}
+	}
+	return { trips, stops, main: main.map((id) => feed.stops[id]?.[0] ?? String(id)) };
+}
+
+function hourRows(before: Feed, after: Feed, line: string, day: string) {
+	const was = hourCounts(before, line, day);
+	const is = hourCounts(after, line, day);
+	const all = [...was.keys(), ...is.keys()];
+	return hourRange(Math.min(...all), Math.max(...all)).map((hour) => ({
+		hour,
+		before: was.get(hour) ?? 0,
+		after: is.get(hour) ?? 0,
+	}));
+}
+
+function lineDirections(before: Feed, after: Feed, line: string, day: string): LineDirection[] {
+	const directions: LineDirection[] = [];
+	for (const direction of ['outbound', 'inbound'] as const) {
+		const inbound = direction === 'inbound' ? 1 : 0;
+		const was = stopService(before, line, inbound, [day]);
+		const is = stopService(after, line, inbound, [day]);
+		if (was.trips === 0 && is.trips === 0) {
+			continue;
+		}
+		const main = is.main.length > 0 ? is.main : was.main;
+		const names = [...new Set([...main, ...was.main, ...was.stops.keys(), ...is.stops.keys()])];
+		const stops =
+			was.trips === 0 || is.trips === 0
+				? []
+				: names
+						.map((name) => ({
+							name,
+							before: was.stops.get(name) ?? 0,
+							after: is.stops.get(name) ?? 0,
+						}))
+						.filter(
+							(stop) =>
+								stop.before !== stop.after &&
+								(stop.before === 0 ||
+									stop.after === 0 ||
+									(Math.abs(stop.after - stop.before) >= STOP_SHARE_STEP * stop.before &&
+										Math.abs(stop.after - stop.before) >= STOP_MIN_GAP)),
+						);
+		directions.push({
+			direction,
+			terminus: main.at(-1) ?? '',
+			trips: { before: was.trips, after: is.trips },
+			stops,
+			steady: names.length - stops.length,
+		});
+	}
+	return directions;
+}
+
+export async function compareGtfsLine(
+	beforeId: number,
+	afterId: number,
+	line: string,
+): Promise<GtfsLineComparison | null> {
+	const pair = await loadPair(beforeId, afterId);
+	if (!pair) {
+		return null;
+	}
+	const { before, after, common } = pair;
+	const days = common.map((day) => ({
+		day,
+		before: lineTrips(before, line, day).length,
+		after: lineTrips(after, line, day).length,
+	}));
+	const changes = days
+		.filter((row) => row.before !== row.after)
+		.map(({ day }) => ({
+			day,
+			hours: hourRows(before, after, line, day),
+			directions: lineDirections(before, after, line, day),
+		}));
+	return { line, days, changes };
+}
+
+function hourRange(from: number, to: number): number[] {
+	return Number.isFinite(from) ? Array.from({ length: to - from + 1 }, (_, i) => from + i) : [];
+}
+
+function digest(comparison: GtfsComparison): VersionDiff {
+	const days = new Map<string, number>();
+	for (const line of comparison.lines) {
+		for (const day of line.days) {
+			days.set(day, (days.get(day) ?? 0) + 1);
+		}
+	}
+	return {
+		lines: comparison.lines.length,
+		names: comparison.lines.map((line) => line.line),
+		durations: comparison.lines.filter((line) => line.durations.length > 0).length,
+		days: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, lines]) => ({ day, lines })),
+		top: comparison.lines
+			.filter((line) => line.after !== line.before)
+			.slice(0, MAX_TOP)
+			.map((line) => ({ line: line.line, delta: line.after - line.before })),
+		stops: comparison.stops.counts,
+	};
+}
+
+export async function recordVersionDiffs(): Promise<boolean> {
+	const db = getTclDb();
+	const rows = db.prepare('SELECT id, archive, diff FROM gtfs_versions ORDER BY id').all() as {
+		id: number;
+		archive: string | null;
+		diff: string | null;
+	}[];
+	const store = db.prepare('UPDATE gtfs_versions SET diff = ? WHERE id = ?');
+	let previous: number | null = null;
+	let recorded = false;
+	for (const row of rows) {
+		if (!row.archive) {
+			continue;
+		}
+		if (row.diff === null && previous !== null) {
+			const diff: VersionDiff = await compareGtfs(previous, row.id)
+				.then((comparison) => (comparison ? digest(comparison) : { error: 'version introuvable' }))
+				.catch((error: unknown) => ({
+					error: error instanceof Error ? error.message : String(error),
+				}));
+			store.run(JSON.stringify(diff), row.id);
+			recorded = true;
+		}
+		previous = row.id;
+	}
+	return recorded;
 }
