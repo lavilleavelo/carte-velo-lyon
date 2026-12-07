@@ -283,8 +283,11 @@
 
 	function fillHours<T extends { hour: number }>(rows: T[], empty: Omit<T, 'hour'>, step = 1): T[] {
 		const byHour = new Map(rows.map((row) => [row.hour, row]));
-		return Array.from({ length: 24 / step }, (_, index) => 5 + index * step)
-			.filter((hour) => hour < 24 || byHour.has(hour - 24))
+		const start = rows.some((row) => row.hour >= 4 && row.hour < 5) ? 4 : 5;
+		const hours = Array.from({ length: 24 / step }, (_, index) => start + index * step);
+		const last = Math.max(24, ...hours.filter((hour) => byHour.has(hour % 24)));
+		return hours
+			.filter((hour) => hour < 24 || hour <= last)
 			.map((hour) => ({ ...(byHour.get(hour % 24) ?? empty), hour }) as T);
 	}
 
