@@ -1,6 +1,18 @@
 <script lang="ts" module>
 	export const UNPLANNED_BACKGROUND =
 		'repeating-linear-gradient(45deg, #d1d5db 0 1.5px, #f9fafb 1.5px 5px)';
+
+	const VALUES_KEY = 'tcl-heatmap-values';
+	const cellValues = $state({ shown: false, loaded: false });
+
+	function luminance(hex: string): number {
+		const match = hex.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+		if (!match) {
+			return 1;
+		}
+		const [r, g, b] = match.slice(1).map((part) => Number.parseInt(part, 16) / 255);
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	}
 </script>
 
 <script lang="ts" generics="Cell extends { n: number; median: number | null; p90: number | null }">
@@ -30,6 +42,7 @@
 		cellDetail?: (cell: Cell) => string;
 		colorValue?: (cell: Cell) => number | null;
 		faint?: (cell: Cell) => boolean;
+		formatCell?: (value: number) => string;
 	}
 
 	let {
@@ -47,7 +60,20 @@
 		cellDetail,
 		colorValue = (cell) => cell[metric],
 		faint = () => false,
+		formatCell,
 	}: Props = $props();
+
+	$effect(() => {
+		if (!cellValues.loaded) {
+			cellValues.shown = localStorage.getItem(VALUES_KEY) === '1';
+			cellValues.loaded = true;
+		}
+	});
+
+	function toggleValues(shown: boolean) {
+		cellValues.shown = shown;
+		localStorage.setItem(VALUES_KEY, shown ? '1' : '0');
+	}
 
 	function describe(cell: Cell): string {
 		return cellDetail
@@ -123,20 +149,32 @@
 		return `de ${hour} h à ${(hour + 1) % 24} h`;
 	}
 
-	function color(cell: Cell): string {
-		const value = colorValue(cell);
-		if (value === null) {
-			return 'transparent';
-		}
+	function fill(value: number): string {
 		let result = neutralColor;
 		for (const bin of bins) {
 			if (value >= bin.min) {
 				result = bin.color;
 			}
 		}
+		return result;
+	}
+
+	function color(cell: Cell): string {
+		const value = colorValue(cell);
+		if (value === null) {
+			return 'transparent';
+		}
+		const result = fill(value);
 		return faint(cell)
 			? `repeating-linear-gradient(135deg, ${result} 0 3px, #fff 3px 5px)`
 			: result;
+	}
+
+	function textClass(cell: Cell, value: number): string {
+		if (faint(cell)) {
+			return 'text-gray-900 [text-shadow:0_0_2px_#fff,0_0_2px_#fff]';
+		}
+		return luminance(fill(value)) < 0.5 ? 'text-white' : 'text-gray-900';
 	}
 </script>
 
@@ -178,10 +216,11 @@
 			{#each hours as hour (hour)}
 				{@const value = row.hours[hour]}
 				{#if value}
+					{@const shade = colorValue(value)}
 					<button
 						type="button"
 						class={[
-							'h-5 cursor-pointer rounded-[2px] focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none sm:h-6',
+							'flex h-5 cursor-pointer items-center justify-center rounded-[2px] focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none sm:h-6',
 							shown?.day === row.day && shown?.hour === hour && 'ring-2 ring-gray-900',
 						]}
 						style:background={color(value)}
@@ -190,7 +229,19 @@
 						onmouseenter={() => (hovered = { day: row.day, hour })}
 						onmouseleave={() => (hovered = null)}
 						onclick={() => pin({ day: row.day, hour })}
-					></button>
+					>
+						{#if formatCell && cellValues.shown && shade !== null}
+							<span
+								class={[
+									'text-[10px] leading-none font-medium tabular-nums max-sm:hidden lg:text-[11px]',
+									textClass(value, shade),
+								]}
+								aria-hidden="true"
+							>
+								{formatCell(shade)}
+							</span>
+						{/if}
+					</button>
 				{:else if row.planned?.[hour] === 0}
 					<button
 						type="button"
@@ -217,8 +268,25 @@
 				style:grid-row="2 / span {rows.length}"
 			></div>
 		{/if}
-		{#if legend}
-			<div class="col-span-full">{@render legend()}</div>
+		{#if legend || formatCell}
+			<div class="col-span-full flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+				{#if legend}
+					<div class="min-w-0">{@render legend()}</div>
+				{/if}
+				{#if formatCell}
+					<label
+						class="mt-3 flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-gray-700 max-sm:hidden"
+					>
+						<input
+							type="checkbox"
+							class="accent-brand-navy"
+							checked={cellValues.shown}
+							onchange={(event) => toggleValues(event.currentTarget.checked)}
+						/>
+						Valeurs dans les cases
+					</label>
+				{/if}
+			</div>
 		{/if}
 		{#if profile && profileSeries.length > 0}
 			<div class="col-span-full mt-5 mb-1">

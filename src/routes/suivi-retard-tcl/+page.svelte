@@ -281,6 +281,20 @@
 		return minutes > 0 ? `${hour} ${String(minutes).padStart(2, '0')}` : hour;
 	}
 
+	function compactMinutes(value: number): string {
+		return value.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+	}
+
+	function compactClock(seconds: number): string {
+		const total = Math.round(seconds);
+		return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+	}
+
+	function signedSeconds(seconds: number): string {
+		const total = Math.round(seconds);
+		return total > 0 ? `+${total}` : total < 0 ? `−${-total}` : '0';
+	}
+
 	function fillHours<T extends { hour: number }>(rows: T[], empty: Omit<T, 'hour'>, step = 1): T[] {
 		const byHour = new Map(rows.map((row) => [row.hour, row]));
 		const start = rows.some((row) => row.hour >= 4 && row.hour < 5) ? 4 : 5;
@@ -890,7 +904,12 @@
 
 {#snippet durationHeatmap(
 	source: Pick<typeof report.crossings, 'heatmap' | 'hourly' | 'baseline'>,
-	scale: { bins: typeof CROSSING_BINS; neutral: Record<Metric, string>; delta: DeltaScale },
+	scale: {
+		bins: typeof CROSSING_BINS;
+		neutral: Record<Metric, string>;
+		delta: DeltaScale;
+		cell: (seconds: number) => string;
+	},
 	words: { trips: string; slow: string; usual: string },
 )}
 	{@const delta = colorMode === 'delta'}
@@ -913,6 +932,7 @@
 			cellDetail={(cell) => heatCellDetail(cell, words.trips)}
 			colorValue={delta ? cellDelta : undefined}
 			faint={(cell) => cell.n < FAINT_SAMPLES}
+			formatCell={delta ? signedSeconds : scale.cell}
 		>
 			{#snippet legend()}
 				{#if delta}
@@ -1308,6 +1328,7 @@
 					formatDay={(day) => shortDayFormat.format(noonOf(day))}
 					formatDayShort={(day) => tinyDayFormat.format(noonOf(day))}
 					formatValue={(value) => formatMinutes(value)}
+					formatCell={compactMinutes}
 					profile={{
 						title: `Profil d'une journée${hasAfter ? ', avant et après' : ''}`,
 						series: delayProfile,
@@ -1397,6 +1418,7 @@
 					bins: CROSSING_BINS,
 					neutral: { median: 'moins de 60 s', p90: 'moins de 90 s' },
 					delta: CROSSING_DELTA,
+					cell: (seconds) => String(Math.round(seconds)),
 				},
 				{ trips: 'traversées', slow: 'traversées lentes', usual: 'traversée habituelle' },
 			)}
@@ -1486,6 +1508,7 @@
 						bins: APPROACH_BINS,
 						neutral: { median: 'moins de 3 min', p90: 'moins de 4 min' },
 						delta: APPROACH_DELTA,
+						cell: compactClock,
 					},
 					{ trips: 'trajets', slow: 'trajets lents', usual: 'trajet habituel' },
 				)}

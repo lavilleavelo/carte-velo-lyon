@@ -1895,6 +1895,7 @@
 					formatDay={(day) => shortDayFormat.format(noonOf(day))}
 					formatDayShort={(day) => tinyDayFormat.format(noonOf(day))}
 					formatValue={(value) => formatMinutes(value)}
+					formatCell={(value) => value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}
 					profile={{ title: "Profil d'une journée", series: hourProfile }}
 				>
 					{#snippet legend()}
