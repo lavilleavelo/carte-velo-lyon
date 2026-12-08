@@ -3,7 +3,7 @@ import { APPROACH, approachPairs, plannedSeconds, type ApproachPair } from './ap
 import { getTclStatus, grenetteLines } from './collector';
 import { getTclDb } from './db';
 import { getGtfsStatus } from './gtfs';
-import { plannedHours } from './planned';
+import { plannedApproachTimes, plannedHours } from './planned';
 import { mainPatterns, routeProfiles } from './profiles';
 import { ridgeProfiles } from './ridges';
 import { getTclRoutes, type RouteCollection } from './routes';
@@ -135,6 +135,7 @@ type Scope = {
 	selection: Selection;
 	days: string[];
 	counted: Set<string>;
+	weekdays: readonly number[] | null;
 	ranges: Ranges;
 	windows: Windows;
 };
@@ -716,22 +717,68 @@ function crossingData(scope: Scope, pairs: ApproachPair[]) {
 	};
 }
 
+function approachByLine(
+	all: (CrossingRow & { line: string })[],
+	lines: string[],
+	{ counted, weekdays, ranges, windows }: Scope,
+) {
+	const bounds = Object.values(ranges).flatMap((range) => [range.from, range.to]);
+	const planned = plannedApproachTimes(
+		lines,
+		bounds.reduce((a, b) => (a < b ? a : b)),
+		bounds.reduce((a, b) => (a > b ? a : b)),
+	).filter((row) => !weekdays || weekdays.includes(weekdayOf(row.day)));
+	const measured = all.filter((row) => counted.has(row.day));
+	return perWindow(windows, (hours) =>
+		DIRECTIONS.flatMap((direction) =>
+			lines.map((line) => {
+				const within = (row: { day: string; line: string; direction: string; hour: number }) =>
+					row.line === line && row.direction === direction && inHours(row.hour, hours);
+				const side = (period: Period) => {
+					const scheduled = planned.filter(
+						(row) => within(row) && periodOf(row.day, ranges) === period,
+					);
+					const trips = scheduled.reduce((sum, row) => sum + row.trips, 0);
+					return {
+						planned:
+							trips > 0
+								? Math.round(
+										scheduled.reduce((sum, row) => sum + row.seconds * row.trips, 0) / trips,
+									)
+								: null,
+						measured: quantiles(
+							measured
+								.filter((row) => within(row) && periodOf(row.day, ranges) === period)
+								.map((row) => row.seconds),
+						),
+					};
+				};
+				return { line, direction, before: side('before'), after: side('after') };
+			}),
+		).filter((row) =>
+			[row.before, row.after].some((side) => side.planned !== null || side.measured.n > 0),
+		),
+	);
+}
+
 function approachData(scope: Scope, lines: string[], pairs: ApproachPair[]) {
 	const all =
 		lines.length === 0
 			? []
 			: (getTclDb()
 					.prepare(
-						`SELECT day, direction, entered_at AS enteredAt, hour, seconds FROM approaches WHERE line IN (${placeholders(lines)})`,
+						`SELECT day, line, direction, entered_at AS enteredAt, hour, seconds FROM approaches WHERE line IN (${placeholders(lines)})`,
 					)
-					.all(...lines) as CrossingRow[]);
+					.all(...lines) as (CrossingRow & { line: string })[]);
+	const served = [...new Set(pairs.flatMap((pair) => pair.lines))].sort(compareLines);
 
 	return {
 		...crossingSummary(all, scope),
 		...withPlanned(crossingHours(all, scope), pairs, scope.days),
 		stops: APPROACH,
-		lines: [...new Set(pairs.flatMap((pair) => pair.lines))].sort(compareLines),
+		lines: served,
 		planned: plannedSeconds(pairs),
+		byLine: approachByLine(all, served, scope),
 	};
 }
 
@@ -1113,7 +1160,7 @@ export async function buildTclReport(params: URLSearchParams) {
 		weekdays ? days.filter((day) => weekdays.includes(weekdayOf(day))) : days,
 	);
 	const { hours, windows } = parseWindows(params);
-	const scope: Scope = { selection, days, counted, ranges, windows };
+	const scope: Scope = { selection, days, counted, weekdays, ranges, windows };
 	const stamp = dayRows.reduce(
 		(latest, row) => (row.computed_at > latest ? row.computed_at : latest),
 		'',

@@ -11,6 +11,7 @@
 	import TclNotice from '$lib/components/tcl/TclNotice.svelte';
 	import TclGtfsVersions from '$lib/components/tcl/TclGtfsVersions.svelte';
 	import TclIgnoredLines from '$lib/components/tcl/TclIgnoredLines.svelte';
+	import TclApproachLines from '$lib/components/tcl/TclApproachLines.svelte';
 	import TclInfo from '$lib/components/tcl/TclInfo.svelte';
 	import TclRouteProfiles, { type ProfileFocus } from '$lib/components/tcl/TclRouteProfiles.svelte';
 	import TclMapLegend from '$lib/components/tcl/TclMapLegend.svelte';
@@ -1459,6 +1460,13 @@
 						règles que celui de la traversée, par tranche de {report.approach.slotMinutes} minutes selon
 						l'heure de passage au premier arrêt.
 					</p>
+					<p>
+						Le tableau par ligne donne, pour la plage horaire choisie, la moyenne des temps inscrits
+						à l'horaire les jours de chaque période, d'après le fichier horaire en vigueur ces
+						jours-là. L'horaire de la période «&nbsp;après&nbsp;» est connu avant les premières
+						mesures. L'écart affiché sous un temps prévu est sa différence avec la période
+						«&nbsp;avant&nbsp;».
+					</p>
 				{/snippet}
 				{@render crossingCards(
 					report.approach,
@@ -1466,6 +1474,13 @@
 					'Selon l’heure de passage au premier arrêt',
 					'Pas encore assez de trajets.',
 				)}
+				<TclApproachLines
+					rows={report.approach.byLine[timeWindow]}
+					stops={report.approach.stops}
+					labels={rangeLabels}
+					{hasAfter}
+					colors={data.colors}
+				/>
 			</TclSection>
 
 			<TclSection

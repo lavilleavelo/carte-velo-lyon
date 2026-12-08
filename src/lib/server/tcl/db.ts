@@ -188,6 +188,16 @@ const SCHEMA = `
 		PRIMARY KEY (day, stop_id, line, hour)
 	) WITHOUT ROWID;
 
+	CREATE TABLE IF NOT EXISTS planned_approaches (
+		day TEXT NOT NULL,
+		line TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		hour INTEGER NOT NULL,
+		seconds INTEGER NOT NULL,
+		trips INTEGER NOT NULL,
+		PRIMARY KEY (day, line, direction, hour, seconds)
+	) WITHOUT ROWID;
+
 	CREATE TABLE IF NOT EXISTS gtfs_lines (
 		route_id TEXT PRIMARY KEY,
 		line TEXT NOT NULL

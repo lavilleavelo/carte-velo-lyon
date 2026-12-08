@@ -2,10 +2,16 @@ import { transaction } from '$lib/server/counters/db';
 import type { ApproachPair } from './approach';
 import { getTclDb } from './db';
 import { shiftDay } from './gtfs';
-import { plannedCalls } from './gtfsDiff';
+import {
+	plannedApproaches,
+	plannedCalls,
+	type PlannedApproach,
+	type PlannedCall,
+} from './gtfsDiff';
 import type { Direction } from './summary';
 
 const PLANNED_DAYS = 21;
+const PLANNED_FORMAT = 2;
 
 type VersionRow = { id: number; importedAt: string; validTo: string | null; archive: string };
 
@@ -21,9 +27,9 @@ export async function recordPlanned(): Promise<void> {
 	const db = getTclDb();
 	const versions = db
 		.prepare(
-			'SELECT id, imported_at AS importedAt, valid_to AS validTo, archive FROM gtfs_versions WHERE archive IS NOT NULL AND planned IS NULL ORDER BY id',
+			'SELECT id, imported_at AS importedAt, valid_to AS validTo, archive FROM gtfs_versions WHERE archive IS NOT NULL AND (planned IS NULL OR (planned > 0 AND planned < ?)) ORDER BY id',
 		)
-		.all() as VersionRow[];
+		.all(PLANNED_FORMAT) as VersionRow[];
 	for (const version of versions) {
 		const first = shiftDay(parisDay(version.importedAt), 1);
 		const last = [shiftDay(first, PLANNED_DAYS - 1), version.validTo ?? first].sort()[0];
@@ -31,10 +37,16 @@ export async function recordPlanned(): Promise<void> {
 		for (let day = first; day <= last; day = shiftDay(day, 1)) {
 			days.push(day);
 		}
-		const calls =
-			days.length > 0 ? await plannedCalls(version.archive, days).catch(() => null) : [];
+		const planned: [PlannedCall[], PlannedApproach[]] | null =
+			days.length > 0
+				? await Promise.all([
+						plannedCalls(version.archive, days),
+						plannedApproaches(version.archive, days),
+					]).catch(() => null)
+				: [[], []];
 		transaction(db, () => {
-			if (calls) {
+			if (planned) {
+				const [calls, approaches] = planned;
 				const newer = new Set(
 					(
 						db
@@ -45,22 +57,37 @@ export async function recordPlanned(): Promise<void> {
 					).map((row) => row.day),
 				);
 				const clear = db.prepare('DELETE FROM planned_calls WHERE day = ?');
+				const clearApproaches = db.prepare('DELETE FROM planned_approaches WHERE day = ?');
 				const cover = db.prepare(
 					'INSERT INTO planned_days (day, version) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET version = excluded.version',
 				);
 				const insert = db.prepare(
 					'INSERT INTO planned_calls (day, stop_id, line, hour, trips) VALUES (?, ?, ?, ?, ?)',
 				);
+				const insertApproach = db.prepare(
+					'INSERT INTO planned_approaches (day, line, direction, hour, seconds, trips) VALUES (?, ?, ?, ?, ?, ?)',
+				);
 				for (const day of days.filter((item) => !newer.has(item))) {
 					clear.run(day);
+					clearApproaches.run(day);
 					cover.run(day, version.id);
 				}
 				for (const call of calls.filter((item) => !newer.has(item.day))) {
 					insert.run(call.day, call.stop, call.line, call.hour, call.trips);
 				}
+				for (const trip of approaches.filter((item) => !newer.has(item.day))) {
+					insertApproach.run(
+						trip.day,
+						trip.line,
+						trip.direction,
+						trip.hour,
+						trip.seconds,
+						trip.trips,
+					);
+				}
 			}
 			db.prepare('UPDATE gtfs_versions SET planned = ? WHERE id = ?').run(
-				calls ? 1 : 0,
+				planned ? PLANNED_FORMAT : 0,
 				version.id,
 			);
 		});
@@ -107,4 +134,15 @@ export function plannedHours(
 		}
 	}
 	return result;
+}
+
+export function plannedApproachTimes(lines: string[], from: string, to: string): PlannedApproach[] {
+	if (lines.length === 0) {
+		return [];
+	}
+	return getTclDb()
+		.prepare(
+			`SELECT day, line, direction, hour, seconds, trips FROM planned_approaches WHERE line IN (${placeholders(lines)}) AND day BETWEEN ? AND ?`,
+		)
+		.all(...lines, from, to) as PlannedApproach[];
 }

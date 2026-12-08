@@ -165,6 +165,15 @@ export type GtfsDateLineComparison = {
 
 export type PlannedCall = { day: string; line: string; stop: number; hour: number; trips: number };
 
+export type PlannedApproach = {
+	day: string;
+	line: string;
+	direction: 'east' | 'west';
+	hour: number;
+	seconds: number;
+	trips: number;
+};
+
 export type GtfsLineComparison = {
 	line: string;
 	days: { day: string; before: number; after: number }[];
@@ -1173,6 +1182,54 @@ export async function plannedCalls(archive: string, days: string[]): Promise<Pla
 			const call = counts.get(key) ?? { day, line: feed.lines[line], stop, hour, trips: 0 };
 			call.trips++;
 			counts.set(key, call);
+		}
+	}
+	return [...counts.values()];
+}
+
+export async function plannedApproaches(
+	archive: string,
+	days: string[],
+): Promise<PlannedApproach[]> {
+	const feed = await loadFeed(archive);
+	const wanted = new Set(days);
+	const ends = new Map<number, { quay?: number; street?: number }>();
+	for (const [trip, stop, arrival] of feed.calls) {
+		const name = nameOf(feed, stop);
+		const end = name === APPROACH.quay ? 'quay' : name === APPROACH.street ? 'street' : null;
+		if (end) {
+			const times = ends.get(trip) ?? {};
+			ends.set(trip, times);
+			times[end] ??= arrival;
+		}
+	}
+	const counts = new Map<string, PlannedApproach>();
+	for (const serviceDay of [shiftDay(days[0], -1), ...days]) {
+		const active = activeServices(feed, serviceDay);
+		for (const [trip, { quay, street }] of ends) {
+			const [line, , service] = feed.trips[trip];
+			if (quay === undefined || street === undefined || quay === street || !active.has(service)) {
+				continue;
+			}
+			const hours = Math.floor(Math.min(quay, street) / 3600);
+			const day = shiftDay(serviceDay, Math.floor(hours / 24));
+			if (!wanted.has(day)) {
+				continue;
+			}
+			const direction = quay < street ? 'east' : 'west';
+			const hour = hours % 24;
+			const seconds = Math.abs(street - quay);
+			const key = `${day}|${line}|${direction}|${hour}|${seconds}`;
+			const approach = counts.get(key) ?? {
+				day,
+				line: feed.lines[line],
+				direction,
+				hour,
+				seconds,
+				trips: 0,
+			};
+			approach.trips++;
+			counts.set(key, approach);
 		}
 	}
 	return [...counts.values()];
