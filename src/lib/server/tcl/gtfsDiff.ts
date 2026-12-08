@@ -163,6 +163,16 @@ export type GtfsDateLineComparison = {
 	})[];
 };
 
+export type GtfsDateGrid = {
+	line: string;
+	direction: Direction;
+	terminus: string;
+	range: { from: string; to: string };
+	stops: string[];
+	before: (number | null)[][];
+	after: (number | null)[][];
+};
+
 export type PlannedCall = { day: string; line: string; stop: number; hour: number; trips: number };
 
 export type PlannedApproach = {
@@ -1135,6 +1145,93 @@ export async function compareGtfsDatesLine(
 		},
 	);
 	return { line, hours: hourRows(before.feed, after.feed, line, beforeDay, afterDay), directions };
+}
+
+function stopKeys(feed: Feed, pattern: number): string[] {
+	const seen = new Map<string, number>();
+	return feed.patterns[pattern].map((stop) => {
+		const name = nameOf(feed, stop);
+		const count = (seen.get(name) ?? 0) + 1;
+		seen.set(name, count);
+		return count > 1 ? `${name}\t${count}` : name;
+	});
+}
+
+function directionGrid(sides: DayFeed[], line: string, direction: Direction) {
+	const inbound = direction === 'inbound' ? 1 : 0;
+	const trips = sides.map((side) =>
+		lineTrips(side.feed, line, side.day).filter((trip) => trip[1] === inbound),
+	);
+	const patterns = new Map<string, { keys: string[]; trips: number }>();
+	trips.forEach((list, side) => {
+		for (const trip of list) {
+			const id = `${side}|${trip[3]}`;
+			const pattern = patterns.get(id) ?? { keys: stopKeys(sides[side].feed, trip[3]), trips: 0 };
+			patterns.set(id, pattern);
+			pattern.trips++;
+		}
+	});
+	const ranked = [...patterns.values()].sort((a, b) => b.trips - a.trips);
+	const rows: string[] = [];
+	for (const { keys } of ranked) {
+		let at = -1;
+		for (const key of keys) {
+			const found = rows.indexOf(key);
+			if (found >= 0) {
+				at = found;
+			} else {
+				rows.splice(++at, 0, key);
+			}
+		}
+	}
+	const rowOf = new Map(rows.map((key, index) => [key, index]));
+	const [before, after] = trips.map((list, side) =>
+		list
+			.map((trip) => {
+				const cells = new Array<number | null>(rows.length).fill(null);
+				const times = sides[side].feed.timings[trip[6]];
+				patterns.get(`${side}|${trip[3]}`)!.keys.forEach((key, index) => {
+					if (index < times.length) {
+						cells[rowOf.get(key)!] = trip[4] + times[index];
+					}
+				});
+				return { start: trip[4], cells };
+			})
+			.sort((a, b) => a.start - b.start)
+			.map((trip) => trip.cells),
+	);
+	const name = (key: string | undefined) => key?.split('\t')[0] ?? '';
+	return {
+		direction,
+		terminus: name(ranked[0]?.keys.at(-1)),
+		stops: rows.map(name),
+		before,
+		after,
+	};
+}
+
+export async function gtfsDatesGrid(
+	beforeDay: string,
+	afterDay: string,
+	line: string,
+	wanted: Direction | { from: string; to: string },
+): Promise<GtfsDateGrid | null> {
+	const range = gtfsDateRange();
+	const [before, after] = await Promise.all([loadDay(beforeDay), loadDay(afterDay)]);
+	if (!range || !before || !after) {
+		return null;
+	}
+	const grids = (typeof wanted === 'string' ? [wanted] : DIRECTIONS).map((direction) =>
+		directionGrid([before, after], line, direction),
+	);
+	const grid =
+		typeof wanted === 'string'
+			? grids[0]
+			: (grids.find((item) => {
+					const from = item.stops.indexOf(wanted.from);
+					return from >= 0 && item.stops.indexOf(wanted.to, from + 1) > from;
+				}) ?? grids[0]);
+	return { line, range, ...grid };
 }
 
 function hourRange(from: number, to: number): number[] {

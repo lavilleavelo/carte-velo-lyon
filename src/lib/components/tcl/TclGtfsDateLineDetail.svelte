@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { GtfsDateLineComparison } from '$lib/server/tcl/gtfsDiff';
+	import TclGtfsDateGrid from './TclGtfsDateGrid.svelte';
 	import TclLineChart from './TclLineChart.svelte';
 	import { PERIOD_COLORS } from './delayMap';
 
@@ -148,6 +149,9 @@
 									: ''}
 							</span>
 						</p>
+						<div class="mt-1">
+							<TclGtfsDateGrid {beforeDay} {afterDay} {line} direction={direction.direction} />
+						</div>
 						{#if direction.trips.after === 0}
 							<p class="mt-0.5 text-red-700">Aucune course prévue le {afterLabel}.</p>
 						{:else if direction.trips.before === 0}

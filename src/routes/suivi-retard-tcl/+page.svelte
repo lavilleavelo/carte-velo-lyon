@@ -1480,6 +1480,7 @@
 					labels={rangeLabels}
 					{hasAfter}
 					colors={data.colors}
+					pivot={report.reopeningDay}
 				/>
 			</TclSection>
 

@@ -2,6 +2,7 @@
 	import type { GtfsDateComparison } from '$lib/server/tcl/gtfsDiff';
 	import TclGtfsDateLineDetail from './TclGtfsDateLineDetail.svelte';
 	import TclLineBadge from './TclLineBadge.svelte';
+	import { shiftDay } from './delayMap';
 
 	type Colors = Record<string, { color: string; text: string }>;
 	type Line = GtfsDateComparison['lines'][number];
@@ -85,10 +86,6 @@
 	]);
 	const visibleLines = $derived(showAll ? orderedLines : orderedLines.slice(0, VISIBLE_LINES));
 	const otherWeekday = $derived(noonOf(beforeDay).getDay() !== noonOf(afterDay).getDay());
-
-	function shiftDay(day: string, days: number): string {
-		return new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-	}
 
 	function noonOf(day: string): Date {
 		return new Date(`${day}T12:00:00`);

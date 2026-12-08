@@ -1,6 +1,7 @@
 <script lang="ts">
+	import TclGtfsDateGrid from './TclGtfsDateGrid.svelte';
 	import TclLineBadge from './TclLineBadge.svelte';
-	import { durationLabel, PERIOD_COLORS } from './delayMap';
+	import { durationLabel, PERIOD_COLORS, shiftDay } from './delayMap';
 
 	type Period = 'before' | 'after';
 	type Direction = 'east' | 'west';
@@ -16,18 +17,20 @@
 		labels: Record<Period, string>;
 		hasAfter: boolean;
 		colors: Record<string, { color: string; text: string }>;
+		pivot: string;
 	}
 
-	let { rows, stops, labels, hasAfter, colors }: Props = $props();
+	let { rows, stops, labels, hasAfter, colors, pivot }: Props = $props();
 
 	const CHANGED_S = 30;
+	const WEEK = 7;
 	const PERIOD_LABELS: Record<Period, string> = { before: 'Avant', after: 'Après' };
 	const numberFormat = new Intl.NumberFormat('fr-FR');
 
 	const groups = $derived(
 		[
-			{ key: 'east' as const, label: `${stops.quay} → ${stops.street}` },
-			{ key: 'west' as const, label: `${stops.street} → ${stops.quay}` },
+			{ key: 'east' as const, from: stops.quay, to: stops.street },
+			{ key: 'west' as const, from: stops.street, to: stops.quay },
 		]
 			.map((group) => ({ ...group, rows: rows.filter((row) => row.direction === group.key) }))
 			.filter((group) => group.rows.length > 0),
@@ -59,7 +62,8 @@
 			<h3 class="font-semibold text-gray-900">Par ligne : temps prévu et temps mesuré</h3>
 			<p class="text-xs text-gray-500">
 				Temps inscrit à l'horaire des jours de chaque période, à côté du temps mesuré par GPS :
-				avant ({labels.before}), après ({labels.after}).
+				avant ({labels.before}), après ({labels.after}). Le bouton «&nbsp;Horaires&nbsp;» affiche
+				les heures de passage prévues, bus par bus, à deux dates au choix.
 			</p>
 		</div>
 		<div class="mt-2 overflow-x-auto">
@@ -113,7 +117,7 @@
 								scope="rowgroup"
 								class="px-3 pt-2 pb-1 text-left text-xs font-medium text-gray-600 md:pl-4"
 							>
-								<span class="sticky left-3 inline-block md:left-4">{group.label}</span>
+								<span class="sticky left-3 inline-block md:left-4">{group.from} → {group.to}</span>
 							</th>
 						</tr>
 						{#each group.rows as row (row.line)}
@@ -123,11 +127,21 @@
 									scope="row"
 									class="sticky left-0 bg-white px-3 py-2 text-left font-normal md:pl-4"
 								>
-									<TclLineBadge
-										line={row.line}
-										color={colors[row.line]?.color ?? '#e5e7eb'}
-										text={colors[row.line]?.text ?? '#111827'}
-									/>
+									<div class="flex flex-col items-start gap-1.5">
+										<TclLineBadge
+											line={row.line}
+											color={colors[row.line]?.color ?? '#e5e7eb'}
+											text={colors[row.line]?.text ?? '#111827'}
+										/>
+										<TclGtfsDateGrid
+											line={row.line}
+											beforeDay={shiftDay(pivot, -WEEK)}
+											afterDay={shiftDay(pivot, WEEK)}
+											from={group.from}
+											to={group.to}
+											label="Horaires"
+										/>
+									</div>
 								</th>
 								{#each metrics as metric (metric.key)}
 									{#each metric.periods as period, index (period)}

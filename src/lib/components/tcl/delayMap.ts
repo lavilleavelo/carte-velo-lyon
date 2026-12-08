@@ -104,6 +104,10 @@ export const APPROACH_DELTA: DeltaScale = {
 
 export const RELIEF_GROUND = '#7cc5a1';
 
+export function shiftDay(day: string, days: number): string {
+	return new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 export function durationLabel(seconds: number | null | undefined): string {
 	if (seconds === null || seconds === undefined) {
 		return '—';
