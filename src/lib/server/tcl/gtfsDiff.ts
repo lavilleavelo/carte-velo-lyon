@@ -4,7 +4,7 @@ import { getTclDb } from './db';
 import { isoDate, routeLine, shiftDay, type VersionDiff } from './gtfs';
 import { readZipCsv } from './zip';
 
-const FORMAT = 3;
+const FORMAT = 4;
 const PAST_DAYS = 3;
 const AHEAD_DAYS = 42;
 const COMMON_DAYS = 28;
@@ -14,10 +14,20 @@ const STOP_MIN_GAP = 3;
 const MAX_LISTED = 40;
 const MAX_TOP = 8;
 const MAX_CACHED = 3;
+const SEGMENT_MIN_S = 30;
+const DAY_WINDOWS: { window: DayWindow; hours?: [number, number] }[] = [
+	{ window: 'day' },
+	{ window: 'morning', hours: [7, 9] },
+	{ window: 'evening', hours: [16, 19] },
+];
 const METERS_PER_DEGREE = 111_320;
 const LON_SCALE = Math.cos((45.76 * Math.PI) / 180);
 
 type Direction = 'outbound' | 'inbound';
+
+type DayWindow = 'day' | 'morning' | 'evening';
+
+const DIRECTIONS: Direction[] = ['outbound', 'inbound'];
 
 type StoredService = {
 	weekdays: string;
@@ -34,6 +44,7 @@ type StoredTrip = [
 	pattern: number,
 	start: number,
 	seconds: number,
+	timing: number,
 ];
 
 type StoredFeed = {
@@ -43,6 +54,7 @@ type StoredFeed = {
 	lines: string[];
 	services: StoredService[];
 	patterns: number[][];
+	timings: number[][];
 	trips: StoredTrip[];
 	stops: Record<string, [name: string, lat: number, lon: number]>;
 	calls: [trip: number, stop: number, arrival: number][];
@@ -60,6 +72,7 @@ type Feed = Omit<StoredFeed, 'services'> & {
 	byLine: Map<number, number[]>;
 	active: Map<string, Set<number>>;
 	served: Map<number, Set<string>> | null;
+	timingKeys: string[] | null;
 };
 
 type VersionRow = { id: number; importedAt: string; archive: string };
@@ -118,6 +131,38 @@ type LineDirection = {
 	steady: number;
 };
 
+type Change = { before: number | null; after: number | null };
+
+type DayVersion = { day: string; version: Version; trips: number };
+
+type RouteDuration = Change & { direction: Direction; from: string; to: string };
+
+export type GtfsDateComparison = {
+	before: DayVersion;
+	after: DayVersion;
+	range: { from: string; to: string };
+	lines: {
+		line: string;
+		before: number;
+		after: number;
+		same: number;
+		durations: RouteDuration[];
+	}[];
+};
+
+export type GtfsDateLineComparison = {
+	line: string;
+	hours: { hour: number; before: number; after: number }[];
+	directions: (LineDirection & {
+		same: number;
+		first: Change;
+		last: Change;
+		durations: (Change & { window: DayWindow })[];
+		segments: { from: string; to: string; before: number; after: number }[];
+		rest: number | null;
+	})[];
+};
+
 export type PlannedCall = { day: string; line: string; stop: number; hour: number; trips: number };
 
 export type GtfsLineComparison = {
@@ -131,6 +176,7 @@ export type GtfsLineComparison = {
 };
 
 const feeds = new Map<string, Promise<Feed>>();
+let parsing: Promise<unknown> = Promise.resolve();
 
 function seconds(time: string): number | null {
 	const match = time.trim().match(/^(\d+):(\d{2}):(\d{2})$/);
@@ -217,7 +263,7 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 			lines.push(line);
 		}
 		tripIndex.set(row.trip_id, trips.length);
-		trips.push([index, row.direction_id === '1' ? 1 : 0, serviceOf(row.service_id), 0, 0, 0]);
+		trips.push([index, row.direction_id === '1' ? 1 : 0, serviceOf(row.service_id), 0, 0, 0, 0]);
 	}
 
 	const stops: StoredFeed['stops'] = {};
@@ -237,6 +283,7 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 	let rowTrip: Int32Array = new Int32Array(1 << 20);
 	let rowSeq: Int32Array = new Int32Array(1 << 20);
 	let rowStop: Int32Array = new Int32Array(1 << 20);
+	let rowTime: Int32Array = new Int32Array(1 << 20);
 	const firstSeq = new Float64Array(trips.length).fill(Infinity);
 	const lastSeq = new Float64Array(trips.length).fill(-Infinity);
 	const firstTime = new Int32Array(trips.length);
@@ -252,16 +299,16 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 			rowTrip = grow(rowTrip);
 			rowSeq = grow(rowSeq);
 			rowStop = grow(rowStop);
+			rowTime = grow(rowTime);
 		}
+		const arrival = seconds(row.arrival_time || row.departure_time);
 		rowTrip[rows] = trip;
 		rowSeq[rows] = seq;
 		rowStop[rows] = stop;
+		rowTime[rows] = arrival ?? -1;
 		rows++;
-		if (watched.has(stop)) {
-			const time = seconds(row.arrival_time || row.departure_time);
-			if (time !== null) {
-				calls.push([trip, stop, time]);
-			}
+		if (watched.has(stop) && arrival !== null) {
+			calls.push([trip, stop, arrival]);
 		}
 		if (seq < firstSeq[trip]) {
 			const time = seconds(row.departure_time || row.arrival_time);
@@ -293,10 +340,13 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 	}
 	const patterns: number[][] = [];
 	const patternIndex = new Map<string, number>();
+	const timings: number[][] = [];
+	const timingIndex = new Map<string, number>();
 	trips.forEach((trip, index) => {
-		const stops = Array.from(order.subarray(offsets[index], offsets[index + 1]))
-			.sort((a, b) => rowSeq[a] - rowSeq[b])
-			.map((row) => rowStop[row]);
+		const tripRows = Array.from(order.subarray(offsets[index], offsets[index + 1])).sort(
+			(a, b) => rowSeq[a] - rowSeq[b],
+		);
+		const stops = tripRows.map((row) => rowStop[row]);
 		const key = stops.join(',');
 		let pattern = patternIndex.get(key);
 		if (pattern === undefined) {
@@ -304,9 +354,24 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 			patternIndex.set(key, pattern);
 			patterns.push(stops);
 		}
+		let elapsed = 0;
+		const times = tripRows.map((row) => {
+			if (rowTime[row] >= 0) {
+				elapsed = rowTime[row] - firstTime[index];
+			}
+			return elapsed;
+		});
+		const timingKey = times.join(',');
+		let timing = timingIndex.get(timingKey);
+		if (timing === undefined) {
+			timing = timings.length;
+			timingIndex.set(timingKey, timing);
+			timings.push(times);
+		}
 		trip[3] = pattern;
 		trip[4] = firstTime[index];
 		trip[5] = lastTime[index] - firstTime[index];
+		trip[6] = timing;
 	});
 
 	let validFrom: string | null = null;
@@ -315,7 +380,18 @@ async function parseFeed(path: string): Promise<StoredFeed> {
 		validFrom = isoDate(row.feed_start_date ?? null);
 		validTo = isoDate(row.feed_end_date ?? null);
 	}
-	return { format: FORMAT, validFrom, validTo, lines, services, patterns, trips, stops, calls };
+	return {
+		format: FORMAT,
+		validFrom,
+		validTo,
+		lines,
+		services,
+		patterns,
+		timings,
+		trips,
+		stops,
+		calls,
+	};
 }
 
 function prepare(stored: StoredFeed): Feed {
@@ -341,6 +417,7 @@ function prepare(stored: StoredFeed): Feed {
 		byLine,
 		active: new Map(),
 		served: null,
+		timingKeys: null,
 	};
 }
 
@@ -352,7 +429,9 @@ async function readFeed(archive: string): Promise<Feed> {
 	if (cached?.format === FORMAT) {
 		return prepare(cached);
 	}
-	const stored = await parseFeed(archive);
+	const parsed = parsing.then(() => parseFeed(archive));
+	parsing = parsed.catch(() => undefined);
+	const stored = await parsed;
 	await writeFile(cache, JSON.stringify(stored)).catch(() => undefined);
 	return prepare(stored);
 }
@@ -685,9 +764,9 @@ function stopService(feed: Feed, line: string, inbound: number, days: string[]) 
 	return { trips, stops, main: main.map((id) => feed.stops[id]?.[0] ?? String(id)) };
 }
 
-function hourRows(before: Feed, after: Feed, line: string, day: string) {
+function hourRows(before: Feed, after: Feed, line: string, day: string, afterDay = day) {
 	const was = hourCounts(before, line, day);
-	const is = hourCounts(after, line, day);
+	const is = hourCounts(after, line, afterDay);
 	const all = [...was.keys(), ...is.keys()];
 	return hourRange(Math.min(...all), Math.max(...all)).map((hour) => ({
 		hour,
@@ -696,12 +775,18 @@ function hourRows(before: Feed, after: Feed, line: string, day: string) {
 	}));
 }
 
-function lineDirections(before: Feed, after: Feed, line: string, day: string): LineDirection[] {
+function lineDirections(
+	before: Feed,
+	after: Feed,
+	line: string,
+	day: string,
+	afterDay = day,
+): LineDirection[] {
 	const directions: LineDirection[] = [];
 	for (const direction of ['outbound', 'inbound'] as const) {
 		const inbound = direction === 'inbound' ? 1 : 0;
 		const was = stopService(before, line, inbound, [day]);
-		const is = stopService(after, line, inbound, [day]);
+		const is = stopService(after, line, inbound, [afterDay]);
 		if (was.trips === 0 && is.trips === 0) {
 			continue;
 		}
@@ -758,6 +843,289 @@ export async function compareGtfsLine(
 			directions: lineDirections(before, after, line, day),
 		}));
 	return { line, days, changes };
+}
+
+type DayFeed = { day: string; row: VersionRow; feed: Feed };
+
+function archivedVersions(): (VersionRow & { validTo: string | null })[] {
+	return getTclDb()
+		.prepare(
+			'SELECT id, imported_at AS importedAt, archive, valid_to AS validTo FROM gtfs_versions WHERE archive IS NOT NULL ORDER BY id',
+		)
+		.all() as (VersionRow & { validTo: string | null })[];
+}
+
+function gtfsDateRange(): { from: string; to: string } | null {
+	const versions = archivedVersions();
+	const to = versions.at(-1)?.validTo;
+	if (!to) {
+		return null;
+	}
+	const from = shiftDay(parisDay(versions[0].importedAt), 1);
+	return from <= to ? { from, to } : null;
+}
+
+async function loadDay(day: string): Promise<DayFeed | null> {
+	const range = gtfsDateRange();
+	if (!range || day < range.from || day > range.to) {
+		return null;
+	}
+	const row = archivedVersions().findLast((version) => parisDay(version.importedAt) < day);
+	return row ? { day, row, feed: await loadFeed(row.archive) } : null;
+}
+
+function nameOf(feed: Feed, stop: number): string {
+	return feed.stops[stop]?.[0] ?? String(stop);
+}
+
+function tripKey(feed: Feed, trip: StoredTrip): string {
+	feed.timingKeys ??= feed.timings.map((times) => times.join(','));
+	return `${trip[1]}|${trip[4]}|${feed.timingKeys[trip[6]]}`;
+}
+
+function sameTrips(before: Feed, was: StoredTrip[], after: Feed, is: StoredTrip[]): number {
+	const left = new Map<string, number>();
+	for (const trip of was) {
+		const key = tripKey(before, trip);
+		left.set(key, (left.get(key) ?? 0) + 1);
+	}
+	let same = 0;
+	for (const trip of is) {
+		const key = tripKey(after, trip);
+		const count = left.get(key) ?? 0;
+		if (count > 0) {
+			left.set(key, count - 1);
+			same++;
+		}
+	}
+	return same;
+}
+
+function routeOf(feed: Feed, trip: StoredTrip): string | null {
+	const stops = feed.patterns[trip[3]];
+	return stops.length < 2 ? null : `${nameOf(feed, stops[0])}\t${nameOf(feed, stops.at(-1)!)}`;
+}
+
+function busiestRoute(feed: Feed, trips: StoredTrip[]): string | null {
+	const counts = new Map<string, number>();
+	let best: string | null = null;
+	for (const trip of trips) {
+		const route = routeOf(feed, trip);
+		if (route !== null) {
+			counts.set(route, (counts.get(route) ?? 0) + 1);
+			if (best === null || counts.get(route)! > counts.get(best)!) {
+				best = route;
+			}
+		}
+	}
+	return best;
+}
+
+function routeMedian(
+	feed: Feed,
+	trips: StoredTrip[],
+	route: string,
+	hours?: [number, number],
+): number | null {
+	return median(
+		trips
+			.filter(
+				(trip) =>
+					routeOf(feed, trip) === route &&
+					(!hours || (trip[4] >= hours[0] * 3600 && trip[4] < hours[1] * 3600)),
+			)
+			.map((trip) => trip[5]),
+	);
+}
+
+function segmentTimes(
+	feed: Feed,
+	trips: StoredTrip[],
+): Map<string, { sum: number; count: number }> {
+	const result = new Map<string, { sum: number; count: number }>();
+	for (const trip of trips) {
+		const stops = feed.patterns[trip[3]];
+		const times = feed.timings[trip[6]];
+		for (let index = 1; index < stops.length && index < times.length; index++) {
+			const key = `${nameOf(feed, stops[index - 1])}\t${nameOf(feed, stops[index])}`;
+			const total = result.get(key) ?? { sum: 0, count: 0 };
+			result.set(key, total);
+			total.sum += times[index] - times[index - 1];
+			total.count++;
+		}
+	}
+	return result;
+}
+
+function busiestPattern(feed: Feed, trips: StoredTrip[]): string[] {
+	const counts = new Map<number, number>();
+	let best: number | null = null;
+	for (const trip of trips) {
+		counts.set(trip[3], (counts.get(trip[3]) ?? 0) + 1);
+		if (best === null || counts.get(trip[3])! > counts.get(best)!) {
+			best = trip[3];
+		}
+	}
+	return best === null ? [] : feed.patterns[best].map((stop) => nameOf(feed, stop));
+}
+
+function changedSegments(before: Feed, was: StoredTrip[], after: Feed, is: StoredTrip[]) {
+	const then = segmentTimes(before, was);
+	const now = segmentTimes(after, is);
+	const names = busiestPattern(after, is);
+	const segments: GtfsDateLineComparison['directions'][number]['segments'] = [];
+	const seen = new Set<string>();
+	let rest: number | null = null;
+	for (let index = 1; index < names.length; index++) {
+		const key = `${names[index - 1]}\t${names[index]}`;
+		const old = then.get(key);
+		const current = now.get(key);
+		if (!old || !current || seen.has(key)) {
+			continue;
+		}
+		seen.add(key);
+		const pair = { before: old.sum / old.count, after: current.sum / current.count };
+		if (Math.abs(pair.after - pair.before) >= SEGMENT_MIN_S) {
+			segments.push({ from: names[index - 1], to: names[index], ...pair });
+		} else {
+			rest = (rest ?? 0) + pair.after - pair.before;
+		}
+	}
+	return { segments, rest: rest === null ? null : Math.round(rest) };
+}
+
+function extreme(trips: StoredTrip[], pick: (...values: number[]) => number): number | null {
+	return trips.length > 0 ? pick(...trips.map((trip) => trip[4])) : null;
+}
+
+function dayVersion(side: DayFeed, trips: number): DayVersion {
+	return { day: side.day, version: versionOf(side.row, side.feed), trips };
+}
+
+function tripsOfDay(feed: Feed, day: string): Map<string, StoredTrip[]> {
+	const active = activeServices(feed, day);
+	const result = new Map<string, StoredTrip[]>();
+	for (const trip of feed.trips) {
+		if (active.has(trip[2])) {
+			const line = feed.lines[trip[0]];
+			const trips = result.get(line) ?? [];
+			result.set(line, trips);
+			trips.push(trip);
+		}
+	}
+	return result;
+}
+
+function routeDuration(
+	before: Feed,
+	was: StoredTrip[],
+	after: Feed,
+	is: StoredTrip[],
+	direction: Direction,
+): RouteDuration | null {
+	const route = busiestRoute(before, was) ?? busiestRoute(after, is);
+	if (route === null) {
+		return null;
+	}
+	const [from, to] = route.split('\t');
+	return {
+		direction,
+		from,
+		to,
+		before: routeMedian(before, was, route),
+		after: routeMedian(after, is, route),
+	};
+}
+
+export async function compareGtfsDates(
+	beforeDay: string,
+	afterDay: string,
+): Promise<GtfsDateComparison | null> {
+	const range = gtfsDateRange();
+	const [before, after] = await Promise.all([loadDay(beforeDay), loadDay(afterDay)]);
+	if (!range || !before || !after) {
+		return null;
+	}
+	const was = tripsOfDay(before.feed, beforeDay);
+	const is = tripsOfDay(after.feed, afterDay);
+	const lines: GtfsDateComparison['lines'] = [];
+	for (const line of new Set([...was.keys(), ...is.keys()])) {
+		const then = was.get(line) ?? [];
+		const now = is.get(line) ?? [];
+		const same = sameTrips(before.feed, then, after.feed, now);
+		const durations: RouteDuration[] = [];
+		const directions = same === then.length && same === now.length ? [] : DIRECTIONS;
+		for (const direction of directions) {
+			const inbound = direction === 'inbound' ? 1 : 0;
+			const duration = routeDuration(
+				before.feed,
+				then.filter((trip) => trip[1] === inbound),
+				after.feed,
+				now.filter((trip) => trip[1] === inbound),
+				direction,
+			);
+			if (
+				duration &&
+				(duration.before === null ||
+					duration.after === null ||
+					Math.abs(duration.after - duration.before) >= SEGMENT_MIN_S)
+			) {
+				durations.push(duration);
+			}
+		}
+		lines.push({ line, before: then.length, after: now.length, same, durations });
+	}
+	lines.sort(
+		(a, b) =>
+			Math.abs(b.after - b.before) - Math.abs(a.after - a.before) ||
+			b.after - b.same - (a.after - a.same) ||
+			compareLineNames(a.line, b.line),
+	);
+	const total = (trips: Map<string, StoredTrip[]>) =>
+		[...trips.values()].reduce((sum, list) => sum + list.length, 0);
+	return {
+		before: dayVersion(before, total(was)),
+		after: dayVersion(after, total(is)),
+		range,
+		lines,
+	};
+}
+
+export async function compareGtfsDatesLine(
+	beforeDay: string,
+	afterDay: string,
+	line: string,
+): Promise<GtfsDateLineComparison | null> {
+	const [before, after] = await Promise.all([loadDay(beforeDay), loadDay(afterDay)]);
+	if (!before || !after) {
+		return null;
+	}
+	const was = lineTrips(before.feed, line, beforeDay);
+	const is = lineTrips(after.feed, line, afterDay);
+	const directions = lineDirections(before.feed, after.feed, line, beforeDay, afterDay).map(
+		(direction) => {
+			const inbound = direction.direction === 'inbound' ? 1 : 0;
+			const then = was.filter((trip) => trip[1] === inbound);
+			const now = is.filter((trip) => trip[1] === inbound);
+			const route = busiestRoute(before.feed, then) ?? busiestRoute(after.feed, now);
+			return {
+				...direction,
+				same: sameTrips(before.feed, then, after.feed, now),
+				first: { before: extreme(then, Math.min), after: extreme(now, Math.min) },
+				last: { before: extreme(then, Math.max), after: extreme(now, Math.max) },
+				durations:
+					route === null
+						? []
+						: DAY_WINDOWS.map(({ window, hours }) => ({
+								window,
+								before: routeMedian(before.feed, then, route, hours),
+								after: routeMedian(after.feed, now, route, hours),
+							})),
+				...changedSegments(before.feed, then, after.feed, now),
+			};
+		},
+	);
+	return { line, hours: hourRows(before.feed, after.feed, line, beforeDay, afterDay), directions };
 }
 
 function hourRange(from: number, to: number): number[] {

@@ -1,14 +1,16 @@
 <script lang="ts">
 	import type { GtfsVersion, VersionDiff } from '$lib/server/tcl/gtfs';
 	import TclGtfsComparison from './TclGtfsComparison.svelte';
+	import TclGtfsDates from './TclGtfsDates.svelte';
 
 	interface Props {
 		versions: GtfsVersion[];
 		colors: Record<string, { color: string; text: string }>;
 		followed: string[];
+		pivot: string;
 	}
 
-	let { versions, colors, followed }: Props = $props();
+	let { versions, colors, followed, pivot }: Props = $props();
 
 	const MAX_TOP = 5;
 
@@ -179,5 +181,16 @@
 			plus récente des deux.
 		</p>
 		<TclGtfsComparison {archived} {beforeId} {afterId} onpick={pick} {colors} {followed} />
+	{/if}
+
+	{#if archived.length > 0}
+		<h3 class="mt-8 font-semibold text-gray-900">Comparer les horaires de deux dates</h3>
+		<p class="mt-1 mb-3 max-w-3xl text-sm text-gray-600">
+			Un changement d'horaires annoncé à l'avance figure déjà dans le fichier quand il est archivé :
+			il n'apparaît donc pas d'une version à l'autre. Ici, chaque ligne est comparée course par
+			course entre deux jours. Chaque date est lue dans la dernière version chargée avant ce jour,
+			la seule qui le contienne encore en entier.
+		</p>
+		<TclGtfsDates {pivot} {colors} {followed} />
 	{/if}
 {/if}

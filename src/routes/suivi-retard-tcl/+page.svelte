@@ -2218,6 +2218,7 @@
 				versions={report.gtfs.versions}
 				colors={data.colors}
 				followed={report.selection.lines ?? []}
+				pivot={report.reopeningDay}
 			/>
 		</TclSection>
 	{/if}
