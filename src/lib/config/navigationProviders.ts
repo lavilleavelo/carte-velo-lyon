@@ -127,12 +127,6 @@ export const navigationProviders: NavigationProvider[] = [
 		shortLabel: 'Apple',
 		url: (lat, lng) => `https://maps.apple.com/?ll=${lat},${lng}&z=17`,
 	},
-	{
-		id: 'waze',
-		label: 'Waze',
-		shortLabel: 'Waze',
-		url: (lat, lng) => `https://waze.com/ul?ll=${lat},${lng}&z=17`,
-	},
 ];
 
 const STORAGE_KEY = 'defaultNavProvider';
