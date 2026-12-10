@@ -73,6 +73,8 @@
 		return `${day === 1 ? '1ᵉʳ' : day} ${MONTHS_FR[monthIdx]} ${year}`;
 	});
 
+	const formattedTime = $derived(String(properties.heure ?? '').replace(/^0?(\d+):/, '$1 h '));
+
 	const victim = $derived.by(() => {
 		const isPassenger = properties.categorie === 'Passager';
 		const vehicle = String(properties.victim_vehicle ?? 'Vélo');
@@ -209,7 +211,9 @@
 		{#if formattedDate}
 			<div class="flex items-start gap-2">
 				<Calendar size={14} class="mt-0.5 shrink-0 text-gray-400" />
-				<p class="text-sm text-gray-700">{formattedDate}</p>
+				<p class="text-sm text-gray-700">
+					{formattedDate}{formattedTime ? ` à ${formattedTime}` : ''}
+				</p>
 			</div>
 		{/if}
 		{#if adresse || commune}

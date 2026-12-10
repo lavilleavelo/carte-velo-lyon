@@ -47,9 +47,12 @@
 		VICTIM_VEHICLES,
 		COLLISION_TYPES,
 		AGE_BUCKETS,
+		HOURS,
 		arrondissementOf,
 		cityOf,
 		emptyBreakdown,
+		hourOf,
+		isHourInRange,
 		streetIdOf,
 		totalForBreakdown,
 		type AccidentProps,
@@ -62,6 +65,7 @@
 	import AgeHistogram from '$lib/components/accidents/AgeHistogram.svelte';
 	import CommuneFilter from '$lib/components/accidents/CommuneFilter.svelte';
 	import StreetFilter from '$lib/components/accidents/StreetFilter.svelte';
+	import HourFilter from '$lib/components/accidents/HourFilter.svelte';
 	import AccidentInsights from '$lib/components/accidents/AccidentInsights.svelte';
 	import CollapsibleSection from '$lib/components/accidents/CollapsibleSection.svelte';
 
@@ -87,6 +91,8 @@
 	const paramsSchema = type({
 		yearFrom: type('number').default(() => MIN_YEAR_DEFAULT),
 		yearTo: type('number').default(() => MAX_YEAR_DEFAULT),
+		hourFrom: type('number').default(() => 0),
+		hourTo: type('number').default(() => 24),
 		gravities: type('string[]').default(() => DEFAULT_GRAVITIES),
 		vehicles: type('string[]').default(() => DEFAULT_VICTIM_VEHICLES),
 		collisions: type('string[]').default(() => COLLISION_TYPES as unknown as string[]),
@@ -196,6 +202,18 @@
 		return !streetsActive || streetSet.has(streetIdOf(p)) || streetSet.has(p.rue);
 	}
 
+	const clampHour = (value: number, min: number, max: number, fallback: number) =>
+		Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback;
+	const hourFrom = $derived(clampHour(params.hourFrom, 0, 23, 0));
+	const hourTo = $derived(clampHour(params.hourTo, 1, 24, 24));
+	const hourActive = $derived(hourFrom % 24 !== hourTo % 24);
+
+	function matchesHour(p: AccidentProps): boolean {
+		if (!hourActive) return true;
+		const h = hourOf(p);
+		return h !== null && isHourInRange(h, hourFrom, hourTo);
+	}
+
 	const gravityActive = $derived.by(() => {
 		const def = new Set(DEFAULT_GRAVITIES);
 		if (def.size !== gravitySet.size) {
@@ -242,6 +260,7 @@
 			if (communesNone) return false;
 			if (!communesAll && !communeSet.has(p.libelle_commune)) return false;
 			if (!matchesStreet(p)) return false;
+			if (!matchesHour(p)) return false;
 			return true;
 		}),
 	);
@@ -279,6 +298,7 @@
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
+			if (!matchesHour(p)) continue;
 			let b = m.get(p.collision_type);
 			if (!b) {
 				b = emptyBreakdown();
@@ -297,6 +317,7 @@
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
+			if (!matchesHour(p)) continue;
 			let b = m.get(p.victim_vehicle);
 			if (!b) {
 				b = emptyBreakdown();
@@ -316,6 +337,7 @@
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
+			if (!matchesHour(p)) continue;
 			m.set(p.gravite, (m.get(p.gravite) ?? 0) + 1);
 		}
 		return m;
@@ -329,6 +351,7 @@
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!matchesStreet(p)) continue;
+			if (!matchesHour(p)) continue;
 			let b = m.get(p.libelle_commune);
 			if (!b) {
 				b = emptyBreakdown();
@@ -350,6 +373,7 @@
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (communesNone) continue;
 			if (!communesAll && !communeSet.has(p.libelle_commune)) continue;
+			if (!matchesHour(p)) continue;
 			if (!p.rue) continue;
 			const id = streetIdOf(p);
 			let b = m.get(id);
@@ -381,6 +405,27 @@
 		return out;
 	});
 
+	const hourHistogram = $derived.by(() => {
+		const breakdowns = HOURS.map(() => emptyBreakdown());
+		for (const f of allFeatures) {
+			const p = f.properties;
+			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (!collisionSet.has(p.collision_type)) continue;
+			if (!vehicleSet.has(p.victim_vehicle)) continue;
+			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
+			if (!matchesStreet(p)) continue;
+			const h = hourOf(p);
+			if (h !== null) breakdowns[h][p.gravite as GravityKey] += 1;
+		}
+		return breakdowns.map((breakdown, hour) => ({
+			hour,
+			breakdown,
+			total: totalForBreakdown(breakdown, gravitySet),
+		}));
+	});
+
+	const hourHistogramMax = $derived(Math.max(1, ...hourHistogram.map((d) => d.total)));
+
 	const yearHistogram = $derived.by(() => {
 		const out: { year: number; breakdown: Breakdown; total: number }[] = [];
 		const m = new Map<number, Breakdown>();
@@ -391,6 +436,7 @@
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
+			if (!matchesHour(p)) continue;
 			const b = m.get(p.an);
 			if (b) b[p.gravite as GravityKey] += 1;
 		}
@@ -564,6 +610,7 @@
 	function resetAll() {
 		params.yearFrom = MIN_YEAR_DEFAULT;
 		params.yearTo = dataMaxYear;
+		params.update({ hourFrom: 0, hourTo: 24 });
 		defaultGravities();
 		defaultVehicles();
 		selectAllCollisions();
@@ -985,6 +1032,16 @@
 						}}
 					/>
 				</div>
+
+				<HourFilter
+					histogram={hourHistogram}
+					max={hourHistogramMax}
+					{gravitySet}
+					from={hourFrom}
+					to={hourTo}
+					active={hourActive}
+					onChange={(from, to) => params.update({ hourFrom: from, hourTo: to })}
+				/>
 
 				<AgeHistogram
 					buckets={ageHistogram.buckets}

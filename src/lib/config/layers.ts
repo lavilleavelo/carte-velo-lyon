@@ -888,7 +888,8 @@ function accidentsLayerConfigs(): LayerConfig[] {
 			// Hover tooltip: short summary. Click panel (AccidentDetails) covers the
 			// full breakdown (resume, bilan total, source, etc.).
 			formatPopup: (p: any) => {
-				const date = formatDateFr(String(p.annee ?? ''));
+				const time = p.heure ? escapeHtml(String(p.heure).replace(/^0?(\d+):/, '$1 h ')) : '';
+				const date = [formatDateFr(String(p.annee ?? '')), time].filter(Boolean).join(' à ');
 				const adresse = p.adresse ? escapeHtml(String(p.adresse).trim()) : '';
 				const commune = p.libelle_commune ? escapeHtml(String(p.libelle_commune).trim()) : '';
 				const victim = escapeHtml(buildVictimLine(p));

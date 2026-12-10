@@ -4,6 +4,7 @@ export type AccidentProps = {
 	id_accident: number;
 	an: number;
 	annee: string;
+	heure: string;
 	adresse: string;
 	rue: string;
 	libelle_commune: string;
@@ -129,4 +130,15 @@ export function arrondissementOf(commune: string): string | null {
 
 export function streetIdOf(p: Pick<AccidentProps, 'rue' | 'libelle_commune'>): string {
 	return `${p.rue}, ${cityOf(p.libelle_commune)}`;
+}
+
+export const HOURS = Array.from({ length: 24 }, (_, h) => h);
+
+export function hourOf(p: Pick<AccidentProps, 'heure'>): number | null {
+	const h = Number.parseInt(p.heure, 10);
+	return Number.isNaN(h) ? null : h;
+}
+
+export function isHourInRange(h: number, from: number, to: number): boolean {
+	return from < to ? h >= from && h < to : h >= from || h < to;
 }
