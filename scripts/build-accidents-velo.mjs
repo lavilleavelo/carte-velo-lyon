@@ -206,6 +206,8 @@ const CATV = {
 	15: 'Camion avec remorque',
 	16: 'Tracteur routier',
 	17: 'Semi-remorque',
+	20: 'Engin spécial',
+	21: 'Tracteur agricole',
 	30: 'Scooter (< 50cm³)',
 	31: 'Moto (50 - 125cm³)',
 	32: 'Scooter (50 - 125cm³)',
