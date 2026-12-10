@@ -29,6 +29,7 @@
 	import GeocoderMarker from '$lib/components/GeocoderMarker.svelte';
 	import PublicSpaceFilters from '$lib/components/public-space/PublicSpaceFilters.svelte';
 	import PublicSpaceMapStreetCard from '$lib/components/public-space/PublicSpaceMapStreetCard.svelte';
+	import PublicSpaceStreetDetail from '$lib/components/public-space/PublicSpaceStreetDetail.svelte';
 	import { ATTRIBUTION_OSM_OMT } from '$lib/config/mapAttribution';
 	import Buildings3DLayer from '$lib/components/map/layers/Buildings3DLayer.svelte';
 	import TreesLayer from '$lib/components/map/layers/TreesLayer.svelte';
@@ -176,6 +177,8 @@
 	const cycleWidth = metres(['to-number', ['get', 'w'], 1.5], MIN_PX);
 	const tramWidth = metres(TRAM_TRACK_WIDTH, MIN_PX);
 	const cycleOffset = metres(num('o'));
+	const selectedGap = metres(['+', L, W, R]);
+	const selectedOffset = metres(['/', ['-', R, L], 2]);
 
 	const isDesktop = new MediaQuery('(min-width: 1024px)');
 	const isMd = new MediaQuery('(min-width: 768px)');
@@ -445,10 +448,53 @@
 	const hoverInsee = $derived(hover?.kind === 'zone' ? hover.insee : null);
 	const zoneClickable = $derived(hoverInsee !== null && !!onSelectZone);
 
+	const selectedData = $derived.by((): FeatureCollection => {
+		const g = params.street;
+		if (!g) return EMPTY;
+		return {
+			type: 'FeatureCollection',
+			features: streetsData.features.filter((feature) => Number(feature.properties?.g) === g),
+		};
+	});
+	const selectedFeature = $derived(selectedData.features[0] ?? null);
+	const selectedStreet = $derived(
+		selectedFeature?.properties ? readStreet(selectedFeature.properties) : null,
+	);
+	const selectedCommune = $derived.by(() => {
+		const insee = Number(selectedFeature?.properties?.i);
+		if (!insee) return null;
+		const boundary = boundariesQuery.data?.features.find(
+			(feature) => Number(feature.properties?.insee) === insee,
+		);
+		return boundary ? zoneName(boundary.properties?.nom) : null;
+	});
+	let selectedClickAt: { lng: number; lat: number } | null = null;
+
+	function closeSelectedStreet() {
+		selectedClickAt = null;
+		params.street = 0;
+	}
+
+	function openMenuForSelected() {
+		if (!map || !selectedFeature) return;
+		let at = selectedClickAt;
+		if (!at && selectedFeature.geometry.type === 'LineString') {
+			const coords = selectedFeature.geometry.coordinates;
+			const index = Math.max(0, Math.floor((coords.length - 1) / 2));
+			const a = coords[index];
+			const b = coords[index + 1] ?? a;
+			if (a) at = { lng: (a[0] + b[0]) / 2, lat: (a[1] + b[1]) / 2 };
+		}
+		if (!at) return;
+		const point = map.project([at.lng, at.lat]);
+		const rect = map.getContainer().getBoundingClientRect();
+		openContextMenu(rect.left + point.x, rect.top + point.y, at);
+	}
+
 	$effect(() => {
 		if (!map) return;
 		const canvas = map.getCanvas();
-		canvas.style.cursor = zoneClickable ? 'pointer' : '';
+		canvas.style.cursor = zoneClickable || hover?.kind === 'street' ? 'pointer' : '';
 		return () => {
 			canvas.style.cursor = '';
 		};
@@ -677,6 +723,13 @@
 			onSelectZone(hit.insee);
 			return;
 		}
+		if (hit?.kind === 'street') {
+			hover = null;
+			selectedClickAt = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+			params.street = hit.props.g;
+			return;
+		}
+		if (params.street && !contextMenuVisible) closeSelectedStreet();
 		hover = hit;
 	}
 
@@ -1024,6 +1077,33 @@
 			/>
 		{/if}
 
+		<GeoJSONSource id="ps-selected" data={selectedData} maxzoom={16}>
+			<LineLayer
+				id="ps-selected-casing"
+				beforeId={labelLayerId}
+				minzoom={ribbonMinZoom}
+				layout={{ 'line-cap': 'butt', 'line-join': 'round' }}
+				paint={{
+					'line-color': '#111827',
+					'line-width': 5,
+					'line-gap-width': selectedGap,
+					'line-offset': selectedOffset,
+				}}
+			/>
+			<LineLayer
+				id="ps-selected-line"
+				beforeId={labelLayerId}
+				minzoom={ribbonMinZoom}
+				layout={{ 'line-cap': 'butt', 'line-join': 'round' }}
+				paint={{
+					'line-color': '#ffffff',
+					'line-width': 2.5,
+					'line-gap-width': selectedGap,
+					'line-offset': selectedOffset,
+				}}
+			/>
+		</GeoJSONSource>
+
 		<VectorTileSource
 			id="osm-vector"
 			url="https://tiles.openfreemap.org/planet"
@@ -1173,7 +1253,7 @@
 		</button>
 	{/if}
 
-	{#if hover}
+	{#if hover && !(hover.kind === 'street' && hover.props.g === params.street)}
 		<div
 			class="pointer-events-none absolute z-20 rounded-md bg-white/95 px-2.5 py-2 text-xs text-gray-700 shadow-md ring-1 ring-black/5"
 			style="left: {tooltipLeft}px; top: {tooltipTop}px; width: {TOOLTIP_WIDTH}px"
@@ -1227,9 +1307,25 @@
 			{/if}
 			{#if hover.kind !== 'zone'}
 				<div class="mt-1.5 border-t border-gray-100 pt-1 text-[10px] text-gray-400">
+					{#if hover.kind === 'street'}Clic&nbsp;: détail ·{/if}
 					{isCoarse.current ? 'Appui long' : 'Clic droit'}&nbsp;: photo de la rue
 				</div>
 			{/if}
+		</div>
+	{/if}
+
+	{#if selectedStreet}
+		<div
+			class="absolute inset-x-2 bottom-2 z-20 max-h-[calc(100%-1rem)] overflow-y-auto rounded-lg md:inset-x-auto md:right-3 md:bottom-10 md:max-h-[calc(100%-3.5rem)] md:w-80"
+		>
+			<PublicSpaceStreetDetail
+				street={selectedStreet}
+				shareZone30={params.shareZone30}
+				{chausseeOnly}
+				communeName={selectedCommune}
+				onClose={closeSelectedStreet}
+				onOpenMenu={openMenuForSelected}
+			/>
 		</div>
 	{/if}
 

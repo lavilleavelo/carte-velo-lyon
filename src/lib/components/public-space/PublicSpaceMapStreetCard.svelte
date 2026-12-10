@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PublicSpaceSymbol from './PublicSpaceSymbol.svelte';
+	import { publicSpaceStreetBands } from './streetBands';
 	import {
 		PUBLIC_SPACE_COLORS,
 		PUBLIC_SPACE_ESTIMATED,
@@ -17,11 +18,13 @@
 		shareZone30,
 		chausseeOnly,
 		width,
+		showName = true,
 	}: {
 		street: PublicSpaceStreetProps;
 		shareZone30: boolean;
 		chausseeOnly: boolean;
 		width: number;
+		showName?: boolean;
 	} = $props();
 
 	const LABEL_MIN_PX = 26;
@@ -50,33 +53,7 @@
 	const fmt = (m: number) => widthFormatter.format(m);
 	const pctFormatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
 
-	type Band = { key: PublicSpaceLegendKey; m: number; car: boolean };
-
-	const bands = $derived.by((): Band[] => {
-		const s = street;
-		const list: Band[] = [{ key: 'pieton', m: s.l, car: false }];
-		if (s.z === PUBLIC_SPACE_ZCA.airePietonne) {
-			list.push({ key: 'pieton', m: s.w, car: false });
-		} else if (s.z === PUBLIC_SPACE_ZCA.rencontre) {
-			list.push({ key: 'rencontre', m: s.w, car: false });
-		} else {
-			const bus = Math.min(s.b, s.c);
-			const shared =
-				shareZone30 && s.z === PUBLIC_SPACE_ZCA.zone30 && !s.cy
-					? (s.c - bus) * ZONE30_BIKE_SHARE
-					: 0;
-			const parking = Math.max(0, s.w - s.c) / 2;
-			list.push(
-				{ key: 'stationnement', m: parking, car: true },
-				{ key: 'circulee', m: s.c - bus - shared, car: true },
-				{ key: 'veloPartage', m: shared, car: false },
-				{ key: 'bus', m: bus, car: false },
-				{ key: 'stationnement', m: parking, car: true },
-			);
-		}
-		list.push({ key: 'pieton', m: s.r, car: false });
-		return list.filter((band) => band.m > 0.05);
-	});
+	const bands = $derived(publicSpaceStreetBands(street, shareZone30));
 
 	const total = $derived(street.l + street.w + street.r);
 	const carM = $derived(bands.reduce((sum, band) => sum + (band.car ? band.m : 0), 0));
@@ -105,7 +82,9 @@
 	});
 </script>
 
-<div class="font-semibold text-gray-900">{street.n ?? 'Voie sans nom'}</div>
+{#if showName}
+	<div class="font-semibold text-gray-900">{street.n ?? 'Voie sans nom'}</div>
+{/if}
 {#if excludedLabel}
 	<div class="text-[11px] text-gray-500">{excludedLabel}</div>
 {:else if street.w <= 0}

@@ -39,6 +39,7 @@ export const publicSpaceParamsSchema = type({
 	offStreet: type('boolean').default(() => PUBLIC_SPACE_DEFAULT_OPTIONS.includeOffStreet),
 	clip: type('boolean').default(() => false),
 	zone: type('string').default(() => ''),
+	street: type('number >= 0').default(() => 0),
 	hidden: type('string[]').default(() => []),
 	opacity: type('0 <= number <= 1').default(() => PUBLIC_SPACE_DEFAULT_OPACITY),
 	method: type('boolean').default(() => false),
