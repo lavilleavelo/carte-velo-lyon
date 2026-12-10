@@ -488,16 +488,19 @@ const STREET_TYPE_MAP = {
 	CO: 'Cours',
 	CRS: 'Cours',
 	COURS: 'Cours',
+	RO: 'Route',
 	RTE: 'Route',
 	ROUTE: 'Route',
 	SQ: 'Square',
 	SQUARE: 'Square',
-	RO: 'Rond-point',
 	RP: 'Rond-point',
 	RDPT: 'Rond-point',
+	'ROND-POINT': 'Rond-point',
+	'ROND POINT': 'Rond-point',
 	ROCADE: 'Rocade',
 	PT: 'Pont',
 	PONT: 'Pont',
+	TUNNEL: 'Tunnel',
 	CHAUSSEE: 'Chaussée',
 	VO: 'Voie',
 	VOIE: 'Voie',
@@ -509,10 +512,14 @@ const STREET_TYPE_MAP = {
 	MONTEE: 'Montée',
 	VC: 'Voie Communale',
 	GR: 'Grande Rue',
+	'GRANDE RUE': 'Grande Rue',
+	'PETITE RUE': 'Petite Rue',
 	TR: 'Traverse',
 	TRAVERSE: 'Traverse',
 	VLA: 'Villa',
 	VILLA: 'Villa',
+	PROMENADE: 'Promenade',
+	ESPLANADE: 'Esplanade',
 };
 
 const LOWERCASE_PARTICLES = new Set([
@@ -532,88 +539,259 @@ const LOWERCASE_PARTICLES = new Set([
 	'sous',
 	'en',
 	'lès',
-	'sainte', // last is a stretch but rarely matters here
 ]);
+
+const ROMAN_NUMERAL = /^(?=[ivx]{2,}$)x{0,3}(ix|iv|v?i{0,3})$/;
+
+function stripDiacritics(s) {
+	return s.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function typeKeyOf(words) {
+	return stripDiacritics(words.join(' ')).toUpperCase().replace(/[.,]/g, '');
+}
 
 function titleCaseFr(s) {
 	const lower = s.toLowerCase();
 	return lower.replace(/[\p{L}]+/gu, (word, offset) => {
-		if (offset > 0 && LOWERCASE_PARTICLES.has(word)) return word;
+		if (offset > 0 && (LOWERCASE_PARTICLES.has(word) || /\d/.test(lower[offset - 1]))) return word;
+		if (ROMAN_NUMERAL.test(word)) return word.toUpperCase();
+		if (word === 'st') return 'Saint';
+		if (word === 'ste') return 'Sainte';
 		return word.charAt(0).toUpperCase() + word.slice(1);
 	});
 }
 
-function cleanAddress(raw) {
-	if (raw == null) return '';
-	let s = String(raw).replace(/\s+/g, ' ').trim();
-	if (!s) {
-		return '';
+function isParticleWord(w) {
+	return LOWERCASE_PARTICLES.has(w.toLowerCase().replace(/['’]$/, ''));
+}
+
+function matchLeadingType(words) {
+	for (const n of [2, 1]) {
+		if (words.length < n) continue;
+		const expanded = STREET_TYPE_MAP[typeKeyOf(words.slice(0, n))];
+		if (expanded) return { type: expanded, rest: words.slice(n) };
 	}
+	return null;
+}
+
+function parseAddress(raw, year) {
+	const empty = {
+		number: '',
+		type: '',
+		particles: '',
+		name: '',
+		truncated: false,
+		inverted: false,
+	};
+	if (raw == null) return empty;
+	const rawStr = String(raw);
+	let s = rawStr
+		.replace(/\s+/g, ' ')
+		.replace(/’/g, "'")
+		.replace(/\b([dl])'(?=\p{L})/giu, "$1' ")
+		.trim();
 
 	// Strip BAAC placeholder punctuation prefix (e.g. "., Antonin Perrin (R")
 	s = s.replace(/^[.,\s]+/, '').trim();
-	if (!s) return '';
+	s = s.replace(/\s+-\s+.*$/, '').trim();
+	if (!s) return empty;
+
+	let truncated = year <= 2018 && rawStr.length >= 24;
 
 	// Optional leading street number with bis/ter (pre-2019 format "01, Name")
-	let numberPrefix = '';
-	const numMatch = s.match(/^(\d[\dA-Za-z]*(?:\s+(?:Bis|Ter|B|T))?)\s*,\s*/i);
+	let number = '';
+	const numMatch = s.match(/^(\d+\s*(?:bis|ter|quater|[a-z])?)\s*,\s*/i);
 	if (numMatch) {
-		numberPrefix = numMatch[1];
+		number = numMatch[1];
 		s = s.slice(numMatch[0].length);
+	} else {
+		const m = s.match(/^(\d+\s?(?:bis|ter|quater|[a-z])?)\s+(.*)$/i);
+		if (m && matchLeadingType(m[2].split(' '))) {
+			number = m[1];
+			s = m[2];
+		}
 	}
 
 	// Inverted form: "NAME (TYPE PARTICLES)".  Several variants in the wild:
 	//   - close paren may be missing ("Antonin Perrin (R")
 	//   - multiple parens ("Forts (des) (Mo)")
 	//   - parens with only particles ("Etats Unis (des)")
-	// Walk all parens right-to-left and use the first one whose head matches a
-	// known street type.  Drop particle-only parens silently.
-	let typeWord = '';
+	let type = '';
 	let particles = '';
-	const parenRegex = /\s*\(([^)]*)\)?/g;
-	const matches = [...s.matchAll(parenRegex)];
-	if (matches.length > 0) {
-		for (let i = matches.length - 1; i >= 0; i--) {
-			const m = matches[i];
-			const insideWords = m[1].trim().split(/\s+/).filter(Boolean);
-			const typeKey = (insideWords[0] || '').toUpperCase().replace(/[.,]/g, '');
-			const expanded = STREET_TYPE_MAP[typeKey];
-			if (expanded) {
-				typeWord = expanded;
-				particles = insideWords.slice(1).join(' ');
-				s = s.replace(parenRegex, ' ').replace(/\s+/g, ' ').trim();
-				break;
-			}
-		}
-		if (!typeWord) {
-			// All parens are particle-only or unknown: strip them entirely so we
-			// don't surface "(des)" or "(d')" in the rendered popup.
-			const isParticle = (w) => {
-				const stripped = w.toLowerCase().replace(/['']$/, '');
-				return LOWERCASE_PARTICLES.has(stripped);
-			};
-			const allParticles = matches.every((m) =>
-				m[1].trim().split(/\s+/).filter(Boolean).every(isParticle),
-			);
-			if (allParticles) {
-				s = s.replace(parenRegex, ' ').replace(/\s+/g, ' ').trim();
-			}
+	let given = '';
+	let inverted = false;
+	for (const m of s.matchAll(/\(([^)]*)(\)?)/g)) {
+		const words = m[1].trim().split(/\s+/).filter(Boolean);
+		const closed = m[2] === ')';
+		if (!closed) truncated = true;
+		if (words.length === 0) continue;
+		const key = typeKeyOf(words.slice(0, 1));
+		const expanded = STREET_TYPE_MAP[key];
+		const trusted = closed || (key.length >= 2 && key !== 'RU');
+		if (expanded && trusted && words.slice(1).every(isParticleWord)) {
+			type = expanded;
+			if (words.length > 1) particles = words.slice(1).join(' ').toLowerCase();
+		} else if (words.every(isParticleWord)) {
+			particles = words.join(' ').toLowerCase();
+			inverted = true;
+		} else if (closed && !expanded && words.every((w) => /^\p{L}{3,}$/u.test(w))) {
+			given = words.join(' ');
 		}
 	}
+	s = s
+		.replace(/\([^)]*\)?/g, ' ')
+		.replace(/\s+/g, ' ')
+		.replace(/[.,\s]+$/, '')
+		.trim();
 
-	// Prefix form: "BD PERIPHERIQUE" → "Boulevard PERIPHERIQUE"
-	if (!typeWord) {
-		const words = s.split(/\s+/);
-		const headKey = (words[0] || '').toUpperCase().replace(/[.,]/g, '');
-		const expanded = STREET_TYPE_MAP[headKey];
+	let words = s.split(' ').filter(Boolean);
+	const leading = matchLeadingType(words);
+	if (leading && (!type || leading.type === type)) {
+		type = leading.type;
+		words = leading.rest;
+	} else if (!type && words.length > 1 && s === s.toUpperCase()) {
+		const last = words[words.length - 1];
+		const expanded = last.length <= 3 ? STREET_TYPE_MAP[typeKeyOf([last])] : undefined;
 		if (expanded) {
-			typeWord = expanded;
-			s = words.slice(1).join(' ');
+			type = expanded;
+			words = words.slice(0, -1);
 		}
 	}
 
-	const parts = [numberPrefix, typeWord, particles, s].filter(Boolean);
-	return titleCaseFr(parts.join(' '));
+	const roadNumber = words.join(' ').match(/^(?:r\.?d\.?|d|d[ée]partementale)\s*(\d+)\b/i);
+	if (roadNumber && (!type || type === 'Route')) return { ...empty, name: `D${roadNumber[1]}` };
+
+	if (!particles) {
+		const run = [];
+		while (words.length > 1 && isParticleWord(words[0])) run.push(words.shift());
+		particles = run.join(' ');
+		if (particles === particles.toUpperCase()) particles = particles.toLowerCase();
+	}
+
+	let name = [given, ...words].filter(Boolean).join(' ');
+	if (name === name.toUpperCase() || name === name.toLowerCase()) name = titleCaseFr(name);
+	else name = name.charAt(0).toUpperCase() + name.slice(1);
+
+	return {
+		number: number.replace(/\s+/g, ' '),
+		type,
+		particles,
+		name,
+		truncated,
+		inverted,
+	};
+}
+
+function joinStreet({ type, particles, name, inverted }) {
+	const parts = type || !inverted ? [type, particles, name] : [name];
+	const s = parts
+		.filter(Boolean)
+		.join(' ')
+		.replace(/\b([dl])'\s+/gi, "$1'");
+	return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function streetKey(s) {
+	return stripDiacritics(s)
+		.toLowerCase()
+		.replace(/[-'.]/g, ' ')
+		.replace(/\bst\b/g, 'saint')
+		.replace(/\bste\b/g, 'sainte')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+function cityOf(communeName) {
+	return communeName.replace(/ \d+er? Arrondissement$/, '');
+}
+
+function distanceMeters(a, b) {
+	const rad = Math.PI / 180;
+	const x = (b[0] - a[0]) * rad * Math.cos(((a[1] + b[1]) / 2) * rad);
+	const y = (b[1] - a[1]) * rad;
+	return Math.sqrt(x * x + y * y) * 6371000;
+}
+
+const TYPE_MATCH_MAX_METERS = 300;
+
+function canonicalizeStreets(entries) {
+	const byCity = new Map();
+	for (const e of entries) {
+		e.core = streetKey(e.name) || streetKey(e.type);
+		e.typeKey = streetKey(e.type);
+		const list = byCity.get(e.city) ?? [];
+		list.push(e);
+		byCity.set(e.city, list);
+	}
+
+	for (const list of byCity.values()) {
+		const fullCores = new Set(list.filter((e) => !e.truncated).map((e) => e.core));
+		for (const e of list) {
+			if (!e.truncated || fullCores.has(e.core) || e.core.length < 8) continue;
+			const matches = [...fullCores].filter((c) => c.startsWith(e.core));
+			if (matches.length === 1) e.core = matches[0];
+		}
+
+		const byCore = new Map();
+		for (const e of list) {
+			const group = byCore.get(e.core) ?? [];
+			group.push(e);
+			byCore.set(e.core, group);
+		}
+
+		for (const group of byCore.values()) {
+			const typed = group.filter((e) => e.typeKey);
+			const typeKeys = new Set(typed.map((e) => e.typeKey));
+			for (const e of group) {
+				if (e.typeKey || typed.length === 0) continue;
+				if (typeKeys.size === 1) {
+					e.typeKey = typed[0].typeKey;
+					continue;
+				}
+				let best = null;
+				let bestDistance = TYPE_MATCH_MAX_METERS;
+				for (const t of typed) {
+					const d = distanceMeters(e.coords, t.coords);
+					if (d <= bestDistance) {
+						best = t;
+						bestDistance = d;
+					}
+				}
+				if (best) e.typeKey = best.typeKey;
+			}
+
+			const byType = new Map();
+			for (const e of group) {
+				const sub = byType.get(e.typeKey) ?? [];
+				sub.push(e);
+				byType.set(e.typeKey, sub);
+			}
+			for (const [typeKey, sub] of byType) {
+				const labels = new Map();
+				for (const e of sub) {
+					if (streetKey(e.type) !== typeKey || streetKey(e.name) !== e.core) continue;
+					const label = joinStreet(e);
+					const score = labels.get(label) ?? { modern: 0, count: 0 };
+					score.count += 1;
+					if (e.year >= 2022) score.modern += 1;
+					labels.set(label, score);
+				}
+				const ranked = [...labels.entries()].sort(
+					(a, b) =>
+						b[1].modern - a[1].modern || b[1].count - a[1].count || a[0].localeCompare(b[0]),
+				);
+				const rue = ranked.length ? ranked[0][0] : joinStreet(sub[0]);
+				for (const e of sub) e.rue = rue;
+			}
+		}
+	}
+
+	const out = new Map();
+	for (const e of entries) {
+		out.set(e.id, { rue: e.rue, adresse: [e.number, e.rue].filter(Boolean).join(' ') });
+	}
+	return out;
 }
 
 function ageFromYear(an_nais, accidentYear) {
@@ -702,6 +880,7 @@ async function main() {
 	const inseeSet = new Set(inseeToName.keys());
 
 	const features = [];
+	const streetEntries = [];
 	let totalAccidents = 0;
 
 	for (const year of YEARS) {
@@ -781,9 +960,15 @@ async function main() {
 			const tally = tallyGravity(accUsagers);
 			const collision = deriveCollision(accVehicles, accUsagers);
 			const isoDateStr = isoDate(caract.year, caract.mois, caract.jour);
-			const adresse = cleanAddress(caract.adr);
 			const communeName = inseeToName.get(caract.com) || caract.com;
 			const idAccident = Number(numAcc);
+			streetEntries.push({
+				id: idAccident,
+				city: cityOf(communeName),
+				coords,
+				year,
+				...parseAddress(caract.adr, year),
+			});
 
 			const intCode = Number(caract.int);
 			const intersectionLabel = INT[intCode] || '';
@@ -824,7 +1009,8 @@ async function main() {
 						properties: {
 							id_accident: idAccident,
 							an: caract.year,
-							adresse,
+							adresse: '',
+							rue: '',
 							annee: isoDateStr,
 							libelle_commune: communeName,
 							victime_type: 'Vélo',
@@ -882,7 +1068,8 @@ async function main() {
 					properties: {
 						id_accident: idAccident,
 						an: caract.year,
-						adresse,
+						adresse: '',
+						rue: '',
 						annee: isoDateStr,
 						libelle_commune: communeName,
 						victime_type: 'Piéton',
@@ -914,6 +1101,9 @@ async function main() {
 			`[${year}] ${yearCount} bicycle accident(s) in perimeter, ${features.length} feature(s) cumulated`,
 		);
 	}
+
+	const streets = canonicalizeStreets(streetEntries);
+	for (const f of features) Object.assign(f.properties, streets.get(f.properties.id_accident));
 
 	const fc = { type: 'FeatureCollection', features };
 	await writeFile(OUT_PATH, JSON.stringify(fc));
