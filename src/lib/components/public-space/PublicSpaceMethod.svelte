@@ -15,6 +15,7 @@
 		CAR_SPACE_AREA,
 		FAST_ROAD_SPEED,
 		NARROW_SIDEWALK_WIDTH,
+		PUBLIC_SPACE_DEFAULT_OPTIONS,
 		PUBLIC_SPACE_LABELS,
 		TRAM_TRACK_WIDTH,
 		ZONE30_BIKE_SHARE,
@@ -35,8 +36,11 @@
 		open: boolean;
 	} = $props();
 
-	const DEFAULT_OPTIONS: PublicSpaceOptions = { denominator: 'voirie', shareZone30: false };
-	const CHAUSSEE_OPTIONS: PublicSpaceOptions = { denominator: 'chaussee', shareZone30: false };
+	const DEFAULT_OPTIONS: PublicSpaceOptions = PUBLIC_SPACE_DEFAULT_OPTIONS;
+	const CHAUSSEE_OPTIONS: PublicSpaceOptions = {
+		...PUBLIC_SPACE_DEFAULT_OPTIONS,
+		denominator: 'chaussee',
+	};
 
 	const TABS = [
 		{ id: 'bref', label: 'En bref' },
@@ -95,7 +99,7 @@
 		},
 		{
 			key: 'parkingHorsVoirie',
-			text: 'Les parkings de surface cartographiés dans OpenStreetMap (commerces, résidences, parcs relais), sans les parkings souterrains ou en ouvrage. Ils sont affichés à part et comptés seulement si l’option est cochée.',
+			text: 'Les parkings de surface cartographiés dans OpenStreetMap (commerces, résidences, parcs relais), sans les parkings souterrains ou en ouvrage. Ils sont comptés par défaut ; décocher l’option les retire du calcul.',
 		},
 		{
 			key: 'sejour',
@@ -110,11 +114,11 @@
 		},
 		{
 			name: 'Zone 30',
-			text: `Dans les rues en zone 30 sans piste ni bande cyclable, les vélos roulent sur la chaussée avec les voitures. Par défaut, cette chaussée est comptée entièrement pour la voiture ; l’option en attribue ${integer.format(ZONE30_BIKE_SHARE * 100)} % au vélo. Ce taux est une convention. Une rue est considérée comme équipée quand une piste ou une bande la longe sur au moins la moitié de sa longueur.`,
+			text: `Dans les rues en zone 30 sans piste ni bande cyclable, les vélos roulent sur la chaussée avec les voitures. Par défaut, ${integer.format(ZONE30_BIKE_SHARE * 100)} % de cette chaussée est attribuée au vélo ; décocher l’option la compte entièrement pour la voiture. Ce taux est une convention. Une rue est considérée comme équipée quand une piste ou une bande la longe sur au moins la moitié de sa longueur.`,
 		},
 		{
 			name: 'Parkings hors voirie',
-			text: 'Ils ne font pas partie de la rue et leur relevé est incomplet. Ils restent à part tant que l’option n’est pas cochée.',
+			text: 'Ils ne font pas partie de la rue et leur relevé est incomplet. Ils sont comptés par défaut ; décocher l’option les laisse à part.',
 		},
 	];
 </script>
@@ -187,8 +191,8 @@
 								3. Comparer
 							</div>
 							<p class="mt-1">
-								La part d’un usage est sa surface divisée par celle de la rue entière, de façade à
-								façade.
+								La part d’un usage est sa surface divisée par le total&nbsp;: les rues, de façade à
+								façade, et les parkings hors voirie.
 							</p>
 						</li>
 					</ol>
@@ -199,12 +203,12 @@
 						{@render heading('Le chiffre de 75 % pour la voiture')}
 						<p class="mt-1">
 							On lit souvent que 75&nbsp;% de la voirie est dédiée à la voiture. Ici, {where}, elle
-							occupe
-							<strong>{percent(carStreet)}&nbsp;%</strong> de la rue quand on compte tout l’espace
-							entre les façades, trottoirs compris, et
-							<strong>{percent(carRoadway)}&nbsp;%</strong> quand on ne compte que la chaussée. Les deux
-							calculs sont justes. La page affiche le premier&nbsp;; l’option «&nbsp;Chaussée seulement&nbsp;»
-							donne le second.
+							occupe <strong>{percent(carStreet)}&nbsp;%</strong> de l’espace quand on compte les
+							rues entières, trottoirs compris, et <strong>{percent(carRoadway)}&nbsp;%</strong>
+							quand on retire les trottoirs. Les deux calculs sont justes. La page affiche le premier&nbsp;;
+							l’option «&nbsp;Chaussée seulement&nbsp;» donne le second. Dans les deux cas, les parkings
+							hors voirie sont comptés et {integer.format(ZONE30_BIKE_SHARE * 100)}&nbsp;% de la
+							chaussée des zones 30 sans piste ni bande cyclable va au vélo.
 						</p>
 					</div>
 

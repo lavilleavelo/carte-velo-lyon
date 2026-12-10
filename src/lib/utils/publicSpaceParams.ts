@@ -1,7 +1,7 @@
 import { type } from 'arktype';
 import type { useSearchParams } from 'runed/kit';
 import { MAP_STYLE_IDS } from '$lib/utils/mapStyleToggle.svelte';
-import type { PublicSpaceLegendKey } from '$lib/utils/publicSpace';
+import { PUBLIC_SPACE_DEFAULT_OPTIONS, type PublicSpaceLegendKey } from '$lib/utils/publicSpace';
 
 export const PUBLIC_SPACE_MAP_KEYS = [
 	'circulee',
@@ -32,9 +32,11 @@ export const PUBLIC_SPACE_MAX_CONVERT = 50;
 export const PUBLIC_SPACE_DEFAULT_OPACITY = 0.85;
 
 export const publicSpaceParamsSchema = type({
-	denominator: type.enumerated('voirie', 'chaussee').default(() => 'voirie'),
-	shareZone30: type('boolean').default(() => false),
-	offStreet: type('boolean').default(() => false),
+	denominator: type
+		.enumerated('voirie', 'chaussee')
+		.default(() => PUBLIC_SPACE_DEFAULT_OPTIONS.denominator),
+	shareZone30: type('boolean').default(() => PUBLIC_SPACE_DEFAULT_OPTIONS.shareZone30),
+	offStreet: type('boolean').default(() => PUBLIC_SPACE_DEFAULT_OPTIONS.includeOffStreet),
 	clip: type('boolean').default(() => false),
 	zone: type('string').default(() => ''),
 	hidden: type('string[]').default(() => []),

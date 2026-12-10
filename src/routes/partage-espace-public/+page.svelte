@@ -30,7 +30,9 @@
 	import { LYON_ARRONDISSEMENT_INSEE } from '$lib/config/lyon';
 	import {
 		PUBLIC_SPACE_CAR_LABEL,
+		PUBLIC_SPACE_DEFAULT_OPTIONS,
 		publicSpaceShares,
+		ZONE30_BIKE_SHARE,
 		type PublicSpaceDenominator,
 		type PublicSpaceOptions,
 		type PublicSpaceSegment,
@@ -48,7 +50,7 @@
 	if (!browser) params.update(validateSearchParams(page.url, publicSpaceParamsSchema).data);
 
 	function headlineFigures(zone: PublicSpaceZone, denominator: PublicSpaceDenominator) {
-		const shares = publicSpaceShares(zone, { denominator, shareZone30: false });
+		const shares = publicSpaceShares(zone, { ...PUBLIC_SPACE_DEFAULT_OPTIONS, denominator });
 		const pct = (...keys: PublicSpaceSegment[]) =>
 			Math.round(
 				shares.segments
@@ -57,8 +59,7 @@
 			);
 		return {
 			car: pct('circulee', 'stationnement', 'parkingHorsVoirie'),
-			circulee: pct('circulee'),
-			stationnement: pct('stationnement'),
+			parking: pct('stationnement', 'parkingHorsVoirie'),
 			pieton: pct('pieton'),
 			velo: pct('velo', 'veloPartage'),
 			bus: pct('bus'),
@@ -294,21 +295,23 @@
 		<div class="max-w-3xl space-y-3">
 			<p class="text-lg leading-relaxed text-gray-800">
 				La voiture occupe <strong class="text-brand-navy">{street.car}&nbsp;%</strong> de l'espace
-				des rues de la Métropole de Lyon&nbsp;: {street.car - street.stationnement}&nbsp;% pour
-				circuler et {street.stationnement}&nbsp;% pour stationner. Les piétons en ont {street.pieton}&nbsp;%,
-				les vélos {street.velo}&nbsp;%, les bus et les trams {street.bus}&nbsp;%.
+				des rues et des parkings de surface de la Métropole de Lyon&nbsp;: {street.car -
+					street.parking}&nbsp;% pour circuler et {street.parking}&nbsp;% pour stationner. Les
+				piétons en ont {street.pieton}&nbsp;%, les vélos {street.velo}&nbsp;%, les bus et les trams {street.bus}&nbsp;%.
+				Dans la ville de Lyon, la voiture occupe
+				<strong class="text-brand-navy">{lyonStreet.car}&nbsp;%</strong>
+				de cet espace et les piétons {lyonStreet.pieton}&nbsp;%.
 			</p>
 			<p class="leading-relaxed text-gray-700">
-				Ces parts sont des surfaces au sol, mesurées d'une façade à l'autre, trottoirs compris. Dans
-				la ville de Lyon, la voiture occupe <strong class="text-brand-navy"
-					>{lyonStreet.car}&nbsp;%</strong
-				>
-				de la rue et les piétons {lyonStreet.pieton}&nbsp;%.
+				Ces parts sont des surfaces au sol&nbsp;: les rues, mesurées d'une façade à l'autre,
+				trottoirs compris, et les parkings de surface hors voirie. Dans les zones 30 sans piste ni
+				bande cyclable, {Math.round(ZONE30_BIKE_SHARE * 100)}&nbsp;% de la chaussée est attribuée au
+				vélo. Les options de calcul permettent de retirer les parkings et ce partage en zone 30.
 			</p>
 			<p class="border-l-4 border-amber-300 pl-3 leading-relaxed text-gray-700">
-				On lit souvent que 75&nbsp;% de la voirie est dédiée à la voiture. En ne comptant que la
-				chaussée, sans les trottoirs, la voiture en occupe
-				<strong class="text-brand-navy">{roadway.car}&nbsp;%</strong> dans la Métropole et
+				On lit souvent que 75&nbsp;% de la voirie est dédiée à la voiture. En retirant les trottoirs
+				du calcul, la voiture occupe <strong class="text-brand-navy">{roadway.car}&nbsp;%</strong>
+				de l'espace dans la Métropole et
 				<strong class="text-brand-navy">{lyonRoadway.car}&nbsp;%</strong> à Lyon.
 			</p>
 		</div>

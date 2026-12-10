@@ -176,6 +176,7 @@
 
 	const headline = $derived.by(() => {
 		if (!hasData) return null;
+		const withOffStreet = segmentKeys.includes('parkingHorsVoirie');
 		const shown = groups.filter((group) => group.pct !== null);
 		const lead =
 			shown.find((group) => group.id === 'car') ??
@@ -188,8 +189,12 @@
 			scope: filtered
 				? "de l'espace affiché"
 				: options.denominator === 'voirie'
-					? "de l'espace entre les façades"
-					: 'de la chaussée, sans les trottoirs',
+					? withOffStreet
+						? 'des rues et des parkings'
+						: "de l'espace entre les façades"
+					: withOffStreet
+						? 'de la chaussée et des parkings'
+						: 'de la chaussée, sans les trottoirs',
 		};
 	});
 

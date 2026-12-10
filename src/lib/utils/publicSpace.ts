@@ -124,6 +124,12 @@ export interface PublicSpaceOptions {
 	hidden?: readonly string[];
 }
 
+export const PUBLIC_SPACE_DEFAULT_OPTIONS = {
+	denominator: 'voirie',
+	shareZone30: true,
+	includeOffStreet: true,
+} as const satisfies PublicSpaceOptions;
+
 export interface PublicSpaceShare {
 	key: PublicSpaceSegment;
 	m2: number;
