@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 
 export const AUTO_3D_LAYER_IDS = ['batiments-3d', 'arbres'] as const;
 
-const PITCH_THRESHOLD = 10;
+export const AUTO_3D_PITCH_THRESHOLD = 10;
 
 export function watchPitchForAuto3D(opts: {
 	pitch: () => number;
@@ -15,7 +15,7 @@ export function watchPitchForAuto3D(opts: {
 	let autoApplied: string[] = [];
 
 	$effect(() => {
-		const pitched = opts.pitch() >= PITCH_THRESHOLD;
+		const pitched = opts.pitch() >= AUTO_3D_PITCH_THRESHOLD;
 		untrack(() => {
 			if (pitched && !wasPitched) {
 				wasPitched = true;
