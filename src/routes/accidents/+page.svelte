@@ -47,8 +47,10 @@
 		VICTIM_VEHICLES,
 		COLLISION_TYPES,
 		AGE_BUCKETS,
+		arrondissementOf,
+		cityOf,
 		emptyBreakdown,
-		normalizeStreet,
+		streetIdOf,
 		totalForBreakdown,
 		type AccidentProps,
 		type Breakdown,
@@ -187,8 +189,12 @@
 	const communesAll = $derived(communeSet.size === 0);
 	const communesNone = $derived(communeSet.size === 1 && communeSet.has(COMMUNES_NONE));
 
-	const streetKeySet = $derived(new Set(streetsParam.current.map((s) => normalizeStreet(s))));
-	const streetsActive = $derived(streetKeySet.size > 0);
+	const streetSet = $derived(new Set(streetsParam.current));
+	const streetsActive = $derived(streetSet.size > 0);
+
+	function matchesStreet(p: AccidentProps): boolean {
+		return !streetsActive || streetSet.has(streetIdOf(p)) || streetSet.has(p.rue);
+	}
 
 	const gravityActive = $derived.by(() => {
 		const def = new Set(DEFAULT_GRAVITIES);
@@ -235,7 +241,7 @@
 			if (!collisionSet.has(p.collision_type)) return false;
 			if (communesNone) return false;
 			if (!communesAll && !communeSet.has(p.libelle_commune)) return false;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) return false;
+			if (!matchesStreet(p)) return false;
 			return true;
 		}),
 	);
@@ -272,7 +278,7 @@
 			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) continue;
+			if (!matchesStreet(p)) continue;
 			let b = m.get(p.collision_type);
 			if (!b) {
 				b = emptyBreakdown();
@@ -290,7 +296,7 @@
 			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) continue;
+			if (!matchesStreet(p)) continue;
 			let b = m.get(p.victim_vehicle);
 			if (!b) {
 				b = emptyBreakdown();
@@ -309,7 +315,7 @@
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) continue;
+			if (!matchesStreet(p)) continue;
 			m.set(p.gravite, (m.get(p.gravite) ?? 0) + 1);
 		}
 		return m;
@@ -322,7 +328,7 @@
 			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) continue;
+			if (!matchesStreet(p)) continue;
 			let b = m.get(p.libelle_commune);
 			if (!b) {
 				b = emptyBreakdown();
@@ -334,11 +340,7 @@
 	});
 
 	const streetEntries = $derived.by(() => {
-		type Bucket = {
-			key: string;
-			variants: Map<string, number>;
-			breakdown: Breakdown;
-		};
+		type Bucket = { rue: string; city: string; arrondissements: Set<string>; breakdown: Breakdown };
 		const m = new Map<string, Bucket>();
 		for (const f of allFeatures) {
 			const p = f.properties;
@@ -348,25 +350,34 @@
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (communesNone) continue;
 			if (!communesAll && !communeSet.has(p.libelle_commune)) continue;
-			const adr = (p.adresse || '').trim();
-			if (!adr) continue;
-			const key = normalizeStreet(adr);
-			let b = m.get(key);
+			if (!p.rue) continue;
+			const id = streetIdOf(p);
+			let b = m.get(id);
 			if (!b) {
-				b = { key, variants: new Map(), breakdown: emptyBreakdown() };
-				m.set(key, b);
+				b = {
+					rue: p.rue,
+					city: cityOf(p.libelle_commune),
+					arrondissements: new Set(),
+					breakdown: emptyBreakdown(),
+				};
+				m.set(id, b);
 			}
-			b.variants.set(adr, (b.variants.get(adr) ?? 0) + 1);
+			const arrondissement = arrondissementOf(p.libelle_commune);
+			if (arrondissement) b.arrondissements.add(arrondissement);
 			b.breakdown[p.gravite as GravityKey] += 1;
 		}
-		const out: { canonical: string; key: string; breakdown: Breakdown; total: number }[] = [];
-		for (const b of m.values()) {
-			const canonical = [...b.variants.entries()].sort((a, b2) => b2[1] - a[1])[0][0];
+		const out: { id: string; rue: string; commune: string; breakdown: Breakdown; total: number }[] =
+			[];
+		for (const [id, b] of m) {
 			const total = totalForBreakdown(b.breakdown, gravitySet);
 			if (total === 0) continue;
-			out.push({ canonical, key: b.key, breakdown: b.breakdown, total });
+			const arrondissements = [...b.arrondissements].sort(
+				(x, y) => Number.parseInt(x, 10) - Number.parseInt(y, 10),
+			);
+			const commune = arrondissements.length ? `${b.city} ${arrondissements.join(', ')}` : b.city;
+			out.push({ id, rue: b.rue, commune, breakdown: b.breakdown, total });
 		}
-		out.sort((a, b) => b.total - a.total);
+		out.sort((a, b) => b.total - a.total || a.rue.localeCompare(b.rue, 'fr'));
 		return out;
 	});
 
@@ -379,7 +390,7 @@
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
-			if (streetsActive && !streetKeySet.has(normalizeStreet(p.adresse))) continue;
+			if (!matchesStreet(p)) continue;
 			const b = m.get(p.an);
 			if (b) b[p.gravite as GravityKey] += 1;
 		}
@@ -1152,7 +1163,7 @@
 				{/snippet}
 				<StreetFilter
 					entries={streetEntries}
-					selected={new Set(params.streets)}
+					selected={streetSet}
 					{gravitySet}
 					bind:search={streetSearch}
 					onToggle={toggleStreet}

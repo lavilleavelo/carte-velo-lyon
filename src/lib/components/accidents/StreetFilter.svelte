@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Checkbox } from '$lib/components/ui/checkbox';
-	import { GRAVITIES, type Breakdown } from './types';
+	import { GRAVITIES, normalizeSearch, type Breakdown } from './types';
 
 	let {
 		entries,
@@ -12,12 +12,12 @@
 		onClear,
 		limit = 20,
 	}: {
-		entries: { canonical: string; key: string; breakdown: Breakdown; total: number }[];
-		selected: Set<string>; // canonical street names
+		entries: { id: string; rue: string; commune: string; breakdown: Breakdown; total: number }[];
+		selected: Set<string>;
 		gravitySet: Set<string>;
 		search?: string;
-		onToggle: (canonical: string) => void;
-		onSolo: (canonical: string) => void;
+		onToggle: (id: string) => void;
+		onSolo: (id: string) => void;
 		onClear: () => void;
 		limit?: number;
 	} = $props();
@@ -25,9 +25,9 @@
 	const numFmt = new Intl.NumberFormat('fr-FR');
 
 	const visibleEntries = $derived(() => {
-		const q = search.toLowerCase().trim();
+		const q = normalizeSearch(search);
 		const filtered = q
-			? entries.filter((e) => e.key.includes(q) || e.canonical.toLowerCase().includes(q))
+			? entries.filter((e) => normalizeSearch(`${e.rue} ${e.commune}`).includes(q))
 			: entries;
 		return filtered.slice(0, limit);
 	});
@@ -36,30 +36,31 @@
 <input
 	type="text"
 	bind:value={search}
-	placeholder="Rechercher une rue…"
+	placeholder="Rechercher une rue ou une commune…"
 	class="mb-2 w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs placeholder-gray-400 focus:border-brand-navy focus:ring-1 focus:ring-brand-navy focus:outline-none"
 />
 <div class="flex flex-col" style="max-height: 240px; overflow-y: auto;">
 	{#if visibleEntries().length === 0}
 		<p class="px-2 py-3 text-xs text-gray-400">Aucune rue trouvée.</p>
 	{:else}
-		{#each visibleEntries() as e (e.canonical)}
-			{@const checked = selected.has(e.canonical)}
+		{#each visibleEntries() as e (e.id)}
+			{@const checked = selected.has(e.id)}
 			<label
 				class="group relative flex cursor-pointer items-center gap-2 rounded-md p-1 hover:bg-gray-50"
 			>
-				<Checkbox {checked} onCheckedChange={() => onToggle(e.canonical)} class="border-gray-300" />
-				<span class="flex-1 truncate text-xs text-gray-700" title={e.canonical}>
-					{e.canonical}
+				<Checkbox {checked} onCheckedChange={() => onToggle(e.id)} class="border-gray-300" />
+				<span class="flex min-w-0 flex-1 flex-col" title="{e.rue}, {e.commune}">
+					<span class="truncate text-xs text-gray-700">{e.rue}</span>
+					<span class="truncate text-[10px] leading-tight text-gray-400">{e.commune}</span>
 				</span>
 				<button
 					type="button"
 					onclick={(ev) => {
 						ev.preventDefault();
 						ev.stopPropagation();
-						onSolo(e.canonical);
+						onSolo(e.id);
 					}}
-					title="Sélectionner uniquement {e.canonical}"
+					title="Sélectionner uniquement {e.rue}, {e.commune}"
 					class="hidden text-[10px] font-semibold text-brand-navy group-hover:inline hover:underline"
 				>
 					seul

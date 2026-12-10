@@ -5,6 +5,7 @@ export type AccidentProps = {
 	an: number;
 	annee: string;
 	adresse: string;
+	rue: string;
 	libelle_commune: string;
 	victime_type: string;
 	victim_vehicle: 'Vélo' | 'VAE' | 'EDPM' | 'EDP non motorisé' | 'Piéton';
@@ -97,16 +98,35 @@ export function shortCommuneLabel(name: string): string {
 	return name.replace(/Arrondissement\b/g, 'Arr.');
 }
 
-// (e.g. "Avenue Felix Faure" vs "Avenue Félix
-export function normalizeStreet(adresse: string | null | undefined): string {
-	if (!adresse) {
+export function normalizeSearch(text: string | null | undefined): string {
+	if (!text) {
 		return '';
 	}
 
-	return adresse
+	return text
 		.normalize('NFD')
 		.replace(/\p{Diacritic}/gu, '')
 		.toLowerCase()
 		.trim()
 		.replace(/\s+/g, ' ');
+}
+
+const ARRONDISSEMENT = / (\d+er?) Arrondissement$/;
+const cityCache = new Map<string, string>();
+
+export function cityOf(commune: string): string {
+	let city = cityCache.get(commune);
+	if (city === undefined) {
+		city = commune.replace(ARRONDISSEMENT, '');
+		cityCache.set(commune, city);
+	}
+	return city;
+}
+
+export function arrondissementOf(commune: string): string | null {
+	return commune.match(ARRONDISSEMENT)?.[1] ?? null;
+}
+
+export function streetIdOf(p: Pick<AccidentProps, 'rue' | 'libelle_commune'>): string {
+	return `${p.rue}, ${cityOf(p.libelle_commune)}`;
 }
