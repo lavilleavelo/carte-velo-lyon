@@ -282,7 +282,9 @@
 <div class="space-y-6 py-4 md:py-6">
 	<header class="space-y-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h1 class="text-2xl font-bold text-brand-navy md:text-3xl">À qui est la rue à Lyon&nbsp;?</h1>
+			<h1 class="text-2xl font-bold text-brand-navy md:text-3xl">
+				Comment est partagé l'espace public dans la Métropole de Lyon&nbsp;?
+			</h1>
 			<span
 				class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold tracking-wide text-amber-800 uppercase"
 			>
