@@ -293,11 +293,17 @@
 		</div>
 		<div class="max-w-3xl space-y-3">
 			<p class="text-lg leading-relaxed text-gray-800">
-				Entre les façades, <strong class="text-brand-navy">{street.car}&nbsp;%</strong> de l'espace
-				des rues de la Métropole de Lyon va à la voiture, dont {street.stationnement}&nbsp;% pour le
-				seul stationnement. Les piétons en ont {street.pieton}&nbsp;%, le vélo {street.velo}&nbsp;%,
-				les bus et trams {street.bus}&nbsp;%. Dans la ville de Lyon, la voiture occupe
-				<strong class="text-brand-navy">{lyonStreet.car}&nbsp;%</strong> de la rue.
+				La voiture occupe <strong class="text-brand-navy">{street.car}&nbsp;%</strong> de l'espace
+				des rues de la Métropole de Lyon&nbsp;: {street.car - street.stationnement}&nbsp;% pour
+				circuler et {street.stationnement}&nbsp;% pour stationner. Les piétons en ont {street.pieton}&nbsp;%,
+				les vélos {street.velo}&nbsp;%, les bus et les trams {street.bus}&nbsp;%.
+			</p>
+			<p class="leading-relaxed text-gray-700">
+				Ces parts sont des surfaces au sol, mesurées d'une façade à l'autre, trottoirs compris. Dans
+				la ville de Lyon, la voiture occupe <strong class="text-brand-navy"
+					>{lyonStreet.car}&nbsp;%</strong
+				>
+				de la rue et les piétons {lyonStreet.pieton}&nbsp;%.
 			</p>
 			<p class="border-l-4 border-amber-300 pl-3 leading-relaxed text-gray-700">
 				On lit souvent que 75&nbsp;% de la voirie est dédiée à la voiture. En ne comptant que la
