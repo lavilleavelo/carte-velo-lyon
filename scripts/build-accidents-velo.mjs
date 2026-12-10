@@ -794,6 +794,19 @@ function canonicalizeStreets(entries) {
 	return out;
 }
 
+function normalizeHour(rawHrmn) {
+	const s = String(rawHrmn ?? '').trim();
+	if (!s) return '';
+	const m = s.match(/^(\d{1,2}):(\d{2})$/);
+	const [h, min] = m
+		? [Number(m[1]), Number(m[2])]
+		: /^\d{1,4}$/.test(s)
+			? [Math.floor(Number(s) / 100), Number(s) % 100]
+			: [NaN, NaN];
+	if (!(h >= 0 && h <= 23 && min >= 0 && min <= 59)) return '';
+	return `${pad2(h)}:${pad2(min)}`;
+}
+
 function ageFromYear(an_nais, accidentYear) {
 	const n = Number(String(an_nais ?? '').trim());
 	if (!Number.isFinite(n) || n < 1900) return null;
@@ -960,6 +973,7 @@ async function main() {
 			const tally = tallyGravity(accUsagers);
 			const collision = deriveCollision(accVehicles, accUsagers);
 			const isoDateStr = isoDate(caract.year, caract.mois, caract.jour);
+			const heure = normalizeHour(caract.hrmn);
 			const communeName = inseeToName.get(caract.com) || caract.com;
 			const idAccident = Number(numAcc);
 			streetEntries.push({
@@ -1012,6 +1026,7 @@ async function main() {
 							adresse: '',
 							rue: '',
 							annee: isoDateStr,
+							heure,
 							libelle_commune: communeName,
 							victime_type: 'Vélo',
 							victim_vehicle: vehicleLabel,
@@ -1071,6 +1086,7 @@ async function main() {
 						adresse: '',
 						rue: '',
 						annee: isoDateStr,
+						heure,
 						libelle_commune: communeName,
 						victime_type: 'Piéton',
 						victim_vehicle: 'Piéton',
