@@ -95,7 +95,7 @@
 		if (s.z === PUBLIC_SPACE_ZCA.airePietonne || s.z === PUBLIC_SPACE_ZCA.rencontre) return null;
 		if (s.e === PUBLIC_SPACE_ESTIMATED.pedestrian) return null;
 		if (s.cy) return { key: 'velo', text: 'Piste ou bande cyclable le long de la rue' };
-		if (shareZone30 && s.z === PUBLIC_SPACE_ZCA.zone30) {
+		if (bands.some((band) => band.key === 'veloPartage')) {
 			return {
 				key: 'veloPartage',
 				text: `En zone 30 sans piste ni bande cyclable, ${pctFormatter.format(ZONE30_BIKE_SHARE * 100)} % de la chaussée circulée est comptée pour le vélo`,
