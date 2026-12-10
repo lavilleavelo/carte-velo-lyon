@@ -41,7 +41,7 @@
 	import accidentsUrl from '$lib/data/accidents-velo.json?url';
 	import communeIndex from '$lib/data/communes/_index.json';
 	import type { Feature, FeatureCollection, Point } from 'geojson';
-	import type * as maplibregl from 'maplibre-gl';
+	import * as maplibregl from 'maplibre-gl';
 	import {
 		GRAVITIES,
 		DEFAULT_GRAVITIES,
@@ -752,6 +752,16 @@
 	let filtersInitialSnap = $state(-1);
 	let filtersDrawer = $state<MobileDrawer | null>(null);
 
+	function headerAttribution(node: HTMLElement) {
+		if (!map) {
+			return;
+		}
+
+		const control = new maplibregl.AttributionControl({ compact: false });
+		node.append(control.onAdd(map));
+		return () => control.onRemove();
+	}
+
 	let collapsed = $state({
 		profile: true,
 		gravity: false,
@@ -770,14 +780,24 @@
 			<h1 class="text-lg font-bold text-brand-navy md:text-2xl lg:text-3xl">Accidents vélo</h1>
 			<p class="text-xs text-gray-600 lg:text-sm">
 				Accidents impliquant au moins un vélo, VAE ou EDPM, sur la Métropole de Lyon
-				<button
-					type="button"
-					onclick={() => (sourceDialogOpen = true)}
-					class="ml-1 inline-flex items-center gap-1 align-baseline text-[10px] text-gray-500 underline hover:text-brand-navy lg:text-xs"
+				<span
+					class="max-lg:mt-0.5 max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:justify-between max-lg:gap-x-3"
 				>
-					<Info size={12} />
-					Source et méthodologie
-				</button>
+					<button
+						type="button"
+						onclick={() => (sourceDialogOpen = true)}
+						class="inline-flex items-center gap-1 align-baseline text-[10px] text-gray-500 underline hover:text-brand-navy lg:ml-1 lg:text-xs"
+					>
+						<Info size={12} />
+						Source et méthodologie
+					</button>
+					{#if isNarrow.current}
+						<span
+							class="text-[10px] text-gray-500 [&_.maplibregl-ctrl-attrib]:bg-transparent! [&_.maplibregl-ctrl-attrib]:p-0!"
+							{@attach headerAttribution}
+						></span>
+					{/if}
+				</span>
 			</p>
 		</div>
 	</header>
@@ -819,7 +839,9 @@
 					onmouseleave={handleMouseLeave}
 					oncontextmenu={handleMapContextMenu}
 				>
-					<AttributionControl compact={true} position="bottom-right" />
+					{#if !isNarrow.current}
+						<AttributionControl compact={true} position="bottom-right" />
+					{/if}
 					<NavigationControl position="top-right" showCompass={false} />
 					<FullScreenControl position="top-right" />
 					<MapStyleToggle
