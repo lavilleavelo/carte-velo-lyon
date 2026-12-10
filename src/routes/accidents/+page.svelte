@@ -757,7 +757,9 @@
 	});
 </script>
 
-<div class="flex flex-col gap-2 py-2 lg:gap-4 lg:py-4">
+<div
+	class="flex flex-col gap-2 pt-2 max-lg:min-h-[26rem] max-md:h-[calc(100svh-2.75rem-1px)] md:max-lg:h-[calc(100svh-4rem-1px)] lg:gap-4 lg:py-4"
+>
 	<header class="flex flex-wrap items-center gap-3 px-3 lg:px-6">
 		<div class="flex flex-1 flex-col gap-0.5 lg:gap-1">
 			<h1 class="text-lg font-bold text-brand-navy md:text-2xl lg:text-3xl">Accidents vélo</h1>
@@ -775,13 +777,10 @@
 		</div>
 	</header>
 
-	<!-- Break out of <main>'s mobile padding so the map is edge-to-edge.
-	     On lg+ the layout's px-8 already provides the gutter, so reset margins. -->
-	<div class="-mx-4 flex flex-col gap-4 sm:-mx-6 lg:mx-0 lg:flex-row lg:items-stretch">
-		<div class="flex-1">
+	<div class="flex flex-col gap-4 max-lg:min-h-0 max-lg:flex-1 lg:flex-row lg:items-stretch">
+		<div class="flex-1 max-lg:min-h-0">
 			<div
-				class="relative overflow-hidden shadow lg:rounded-lg"
-				style="height: calc(100svh - 160px); min-height: 480px;"
+				class="relative overflow-hidden shadow max-lg:h-full lg:h-[calc(100svh-160px)] lg:min-h-[480px] lg:rounded-lg"
 			>
 				<MapPills
 					bind:showCycleways={params.showCycleways}
