@@ -90,6 +90,19 @@
 	const unmeasuredLabel = $derived(
 		(street.u ? UNMEASURED_LABELS[street.u] : null) ?? 'Largeur non renseignée',
 	);
+	const cycleNote = $derived.by((): { key: PublicSpaceLegendKey | null; text: string } | null => {
+		const s = street;
+		if (s.z === PUBLIC_SPACE_ZCA.airePietonne || s.z === PUBLIC_SPACE_ZCA.rencontre) return null;
+		if (s.e === PUBLIC_SPACE_ESTIMATED.pedestrian) return null;
+		if (s.cy) return { key: 'velo', text: 'Piste ou bande cyclable le long de la rue' };
+		if (shareZone30 && s.z === PUBLIC_SPACE_ZCA.zone30) {
+			return {
+				key: 'veloPartage',
+				text: `En zone 30 sans piste ni bande cyclable, ${pctFormatter.format(ZONE30_BIKE_SHARE * 100)} % de la chaussée circulée est comptée pour le vélo`,
+			};
+		}
+		return { key: null, text: 'Sans piste ni bande cyclable' };
+	});
 </script>
 
 <div class="font-semibold text-gray-900">{street.n ?? 'Voie sans nom'}</div>
@@ -138,4 +151,12 @@
 			</span>
 		{/if}
 	</div>
+	{#if cycleNote}
+		<div class="mt-1 flex items-start gap-1.5 text-[11px] leading-snug text-gray-600">
+			{#if cycleNote.key}
+				<PublicSpaceSymbol segment={cycleNote.key} badge size={10} class="mt-px" />
+			{/if}
+			<span>{cycleNote.text}</span>
+		</div>
+	{/if}
 {/if}
