@@ -3,7 +3,6 @@
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Calendar from '@lucide/svelte/icons/calendar';
 	import User from '@lucide/svelte/icons/user';
-	import Car from '@lucide/svelte/icons/car';
 
 	let { properties } = $props();
 
@@ -150,6 +149,19 @@
 		return [];
 	});
 
+	const collisionLabel = $derived.by(() => {
+		if (otherVehicles.length === 0) {
+			return collisionType;
+		}
+
+		const counts = new Map<string, number>();
+		for (const v of otherVehicles) {
+			counts.set(v, (counts.get(v) ?? 0) + 1);
+		}
+
+		return [...counts].map(([label, n]) => (n > 1 ? `${label} ×${n}` : label)).join(', ');
+	});
+
 	const intersection = $derived(properties.intersection ? String(properties.intersection) : '');
 	const collisionShape = $derived(
 		properties.collision_shape ? String(properties.collision_shape) : '',
@@ -181,32 +193,44 @@
 
 		return items;
 	});
+
+	const facts = $derived.by(() => {
+		const items: { label: string; value: string; strong?: boolean }[] = [];
+		if (collisionLabel) {
+			items.push({ label: 'Collision', value: collisionLabel, strong: true });
+		}
+
+		items.push(...conditions);
+		if (casualty) {
+			items.push({ label: 'Bilan', value: casualty.parts.join(' · ') });
+		}
+
+		return items;
+	});
 </script>
 
-<div class="flex flex-col gap-3">
-	<div class="flex items-center gap-2 text-brand-navy">
+<div class="flex flex-col gap-2">
+	<div class="flex items-center gap-1.5 text-brand-navy">
 		<div
-			class="flex h-8 w-8 items-center justify-center rounded-full {meta.iconClass}"
+			class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full {meta.iconClass}"
 			aria-hidden="true"
 		>
-			<AlertTriangle size={18} />
+			<AlertTriangle size={14} />
 		</div>
-		<div class="flex flex-1 items-center justify-between gap-2">
-			<h3 class="text-sm font-bold tracking-wide uppercase">Accident vélo</h3>
+		<div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+			<h3 class="text-sm font-bold tracking-wide whitespace-nowrap uppercase">Accident vélo</h3>
 			<span
-				class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase ring-2 {meta.chipClass} {meta.ringClass}"
+				class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap uppercase ring-2 {meta.chipClass} {meta.ringClass}"
 			>
 				{gravity}
 			</span>
 		</div>
 	</div>
 
-	<div class="space-y-2 rounded-lg border border-gray-100 bg-gray-50/50 p-3">
+	<div class="space-y-1 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
 		<div class="flex items-start gap-2">
 			<User size={14} class="mt-0.5 shrink-0 text-gray-400" />
-			<div class="flex-1">
-				<p class="text-sm font-semibold text-gray-900">{victim}</p>
-			</div>
+			<p class="text-sm font-semibold text-gray-900">{victim}</p>
 		</div>
 		{#if formattedDate}
 			<div class="flex items-start gap-2">
@@ -219,77 +243,41 @@
 		{#if adresse || commune}
 			<div class="flex items-start gap-2">
 				<MapPin size={14} class="mt-0.5 shrink-0 text-gray-400" />
-				<div class="flex-1">
-					{#if adresse}
-						<p class="text-sm text-gray-900">{adresse}</p>
-					{/if}
+				<p class="text-sm text-gray-900">
+					{adresse}
 					{#if commune}
-						<p class="text-xs text-gray-500">{commune}</p>
+						<span class="text-xs whitespace-nowrap text-gray-500">{commune}</span>
 					{/if}
-				</div>
+				</p>
 			</div>
 		{/if}
 	</div>
 
-	{#if collisionType}
-		<div class="rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
-			<div class="flex items-start gap-2">
-				<Car size={14} class="mt-0.5 shrink-0 text-gray-400" />
-				<div class="flex-1">
-					<p class="text-[10px] font-bold tracking-wider text-gray-400 uppercase">
-						Type de collision
-					</p>
-					<p class="mt-0.5 text-sm font-semibold text-gray-900">{collisionType}</p>
-					{#if otherVehicles.length > 0}
-						<div class="mt-1 flex flex-wrap gap-1">
-							{#each otherVehicles as v}
-								<span
-									class="inline-flex items-center rounded-full bg-white px-1.5 py-0.5 text-[10px] font-medium text-gray-700 ring-1 ring-gray-200"
-								>
-									{v}
-								</span>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			</div>
-		</div>
+	{#if facts.length > 0}
+		<dl
+			class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2 text-xs"
+		>
+			{#each facts as fact (fact.label)}
+				<dt class="text-gray-500">{fact.label}</dt>
+				<dd class={fact.strong ? 'font-semibold text-gray-900' : 'text-gray-800'}>
+					{fact.value}
+				</dd>
+			{/each}
+		</dl>
 	{/if}
 
-	{#if conditions.length > 0}
-		<div class="rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
-			<p class="text-[10px] font-bold tracking-wider text-gray-400 uppercase">Circonstances</p>
-			<dl class="mt-1 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-xs">
-				{#each conditions as c (c.label)}
-					<dt class="text-gray-500">{c.label}</dt>
-					<dd class="text-gray-800">{c.value}</dd>
-				{/each}
-			</dl>
-		</div>
-	{/if}
-
-	{#if casualty}
-		<div class="rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
-			<p class="text-[10px] font-bold tracking-wider text-gray-400 uppercase">
-				Bilan total ({casualty.total} victimes)
-			</p>
-			<p class="mt-0.5 text-sm text-gray-800">{casualty.parts.join(' · ')}</p>
-		</div>
-	{/if}
-
-	{#if resumeTail}
-		<details class="group rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
-			<summary
-				class="cursor-pointer text-[10px] font-bold tracking-wider text-gray-500 uppercase select-none hover:text-gray-700"
-			>
-				Détails de l'accident
-			</summary>
-			<p class="mt-2 text-xs leading-relaxed text-gray-600">{resumeTail}</p>
-		</details>
-	{/if}
-
-	<div class="flex items-center gap-2 text-[10px] text-gray-400">
-		<span>
+	<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[10px]">
+		{#if resumeTail}
+			<details class="min-w-0 open:basis-full">
+				<summary
+					class="cursor-pointer font-bold tracking-wider text-gray-500 uppercase select-none hover:text-gray-700"
+				>
+					Détails de l'accident
+				</summary>
+				<p class="mt-1 text-xs leading-relaxed text-gray-600">{resumeTail}</p>
+			</details>
+		{/if}
+		<span class="text-gray-400">
 			Données :
 			<a
 				href="https://www.data.gouv.fr/datasets/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025"

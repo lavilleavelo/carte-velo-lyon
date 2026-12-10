@@ -37,7 +37,13 @@
 	let currentIndex = $state(0);
 	let selectedFeature = $derived(features[currentIndex]);
 	const tall = $derived(selectedFeature?.type === 'velov');
-	const photoHeight = $derived(tall ? 'h-28' : 'h-40');
+	const photoHeight = $derived.by(() => {
+		if (tall) {
+			return 'h-28';
+		}
+
+		return selectedFeature?.type === 'accident' ? 'h-24 md:h-40' : 'h-40';
+	});
 	const navPrimaryOverride = $derived.by(() => {
 		if (selectedFeature?.type === 'counter' && selectedFeature.properties?.cyclopolisUrl) {
 			return {

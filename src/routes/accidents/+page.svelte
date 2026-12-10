@@ -972,7 +972,11 @@
 				/>
 
 				{#if selectedFeatures.length > 0}
-					<div class="absolute top-3 left-3 z-20 max-w-sm">
+					<div
+						class="pointer-events-none absolute top-3 left-3 z-20 max-w-sm *:pointer-events-auto max-lg:right-3 max-lg:flex max-lg:flex-col {mobileFiltersOpen
+							? 'max-lg:bottom-22'
+							: 'max-lg:bottom-3'}"
+					>
 						<FeatureInfo
 							features={selectedFeatures}
 							coordinates={selectedLngLat}
