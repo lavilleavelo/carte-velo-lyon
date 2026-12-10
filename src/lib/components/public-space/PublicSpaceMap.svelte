@@ -86,8 +86,8 @@
 		onSelectZone?: (insee: string) => void;
 	} = $props();
 
-	const INITIAL_CENTER: [number, number] = [4.8432, 45.7519];
-	const INITIAL_ZOOM = 16.2;
+	const INITIAL_CENTER: [number, number] = [4.86, 45.76];
+	const INITIAL_ZOOM = 10;
 	const PPM_12 = 0.075;
 	const PPM_22 = 76.8;
 	const MIN_PX = 0.6;

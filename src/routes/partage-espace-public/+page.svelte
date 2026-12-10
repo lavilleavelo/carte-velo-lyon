@@ -79,7 +79,7 @@
 	let filtersDrawerOpen = $state(false);
 	let focus: { bbox: [number, number, number, number]; key: number } | null = $state(
 		untrack(() => {
-			const bbox = selectedZone?.bbox;
+			const bbox = selectedZone?.bbox ?? data.metropole.bbox;
 			return bbox ? { bbox, key: 0 } : null;
 		}),
 	);

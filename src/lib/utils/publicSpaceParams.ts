@@ -49,7 +49,7 @@ export const publicSpaceParamsSchema = type({
 	sort: type.enumerated(...PUBLIC_SPACE_SORTS).default(() => 'name'),
 	fullscreen: type('boolean').default(() => false),
 	panel: type('boolean').default(() => true),
-	mapStyle: type.enumerated(...MAP_STYLE_IDS).default(() => 'positron'),
+	mapStyle: type.enumerated(...MAP_STYLE_IDS).default(() => 'satellite'),
 	zoom: type('0 <= number <= 22').default(() => 0),
 	lat: type('-90 <= number <= 90').default(() => 0),
 	lng: type('-180 <= number <= 180').default(() => 0),
