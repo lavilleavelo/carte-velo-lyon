@@ -1576,7 +1576,7 @@
 		<p class="text-sm">
 			<a
 				class="font-medium text-brand-navy underline-offset-2 hover:underline"
-				href={resolve('/suivi-retard-tcl')}>← Suivi des retards</a
+				href={resolve('/transports-en-commun/suivi-retard')}>Suivi des retards →</a
 			>
 		</p>
 		<div>
@@ -1779,7 +1779,8 @@
 					{zoneMetric === 'lost' ? 'Retard pris' : 'Temps passé'} en moyenne à chaque passage{zoneScope}.
 					<a
 						class="font-medium text-brand-navy underline-offset-2 hover:underline"
-						href={`${resolve('/suivi-retard-tcl')}?${zoneDetail}`}>Détail par période</a
+						href={`${resolve('/transports-en-commun/suivi-retard')}?${zoneDetail}`}
+						>Détail par période</a
 					>
 				</p>
 			{/if}
@@ -2145,7 +2146,7 @@
 								Véhicule
 								<a
 									class="font-medium text-gray-900 tabular-nums underline decoration-gray-300 underline-offset-2 hover:decoration-gray-900"
-									href={resolve('/suivi-retard-tcl/vehicules/[numero]', {
+									href={resolve('/transports-en-commun/vehicules/[numero]', {
 										numero: selected.number,
 									})}>n° {selected.number}</a
 								>
@@ -2164,12 +2165,12 @@
 						<span class="flex flex-wrap gap-x-3 gap-y-1">
 							<a
 								class="font-medium text-brand-navy underline-offset-2 hover:underline"
-								href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: selection.line })}
+								href={resolve('/transports-en-commun/lignes/[ligne]', { ligne: selection.line })}
 								>Fiche →</a
 							>
 							<a
 								class="font-medium text-brand-navy underline-offset-2 hover:underline"
-								href={`${resolve('/suivi-retard-tcl')}?ligne=${encodeURIComponent(selection.line)}`}
+								href={`${resolve('/transports-en-commun/suivi-retard')}?ligne=${encodeURIComponent(selection.line)}`}
 								>Retards {lineLabel(selection.line)} →</a
 							>
 						</span>

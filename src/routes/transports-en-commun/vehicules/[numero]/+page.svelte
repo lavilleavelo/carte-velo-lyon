@@ -69,13 +69,13 @@
 
 	function liveHref(line: string): string {
 		const params = new URLSearchParams({ ligne: line, vehicule: `${line}.${history.vehicle}` });
-		return `${resolve('/suivi-retard-tcl/direct')}?${params}`;
+		return `${resolve('/transports-en-commun')}?${params}`;
 	}
 </script>
 
 <div class="py-4 md:py-6">
 	<nav class="mb-3 text-sm text-gray-600" aria-label="Fil d’Ariane">
-		<a href={resolve('/suivi-retard-tcl/vehicules')} class="hover:text-gray-900 hover:underline"
+		<a href={resolve('/transports-en-commun/vehicules')} class="hover:text-gray-900 hover:underline"
 			>Véhicules TCL</a
 		>
 		<span aria-hidden="true"> › </span>
@@ -132,7 +132,7 @@
 				{#each lines as item (item.line)}
 					{@const colors = colorsOf(item.line)}
 					<a
-						href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: item.line })}
+						href={resolve('/transports-en-commun/lignes/[ligne]', { ligne: item.line })}
 						class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white py-1 pr-3 pl-1 text-sm text-gray-700 shadow-xs hover:bg-gray-50"
 					>
 						<TclLineBadge

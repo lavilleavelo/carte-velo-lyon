@@ -95,12 +95,12 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<a
-				href={resolve('/suivi-retard-tcl/lignes')}
+				href={resolve('/transports-en-commun/lignes')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Lignes →</a
 			>
 			<a
-				href={resolve('/suivi-retard-tcl/direct')}
+				href={resolve('/transports-en-commun')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Carte en direct →</a
 			>
@@ -175,7 +175,7 @@
 							<tr class="hover:bg-gray-50">
 								<td class="px-3 py-1.5 whitespace-nowrap">
 									<a
-										href={resolve('/suivi-retard-tcl/vehicules/[numero]', {
+										href={resolve('/transports-en-commun/vehicules/[numero]', {
 											numero: vehicle.vehicle,
 										})}
 										class="inline-flex items-center gap-1.5 font-medium text-brand-navy tabular-nums underline-offset-2 hover:underline"

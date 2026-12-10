@@ -976,7 +976,7 @@
 <div class="py-4 md:py-6">
 	<header class="mb-4 rounded-2xl bg-brand-navy px-5 py-4 text-white shadow-lg md:px-8 md:py-5">
 		<a
-			href={resolve('/suivi-retard-tcl/lignes')}
+			href={resolve('/transports-en-commun/lignes')}
 			class="text-xs text-white/75 underline-offset-2 hover:text-white hover:underline"
 			>← Toutes les lignes</a
 		>
@@ -1000,12 +1000,13 @@
 				</div>
 			</div>
 			<div class="flex flex-wrap gap-2">
-				<a href={`${resolve('/suivi-retard-tcl/direct')}${lineQuery}`} class={HEADER_LINK}
+				<a href={`${resolve('/transports-en-commun')}${lineQuery}`} class={HEADER_LINK}
 					>Carte en direct →</a
 				>
 				{#if measured}
-					<a href={`${resolve('/suivi-retard-tcl')}${lineQuery}`} class={HEADER_LINK}
-						>Retards détaillés →</a
+					<a
+						href={`${resolve('/transports-en-commun/suivi-retard')}${lineQuery}`}
+						class={HEADER_LINK}>Retards détaillés →</a
 					>
 				{/if}
 			</div>
@@ -1452,7 +1453,7 @@
 															>Véhicule
 															<a
 																class="font-medium text-gray-900 tabular-nums underline decoration-gray-300 underline-offset-2 hover:decoration-gray-900"
-																href={resolve('/suivi-retard-tcl/vehicules/[numero]', {
+																href={resolve('/transports-en-commun/vehicules/[numero]', {
 																	numero: selected.number,
 																})}>n° {selected.number}</a
 															></span
@@ -1549,7 +1550,7 @@
 				</p>
 			{/snippet}
 			{#snippet actions()}
-				<a href={`${resolve('/suivi-retard-tcl/direct')}${lineQuery}`} class={TEXT_LINK}
+				<a href={`${resolve('/transports-en-commun')}${lineQuery}`} class={TEXT_LINK}
 					>Carte en direct plein écran →</a
 				>
 			{/snippet}
@@ -1707,7 +1708,7 @@
 		{/snippet}
 		{#snippet actions()}
 			{#if measured}
-				<a href={`${resolve('/suivi-retard-tcl')}${lineQuery}`} class={TEXT_LINK}
+				<a href={`${resolve('/transports-en-commun/suivi-retard')}${lineQuery}`} class={TEXT_LINK}
 					>Retards détaillés →</a
 				>
 			{/if}
@@ -1780,7 +1781,7 @@
 		<TclSection title="Courses vues dans le flux">
 			{#snippet actions()}
 				<a
-					href={`${resolve('/suivi-retard-tcl/vehicules')}?ligne=${encodeURIComponent(sheet.line)}`}
+					href={`${resolve('/transports-en-commun/vehicules')}?ligne=${encodeURIComponent(sheet.line)}`}
 					class={TEXT_LINK}>Véhicules vus sur la ligne →</a
 				>
 			{/snippet}

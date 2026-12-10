@@ -27,7 +27,7 @@
 		{#each lines as line (line.line)}
 			<li>
 				<a
-					href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: line.line })}
+					href={resolve('/transports-en-commun/lignes/[ligne]', { ligne: line.line })}
 					class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-gray-800 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none"
 				>
 					<TclLineBadge
@@ -57,17 +57,17 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<a
-				href={resolve('/suivi-retard-tcl')}
+				href={resolve('/transports-en-commun/suivi-retard')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Suivi des retards →</a
 			>
 			<a
-				href={resolve('/suivi-retard-tcl/direct')}
+				href={resolve('/transports-en-commun')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Carte en direct →</a
 			>
 			<a
-				href={resolve('/suivi-retard-tcl/vehicules')}
+				href={resolve('/transports-en-commun/vehicules')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Véhicules →</a
 			>

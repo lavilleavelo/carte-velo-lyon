@@ -217,7 +217,7 @@
 			params.set('vehicule', `${selected.line}.${selected.id}`);
 		}
 		const query = params.toString();
-		return `${page.url.origin}${resolve('/suivi-retard-tcl/direct')}${query ? `?${query}` : ''}`;
+		return `${page.url.origin}${resolve('/transports-en-commun')}${query ? `?${query}` : ''}`;
 	});
 </script>
 

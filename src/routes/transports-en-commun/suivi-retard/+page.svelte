@@ -998,19 +998,21 @@
 		<div class="flex flex-wrap gap-2">
 			{#if report.selection.lines?.length === 1}
 				<a
-					href={resolve('/suivi-retard-tcl/lignes/[ligne]', { ligne: report.selection.lines[0] })}
+					href={resolve('/transports-en-commun/lignes/[ligne]', {
+						ligne: report.selection.lines[0],
+					})}
 					class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 					>Fiche de la ligne {report.selection.lines[0]} →</a
 				>
 			{:else}
 				<a
-					href={resolve('/suivi-retard-tcl/lignes')}
+					href={resolve('/transports-en-commun/lignes')}
 					class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 					>Fiches des lignes →</a
 				>
 			{/if}
 			<a
-				href={resolve('/suivi-retard-tcl/direct')}
+				href={resolve('/transports-en-commun')}
 				class="inline-flex h-9 shrink-0 items-center rounded-lg bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
 				>Carte en direct →</a
 			>

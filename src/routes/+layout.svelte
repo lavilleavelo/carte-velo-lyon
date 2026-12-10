@@ -19,7 +19,7 @@
 
 	const embedded = $derived(page.url.pathname.startsWith('/integration/'));
 	const showFooter = $derived(
-		!embedded && page.url.pathname !== '/' && page.url.pathname !== '/suivi-retard-tcl/direct',
+		!embedded && page.url.pathname !== '/' && page.url.pathname !== '/transports-en-commun',
 	);
 
 	const queryClient = new QueryClient();
@@ -124,7 +124,7 @@
 		<main
 			class="mx-auto w-full flex-1 px-4 sm:px-6 lg:px-8 {page.url.pathname === '/accidents' ||
 			page.url.pathname === '/velov' ||
-			page.url.pathname === '/suivi-retard-tcl/direct' ||
+			page.url.pathname === '/transports-en-commun' ||
 			page.url.pathname === '/' ||
 			embedded
 				? 'max-w-none px-0! sm:px-0! lg:px-0!'
