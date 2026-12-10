@@ -14,6 +14,7 @@
 		"lint": "prettier --check .",
 		"og:communes": "node scripts/generate-commune-og.mjs",
 		"accidents:build": "node scripts/build-accidents-velo.mjs",
+		"espace-public:build": "node scripts/build-public-space-gaps.mjs",
 		"ateliers:build": "node scripts/build-ateliers-velo.mjs"
 	},
 	"devDependencies": {

@@ -101,6 +101,7 @@ self.addEventListener('fetch', (event) => {
 	}
 
 	if (url.origin !== self.location.origin) return;
+	if (url.pathname.startsWith('/api/public-space')) return;
 
 	if (assets.includes(url.pathname)) {
 		event.respondWith(caches.match(event.request).then((cached) => cached ?? fetch(event.request)));

@@ -172,6 +172,8 @@ const GRAND_LYON_URLS = {
 		'https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=metropole-de-lyon:pvo_patrimoine_voirie.pvoamenagementcyclable&outputFormat=application/json&SRSNAME=EPSG:4171&sortBy=gid',
 	speedLimits:
 		'https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=metropole-de-lyon:pvo_patrimoine_voirie.pvochausseetrottoir&outputFormat=application/json&SRSNAME=EPSG:4171&sortBy=gid',
+	parks:
+		'https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=metropole-de-lyon:evg_esp_veg.evgparcindiccanope_latest&outputFormat=application/json&SRSNAME=EPSG:4171&sortBy=gid',
 } as const;
 
 export type GrandLyonDataType = keyof typeof GRAND_LYON_URLS;
@@ -293,6 +295,7 @@ export async function getCachedVoiesLyonnaisesData(): Promise<Record<number, any
 // Overpass queries
 
 const OVERPASS_BBOX = '45.55,4.6,45.95,5.1';
+const OVERPASS_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
 
 function overpassFetcher(query: string): () => Promise<unknown> {
 	return async () => {
@@ -304,6 +307,7 @@ function overpassFetcher(query: string): () => Promise<unknown> {
 				'User-Agent': 'carte-velo-lyon/1.0 (+https://github.com/hverlin/carte-velo-lyon)',
 			},
 			body: `data=${encodeURIComponent(query)}`,
+			signal: AbortSignal.timeout(OVERPASS_FETCH_TIMEOUT_MS),
 		});
 		if (!response.ok) {
 			throw new Error(`Failed to fetch Overpass data: ${response.statusText}`);
@@ -389,6 +393,29 @@ registerEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY));
 
 export async function getCachedOverpassOnewaysData(): Promise<unknown> {
 	return getCached('overpassOneways');
+}
+
+const OVERPASS_PARKINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OVERPASS_PARKINGS_QUERY = `[out:json][timeout:120];(way["amenity"="parking"](${OVERPASS_BBOX});relation["amenity"="parking"](${OVERPASS_BBOX}););out geom;`;
+registerEntry(
+	'overpassParkings',
+	overpassFetcher(OVERPASS_PARKINGS_QUERY),
+	OVERPASS_PARKINGS_TTL_MS,
+);
+
+export async function getCachedOverpassParkingsData(): Promise<unknown> {
+	return getCached('overpassParkings');
+}
+
+const OVERPASS_TRAM_TRACKS_QUERY = `[out:json][timeout:120];way["railway"="tram"](${OVERPASS_BBOX});out geom;`;
+registerEntry(
+	'overpassTramTracks',
+	overpassFetcher(OVERPASS_TRAM_TRACKS_QUERY),
+	OVERPASS_PARKINGS_TTL_MS,
+);
+
+export async function getCachedOverpassTramTracksData(): Promise<unknown> {
+	return getCached('overpassTramTracks');
 }
 
 const TRAFFIC_CONTROLS_TTL_MS = 24 * 60 * 60 * 1000;

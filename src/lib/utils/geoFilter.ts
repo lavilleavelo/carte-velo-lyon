@@ -32,7 +32,7 @@ function pointInPolygon(x: number, y: number, polygon: Position[][]): boolean {
 	return true;
 }
 
-function pointInGeom(x: number, y: number, geom: Geometry): boolean {
+export function pointInGeom(x: number, y: number, geom: Geometry): boolean {
 	if (geom.type === 'Polygon') {
 		return pointInPolygon(x, y, geom.coordinates);
 	}
