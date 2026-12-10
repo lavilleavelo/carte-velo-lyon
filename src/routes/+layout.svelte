@@ -17,7 +17,7 @@
 	const ogImage = $derived(page.data.seo?.image ?? `${SITE.url}${SITE.ogImagePath}`);
 	const ogImageAlt = $derived(page.data.seo?.imageAlt ?? SITE.ogImageAlt);
 
-	const embedded = $derived(page.url.pathname.startsWith('/integration/'));
+	const embedded = $derived(page.url.pathname === '/transports-en-commun/integration');
 	const showFooter = $derived(
 		!embedded && page.url.pathname !== '/' && page.url.pathname !== '/transports-en-commun',
 	);

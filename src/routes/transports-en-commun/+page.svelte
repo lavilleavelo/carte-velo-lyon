@@ -1433,7 +1433,7 @@
 			params.set('couleur', 'retard');
 		}
 		const query = params.toString();
-		return `${page.url.origin}${resolve('/integration/tcl')}${query ? `?${query}` : ''}`;
+		return `${page.url.origin}${resolve('/transports-en-commun/integration')}${query ? `?${query}` : ''}`;
 	});
 
 	const embedCode = $derived(

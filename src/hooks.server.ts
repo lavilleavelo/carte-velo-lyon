@@ -57,8 +57,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const response = await resolve(
 		event,
-		event.url.pathname.startsWith('/transports-en-commun') ||
-			event.url.pathname.startsWith('/integration/')
+		event.url.pathname.startsWith('/transports-en-commun')
 			? { preload: ({ type }) => type === 'css' }
 			: undefined,
 	);
