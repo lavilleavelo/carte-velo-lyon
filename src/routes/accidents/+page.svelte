@@ -12,6 +12,7 @@
 		Popup,
 	} from 'svelte-maplibre-gl';
 	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useSearchParams } from 'runed/kit';
 	import { type } from 'arktype';
@@ -636,6 +637,7 @@
 		const coords =
 			f.geometry.type === 'Point' ? (f.geometry.coordinates as [number, number]) : null;
 		selectedLngLat = coords ? { lng: coords[0], lat: coords[1] } : null;
+		filtersDrawer?.snapTo(0);
 
 		if (f.layer.id === 'counters-velo-hitarea') {
 			selectedFeatures = [
@@ -745,7 +747,10 @@
 	const numFmt = new Intl.NumberFormat('fr-FR');
 
 	let sourceDialogOpen = $state(false);
-	let mobileFiltersOpen = $state(false);
+	const isNarrow = new MediaQuery('(max-width: 1023px)');
+	let mobileFiltersOpen = $state(true);
+	let filtersInitialSnap = $state(-1);
+	let filtersDrawer = $state<MobileDrawer | null>(null);
 
 	let collapsed = $state({
 		profile: true,
@@ -964,27 +969,32 @@
 
 				<!-- Mobile-only floating trigger to open the filters drawer.
 				     Hidden on lg+ where the sidebar is always visible. -->
-				<button
-					type="button"
-					onclick={() => (mobileFiltersOpen = true)}
-					class="absolute right-3 bottom-12 z-20 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-2 text-xs font-semibold text-brand-navy shadow-md ring-1 ring-gray-200 transition-all hover:bg-gray-50 active:scale-95 lg:hidden"
-					aria-label="Ouvrir les filtres"
-				>
-					<SlidersHorizontal size={14} />
-					Filtres
-					<span
-						class="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 tabular-nums"
+				{#if !mobileFiltersOpen}
+					<button
+						type="button"
+						onclick={() => {
+							filtersInitialSnap = 0;
+							mobileFiltersOpen = true;
+						}}
+						class="absolute right-3 bottom-6 z-20 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-2 text-xs font-semibold text-brand-navy shadow-md ring-1 ring-gray-200 transition-all hover:bg-gray-50 active:scale-95 lg:hidden"
+						aria-label="Ouvrir les filtres"
 					>
-						{numFmt.format(counts.unique)}
-					</span>
-				</button>
+						<SlidersHorizontal size={14} />
+						Filtres
+						<span
+							class="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 tabular-nums"
+						>
+							{numFmt.format(counts.unique)}
+						</span>
+					</button>
+				{/if}
 			</div>
 		</div>
 
 		<!-- Filter content extracted into a snippet so we can render it both
 		     in the desktop sidebar and inside the mobile drawer. -->
-		{#snippet filtersBody()}
-			<div class="-mt-1 flex items-center justify-between gap-2 border-b border-gray-100 pb-2">
+		{#snippet filtersHeader()}
+			<div class="flex items-center justify-between gap-2">
 				<div class="flex items-baseline gap-2">
 					<h2 class="text-sm font-bold text-brand-navy uppercase">Filtres</h2>
 					<span class="text-xs text-gray-500 tabular-nums">
@@ -1001,7 +1011,9 @@
 					<RotateCcw size={14} />
 				</button>
 			</div>
+		{/snippet}
 
+		{#snippet filtersBody()}
 			<div>
 				<YearRangeFilter
 					range={[params.yearFrom, params.yearTo]}
@@ -1372,17 +1384,37 @@
 			class="hidden w-full shrink-0 flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow lg:flex lg:w-80 lg:overflow-y-auto"
 			style="max-height: calc(100svh - 160px); min-height: 480px;"
 		>
+			<div class="-mt-1 border-b border-gray-100 pb-2">
+				{@render filtersHeader()}
+			</div>
 			{@render filtersBody()}
 		</aside>
 
-		<!-- Mobile filter drawer: same snippet, opened via the floating
-		     "Filtres" button. Lives inside this scope so it can reference
-		     the `filtersBody` snippet defined above. -->
-		<MobileDrawer bind:open={mobileFiltersOpen} snapPoints={[0.5, 0.92]} initialSnapPoint={1}>
-			<div class="flex flex-col gap-4 px-2 py-2">
-				{@render filtersBody()}
-			</div>
-		</MobileDrawer>
+		<!-- Mobile filter drawer: same snippet, shown as a bottom bar by
+		     default and reopened via the floating "Filtres" button. Lives
+		     inside this scope so it can reference the `filtersBody` snippet
+		     defined above. -->
+		{#if isNarrow.current}
+			<MobileDrawer
+				bind:this={filtersDrawer}
+				bind:open={mobileFiltersOpen}
+				snapPoints={[0.5, 0.92]}
+				initialSnapPoint={filtersInitialSnap}
+				peek
+				backdrop={false}
+				dismissible={false}
+				closeButton
+				closeLabel="Fermer les filtres"
+				class="z-30"
+			>
+				{#snippet header()}
+					{@render filtersHeader()}
+				{/snippet}
+				<div class="flex flex-col gap-4 px-2 py-2">
+					{@render filtersBody()}
+				</div>
+			</MobileDrawer>
+		{/if}
 	</div>
 </div>
 
