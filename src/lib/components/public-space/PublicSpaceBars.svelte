@@ -19,6 +19,7 @@
 		PUBLIC_SPACE_CAR_LABEL,
 		PUBLIC_SPACE_COLORS,
 		PUBLIC_SPACE_LABELS,
+		PUBLIC_SPACE_SEGMENTS,
 		PUBLIC_SPACE_SHORT_LABELS,
 		type PublicSpaceSegment,
 		type PublicSpaceShares,
@@ -263,17 +264,23 @@
 			class="flex flex-wrap items-center gap-1.5"
 			aria-label="Légende, cliquer pour masquer ou afficher une classe"
 		>
-			{#each segmentKeys as key (key)}
-				{@const shown = !params.hidden.includes(key)}
+			{#each PUBLIC_SPACE_SEGMENTS as key (key)}
+				{@const counted = segmentKeys.includes(key)}
+				{@const shown = counted && !params.hidden.includes(key)}
 				<li>
 					<button
 						type="button"
-						aria-pressed={shown}
-						title={PUBLIC_SPACE_LABELS[key]}
+						disabled={!counted}
+						aria-pressed={counted ? shown : undefined}
+						title={counted
+							? PUBLIC_SPACE_LABELS[key]
+							: `${PUBLIC_SPACE_LABELS[key]} : hors calcul avec les options choisies`}
 						onclick={() => (params.hidden = togglePublicSpaceHidden(params.hidden, key))}
-						class="flex min-h-10 items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-1.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none sm:min-h-0 {shown
-							? 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'
-							: 'border-dashed border-gray-300 bg-gray-50 text-gray-400 line-through hover:text-gray-600'}"
+						class="flex min-h-10 items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-1.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-brand-navy focus-visible:outline-none sm:min-h-0 {!counted
+							? 'cursor-not-allowed border-gray-100 bg-white text-gray-300'
+							: shown
+								? 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'
+								: 'border-dashed border-gray-300 bg-gray-50 text-gray-400 line-through hover:text-gray-600'}"
 					>
 						<PublicSpaceSymbol segment={key} badge muted={!shown} size={11} />
 						{PUBLIC_SPACE_SHORT_LABELS[key]}

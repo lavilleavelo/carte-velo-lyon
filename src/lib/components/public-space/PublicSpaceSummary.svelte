@@ -326,7 +326,9 @@
 					</button>
 				{/if}
 			</div>
-			<p class="mt-1 min-h-14 text-lg leading-snug text-gray-800 sm:min-h-7 sm:text-xl">
+			<p
+				class="mt-1 min-h-[3lh] text-lg leading-snug text-gray-800 sm:min-h-[2lh] sm:text-xl xl:min-h-[1lh]"
+			>
 				{#if headline}
 					{headline.intro}{headline.subject}
 					<strong class="font-bold text-brand-navy tabular-nums">{headline.value}&nbsp;%</strong>
