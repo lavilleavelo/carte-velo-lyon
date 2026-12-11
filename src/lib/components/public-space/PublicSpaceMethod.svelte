@@ -75,7 +75,7 @@
 	const CLASSES: { key: PublicSpaceLegendKey; text: string }[] = [
 		{
 			key: 'circulee',
-			text: `La largeur « circulée » relevée par la Métropole, multipliée par la longueur de la rue, moins les couloirs de bus et les bandes cyclables. Sur les voies limitées à ${FAST_ROAD_SPEED} km/h ou plus, toute la chaussée y est comptée.`,
+			text: `La largeur « circulée » relevée par la Métropole, multipliée par la longueur de la rue, moins les couloirs de bus, les bandes et les pistes cyclables sur chaussée et les voies de tram. Sur les voies limitées à ${FAST_ROAD_SPEED} km/h ou plus, toute la chaussée y est comptée.`,
 		},
 		{
 			key: 'stationnement',
@@ -87,7 +87,7 @@
 		},
 		{
 			key: 'velo',
-			text: `Des largeurs types : ${metres(BIKE_LANE_WIDTH)} m pour une bande, ${metres(BIKE_PATH_WIDTH)} m pour une piste, ${metres(BIKE_PATH_TWO_WAY_WIDTH)} m pour une piste à double sens, et ${metres(BIKE_RACK_AREA)} m² par place d’arceau.`,
+			text: `Les pistes et les bandes cartographiées dans OpenStreetMap, avec des largeurs types : ${metres(BIKE_LANE_WIDTH)} m pour une bande, ${metres(BIKE_PATH_WIDTH)} m pour une piste, ${metres(BIKE_PATH_TWO_WAY_WIDTH)} m pour une piste à double sens. Les arceaux recensés par la Métropole comptent pour ${metres(BIKE_RACK_AREA)} m² par place.`,
 		},
 		{
 			key: 'bus',
@@ -314,6 +314,23 @@
 							{metres(TRAM_TRACK_WIDTH)}&nbsp;m par voie.
 						</li>
 						<li>
+							OpenStreetMap indique rarement la largeur d’une piste ou d’une bande&nbsp;: toutes
+							sont comptées avec les largeurs types. Une piste ou une bande est comptée quand elle
+							longe une rue du calcul sur au moins la moitié de sa longueur. Une piste tracée à part
+							est prise sur la chaussée si elle passe à moins de 1,5&nbsp;m du bord de chaussée, sur
+							le trottoir sinon, et toujours sur le trottoir dans une rue piétonne ou une zone de
+							rencontre. Une piste décrite sur la rue elle-même est prise sur la chaussée. Les voies
+							vertes, partagées avec les piétons, et les tracés à l’écart des rues ne sont pas
+							comptés&nbsp;; la carte les montre en tirets.
+						</li>
+						<li>
+							Sur certaines routes étroites, les voitures roulent au centre et se rabattent, pour se
+							croiser, sur deux bandes vélo tracées en pointillés. Ces bandes ne sont pas comptées
+							quand OpenStreetMap les décrit ainsi. La Métropole recense 73&nbsp;km de ces routes,
+							toutes hors de Lyon&nbsp;; sur environ 40&nbsp;% de leur longueur, OpenStreetMap les
+							décrit comme des bandes ordinaires, qui sont alors comptées.
+						</li>
+						<li>
 							Les données ne disent pas de quel côté de la rue se trouvent le stationnement ou un
 							couloir de bus. Sur la carte, ils sont dessinés de façon symétrique ou à droite.
 						</li>
@@ -331,6 +348,15 @@
 							Sur 85&nbsp;km de rues de Lyon où des contributeurs d’OpenStreetMap ont décrit le
 							stationnement côté par côté, notre déduction donne environ 90&nbsp;% de la surface
 							obtenue à partir de leurs relevés. Rue par rue, l’écart peut être plus grand.
+						</li>
+						<li>
+							OpenStreetMap décrit un aménagement cyclable à l’emplacement de plus de 90&nbsp;% des
+							bandes et des pistes recensées par la Métropole, et la longueur comptée ici dépasse la
+							sienne de près de 20&nbsp;%. À l’inverse, environ 90&nbsp;km de bandes et de pistes
+							recensées par la Métropole ne sont pas comptés ici&nbsp;: OpenStreetMap les décrit
+							comme des voies vertes, les trace à l’écart d’une rue, ou ne les décrit pas. Pour les
+							pistes que la Métropole place elle-même sur la chaussée ou sur le trottoir, notre
+							règle fait le même choix sur les trois quarts de leur longueur.
 						</li>
 						<li>
 							À {integer.format(CAR_SPACE_AREA)}&nbsp;m² par place, la surface de stationnement de

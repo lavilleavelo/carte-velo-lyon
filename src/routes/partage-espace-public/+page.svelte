@@ -327,8 +327,8 @@
 			</a>
 		</div>
 		<p class="text-xs text-gray-500">
-			Sources&nbsp;: données ouvertes de la Métropole de Lyon (chaussées et trottoirs, aménagements
-			cyclables) et OpenStreetMap.
+			Sources&nbsp;: données ouvertes de la Métropole de Lyon (chaussées et trottoirs, arceaux vélo)
+			et OpenStreetMap (aménagements cyclables, voies de tram, parkings hors voirie).
 		</p>
 	</header>
 

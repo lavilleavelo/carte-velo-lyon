@@ -31,7 +31,7 @@ export const PUBLIC_SPACE_REFERENCE_GROUPS: PublicSpaceReferenceGroup[] = [
 				title: 'Aménagements cyclables de la Métropole de Lyon',
 				byline: 'Métropole de Lyon · mise à jour en continu',
 				url: `${GRAND_LYON}/amenagements-cyclables-metropole-lyon/info`,
-				note: 'Bandes, pistes et voies vertes, avec leur longueur et leur position sur la chaussée ou le trottoir.',
+				note: 'Bandes, pistes et voies vertes recensées par la Métropole. Ce jeu n’entre pas dans le calcul : il sert à vérifier la couverture d’OpenStreetMap et la place des pistes, sur la chaussée ou sur le trottoir.',
 			},
 			{
 				title: 'Parcs de stationnement vélos de la Métropole de Lyon',
@@ -49,7 +49,7 @@ export const PUBLIC_SPACE_REFERENCE_GROUPS: PublicSpaceReferenceGroup[] = [
 				title: 'OpenStreetMap',
 				byline: '© les contributeurs d’OpenStreetMap · licence ODbL',
 				url: 'https://www.openstreetmap.org/copyright',
-				note: 'Les voies de tram et les parkings de surface hors voirie, relevés par des bénévoles.',
+				note: 'Les pistes et bandes cyclables, les voies vertes, les voies de tram et les parkings de surface hors voirie, relevés par des bénévoles.',
 			},
 		],
 	},

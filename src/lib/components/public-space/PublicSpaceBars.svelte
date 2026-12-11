@@ -70,7 +70,7 @@
 	];
 
 	const CSV_SOURCES =
-		'Sources : Métropole de Lyon (chaussées et trottoirs, aménagements cyclables, arceaux vélo), OpenStreetMap (voies de tram, parkings hors voirie), Insee (population).';
+		'Sources : Métropole de Lyon (chaussées et trottoirs, arceaux vélo), OpenStreetMap (aménagements cyclables, voies de tram, parkings hors voirie), Insee (population).';
 
 	const visibleKeys = $derived(publicSpaceVisibleKeys(segmentKeys, params.hidden));
 
