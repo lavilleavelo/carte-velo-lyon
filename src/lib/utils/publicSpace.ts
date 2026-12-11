@@ -218,11 +218,10 @@ export function publicSpaceCountedKm(zone: PublicSpaceZone): number {
 }
 
 export interface PublicSpaceCycleProps {
-	t: 'bande' | 'piste' | 'voieverte';
 	w: number;
 	o: number;
 	tr?: 1;
-	n?: string;
+	x?: 1;
 	i?: number;
 }
 

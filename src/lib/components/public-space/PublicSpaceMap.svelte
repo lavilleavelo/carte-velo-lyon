@@ -92,7 +92,7 @@
 	const PPM_12 = 0.075;
 	const PPM_22 = 76.8;
 	const MIN_PX = 0.6;
-	const VOIE_VERTE_FACTOR = 0.55;
+	const UNCOUNTED_CYCLE_FACTOR = 0.55;
 	const ESTIMATED_OPACITY = 0.55;
 	const LAYER_PREFIX = 'ps-';
 	const STREET_LAYERS = [
@@ -159,7 +159,7 @@
 		['==', Z, PUBLIC_SPACE_ZCA.zone30],
 		['!', ['has', 'cy']],
 	];
-	const voieVerteFilter: any = ['==', ['get', 't'], 'voieverte'];
+	const uncountedCycleFilter: any = ['==', ['to-number', ['get', 'x'], 0], 1];
 
 	const sidewalkLeftWidth = metres(L);
 	const sidewalkLeftOffset = metres(['*', -1, ['+', ['/', W, 2], ['/', L, 2]]]);
@@ -245,7 +245,7 @@
 		show3D && (AUTO_3D_LAYER_IDS as readonly string[]).includes(id);
 
 	const layerOpacity = $derived(ribbonOpacity(opacity));
-	const voieVerteOpacity = $derived(ribbonOpacity(opacity * VOIE_VERTE_FACTOR));
+	const uncountedCycleOpacity = $derived(ribbonOpacity(opacity * UNCOUNTED_CYCLE_FACTOR));
 	const streetOpacity = $derived(
 		ribbonOpacity(['case', ['has', 'e'], opacity * ESTIMATED_OPACITY, opacity]),
 	);
@@ -819,7 +819,7 @@
 			id="ps-offstreet"
 			data={offStreetData}
 			maxzoom={16}
-			attribution="Parkings hors voirie et tram : © OpenStreetMap"
+			attribution="Vélo, tram et parkings hors voirie&nbsp;: © OpenStreetMap"
 		>
 			<FillLayer
 				id="ps-offstreet-fill"
@@ -1041,7 +1041,7 @@
 				id="ps-cycle-lines"
 				beforeId={labelLayerId}
 				minzoom={ribbonMinZoom}
-				filter={clipped(cycleFilter, ['!', voieVerteFilter])}
+				filter={clipped(cycleFilter, ['!', uncountedCycleFilter])}
 				layout={{ 'line-cap': 'round', 'line-join': 'round', visibility: visibility('velo') }}
 				paint={{
 					'line-color': PUBLIC_SPACE_COLORS.velo,
@@ -1051,16 +1051,20 @@
 				}}
 			/>
 			<LineLayer
-				id="ps-cycle-voieverte"
+				id="ps-cycle-uncounted"
 				beforeId={labelLayerId}
 				minzoom={ribbonMinZoom}
-				filter={clipped(cycleFilter, voieVerteFilter)}
-				layout={{ 'line-cap': 'round', 'line-join': 'round', visibility: visibility('velo') }}
+				filter={clipped(cycleFilter, uncountedCycleFilter)}
+				layout={{
+					'line-join': 'round',
+					visibility: chausseeOnly ? 'none' : visibility('velo'),
+				}}
 				paint={{
 					'line-color': PUBLIC_SPACE_COLORS.velo,
 					'line-width': cycleWidth,
 					'line-offset': cycleOffset,
-					'line-opacity': voieVerteOpacity,
+					'line-opacity': uncountedCycleOpacity,
+					'line-dasharray': [2, 1.5],
 				}}
 			/>
 		</GeoJSONSource>

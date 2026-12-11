@@ -18,12 +18,14 @@ import {
 } from '$lib/config/lyon';
 import {
 	getCachedGrandLyonData,
+	getCachedOverpassCyclewaysData,
 	getCachedOverpassParkingsData,
 	getCachedOverpassTramTracksData,
 } from '$lib/server/cache';
 import { featureByInsee } from '$lib/server/communeBoundary';
 import { compressedBody, type CompressedBody } from '$lib/server/compressedBody';
 import { EMPTY_FEATURE_COLLECTION, bboxOfGeom, pointInGeom } from '$lib/utils/geoFilter';
+import { classifyOsmCycleway } from '$lib/utils/osmCycleway';
 import {
 	FAST_ROAD_SPEED,
 	NARROW_SIDEWALK_WIDTH,
@@ -51,7 +53,12 @@ const PISTE_BIDIRECTIONAL_WIDTH = 3;
 const VOIE_VERTE_WIDTH = 3;
 const BIKE_PARKING_M2_PER_PLACE = 1;
 const UNKNOWN_DRIVING_WIDTH = 6;
-const STREET_MATCH_DISTANCE = 4;
+const CYCLE_SAMPLE_M = 10;
+const LANE_MATCH_DISTANCE = 8;
+const TRACK_MATCH_DISTANCE = 30;
+const TRACK_SIDE_MARGIN = 3;
+const TRACK_KERB_GAP = 1.5;
+const PARALLEL_MIN_COS = 0.8;
 const PEDESTRIAN_SPEED = 5;
 const TRAM_SAMPLE_M = 10;
 const DEDICATED_CYCLE_SHARE = 0.5;
@@ -98,7 +105,7 @@ interface OffStreetParking {
 
 interface Sources {
 	streets: FeatureCollection;
-	cycle: FeatureCollection;
+	cycle: OverpassData;
 	parking: FeatureCollection;
 	parks: FeatureCollection;
 	osmParkings: OverpassData;
@@ -147,12 +154,40 @@ interface Raw {
 	noSideM: number;
 }
 
-interface CycleSpec {
-	t: PublicSpaceCycleProps['t'];
-	lane: number;
-	sides: 1 | 2;
+interface CycleSide {
+	kind: 'bande' | 'piste';
+	width: number;
+}
+
+interface CycleTags {
+	own: 'piste' | 'shared' | null;
+	width: number;
+	left: CycleSide | null;
+	right: CycleSide | null;
+}
+
+interface CycleRun {
+	insee: string;
+	coordinates: Position[];
+	width: number;
+	offset: number;
 	onTrottoir: boolean;
-	offStreet: boolean;
+	counted: boolean;
+}
+
+type CycleTotals = Pick<Raw, 'bande' | 'pisteChaussee' | 'pisteTrottoir' | 'bandeM' | 'pisteM'>;
+
+interface CycleNetwork {
+	runs: CycleRun[];
+	totals: Map<string, CycleTotals>;
+	streetCycle: boolean[];
+}
+
+interface StreetMatch {
+	street: number;
+	distance: number;
+	left: boolean;
+	sameDirection: boolean;
 }
 
 interface StreetWidths {
@@ -186,8 +221,7 @@ interface Derived {
 	streetKind: StreetKind[];
 	widths: MapWidths[];
 	grid: Map<string, StreetSegment[]>;
-	streetCycle: boolean[];
-	cycleInsee: string[];
+	cycle: CycleNetwork;
 	parkInsee: (string | null)[];
 	offStreet: OffStreetParking[];
 	tram: TramRun[];
@@ -260,28 +294,6 @@ function distanceM(a: Position, b: Position): number {
 	const [ax, ay] = toMetres(a);
 	const [bx, by] = toMetres(b);
 	return Math.hypot(bx - ax, by - ay);
-}
-
-function cycleSpec(p: Props): CycleSpec | null {
-	if (p.validite !== 'Validé') return null;
-	const type = str(p.typeamenagement);
-	const position = str(p.positionnement);
-	const sides = position.startsWith('Bilat') ? 2 : 1;
-	const onTrottoir = p.localisation === 'Sur trottoir';
-	const offStreet =
-		p.localisation === 'Sans objet' ||
-		(p.environnement != null && p.environnement !== 'Voie de circulation');
-	if (type === 'Bande Cyclable') {
-		return { t: 'bande', lane: BANDE_WIDTH, sides, onTrottoir: false, offStreet };
-	}
-	if (type === 'Piste Cyclable') {
-		const lane = position.includes('bidirectionnelle') ? PISTE_BIDIRECTIONAL_WIDTH : PISTE_WIDTH;
-		return { t: 'piste', lane, sides, onTrottoir, offStreet };
-	}
-	if (type === 'Voie verte') {
-		return { t: 'voieverte', lane: VOIE_VERTE_WIDTH, sides: 1, onTrottoir, offStreet };
-	}
-	return null;
 }
 
 function streetName(p: Props): string {
@@ -734,24 +746,199 @@ function tramRuns(
 	return value;
 }
 
-function streetsWithCycleFacility(sources: Sources, grid: Map<string, StreetSegment[]>): boolean[] {
-	const matched = new Float64Array(sources.streets.features.length);
-	for (const feature of sources.cycle.features) {
-		const spec = cycleSpec(props(feature));
-		if (!spec || spec.t === 'voieverte' || spec.offStreet) continue;
-		for (const part of lineParts(feature.geometry)) {
-			for (let k = 0; k < part.length - 1; k++) {
-				const [ax, ay] = toMetres(part[k]);
-				const [bx, by] = toMetres(part[k + 1]);
-				const street = nearestStreet(grid, (ax + bx) / 2, (ay + by) / 2);
-				if (street >= 0) matched[street] += Math.hypot(bx - ax, by - ay);
+const CYCLE_TOTAL_KEYS = ['bande', 'pisteChaussee', 'pisteTrottoir', 'bandeM', 'pisteM'] as const;
+
+function cycleTags(tags: Record<string, string>): CycleTags | null {
+	const spec: CycleTags = { own: null, width: 0, left: null, right: null };
+	for (const c of classifyOsmCycleway(tags)) {
+		if (c.typeamenagement === 'Voie verte') {
+			if (tags.highway === 'pedestrian') return null;
+			return { ...spec, own: 'shared', width: VOIE_VERTE_WIDTH };
+		}
+		const piste = c.typeamenagement === 'Piste Cyclable';
+		if (!piste && (c.typeamenagement !== 'Bande Cyclable' || c.advisory)) continue;
+		const oneway =
+			c.side === 'center'
+				? tags.oneway
+				: (tags[`cycleway:${c.side}:oneway`] ?? tags['cycleway:both:oneway']);
+		const twoWay = c.bidirectional && oneway !== '-1';
+		const width = !piste ? BANDE_WIDTH : twoWay ? PISTE_BIDIRECTIONAL_WIDTH : PISTE_WIDTH;
+		if (piste && tags.highway === 'cycleway') return { ...spec, own: 'piste', width };
+		spec[c.side === 'right' ? 'right' : 'left'] = { kind: piste ? 'piste' : 'bande', width };
+	}
+	return spec.left || spec.right ? spec : null;
+}
+
+function parallelStreet(
+	grid: Map<string, StreetSegment[]>,
+	x: number,
+	y: number,
+	ux: number,
+	uy: number,
+	maxDistance: number,
+): StreetMatch | null {
+	const i = Math.floor(x / GRID_CELL);
+	const j = Math.floor(y / GRID_CELL);
+	let best: StreetMatch | null = null;
+	for (let a = i - 1; a <= i + 1; a++) {
+		for (let b = j - 1; b <= j + 1; b++) {
+			for (const segment of grid.get(`${a},${b}`) ?? []) {
+				const dx = segment.bx - segment.ax;
+				const dy = segment.by - segment.ay;
+				const dot = dx * ux + dy * uy;
+				if (Math.abs(dot) < PARALLEL_MIN_COS * Math.hypot(dx, dy)) continue;
+				const distance = distanceToSegment(x, y, segment);
+				if (distance > maxDistance || (best && distance >= best.distance)) continue;
+				best = {
+					street: segment.street,
+					distance,
+					left: dx * (y - segment.ay) - dy * (x - segment.ax) > 0,
+					sameDirection: dot > 0,
+				};
 			}
 		}
 	}
-	return sources.streets.features.map((feature, index) => {
-		const length = num(props(feature).longueurcalculee);
-		return length > 0 && matched[index] >= length * DEDICATED_CYCLE_SHARE;
-	});
+	return best;
+}
+
+function cycleNetwork(
+	osm: OverpassData,
+	streets: Feature[],
+	grid: Map<string, StreetSegment[]>,
+	widths: MapWidths[],
+	kinds: StreetKind[],
+): CycleNetwork {
+	const matched = new Float64Array(streets.length);
+	const carStreet = streets.map((feature) => carZca(zcaCode(props(feature))));
+	const usable = kinds.map(
+		(kind) => kind === 'measured' || kind === 'street' || kind === 'pedestrian',
+	);
+	const totals = new Map<string, CycleTotals>();
+	const runs: CycleRun[] = [];
+
+	const totalsFor = (insee: string): CycleTotals => {
+		let value = totals.get(insee);
+		if (!value) {
+			value = { bande: 0, pisteChaussee: 0, pisteTrottoir: 0, bandeM: 0, pisteM: 0 };
+			totals.set(insee, value);
+		}
+		return value;
+	};
+
+	const addRun = (spec: CycleTags, insee: string, coordinates: Position[]) => {
+		const maxDistance = spec.own ? TRACK_MATCH_DISTANCE : LANE_MATCH_DISTANCE;
+		const perStreet = new Map<number, number>();
+		let lengthM = 0;
+		let alongM = 0;
+		let trottoirM = 0;
+		let lateral = 0;
+		for (let k = 0; k < coordinates.length - 1 && spec.own !== 'shared'; k++) {
+			const [ax, ay] = toMetres(coordinates[k]);
+			const [bx, by] = toMetres(coordinates[k + 1]);
+			const length = Math.hypot(bx - ax, by - ay);
+			if (length === 0) continue;
+			lengthM += length;
+			const steps = Math.ceil(length / CYCLE_SAMPLE_M);
+			const step = length / steps;
+			const ux = (bx - ax) / length;
+			const uy = (by - ay) / length;
+			for (let n = 0; n < steps; n++) {
+				const t = (n + 0.5) / steps;
+				const match = parallelStreet(
+					grid,
+					ax + t * (bx - ax),
+					ay + t * (by - ay),
+					ux,
+					uy,
+					maxDistance,
+				);
+				if (!match || !usable[match.street]) continue;
+				const s = widths[match.street];
+				if (spec.own) {
+					const gap = match.distance - s.w / 2;
+					if (gap > (match.left ? s.l : s.r) + TRACK_SIDE_MARGIN) continue;
+					if (gap > TRACK_KERB_GAP || !carStreet[match.street]) trottoirM += step;
+				} else {
+					lateral += (match.left === match.sameDirection ? -1 : 1) * match.distance * step;
+				}
+				perStreet.set(match.street, (perStreet.get(match.street) ?? 0) + step);
+				alongM += step;
+			}
+		}
+		const counted = alongM > 0 && alongM * 2 >= lengthM;
+		const total = counted ? totalsFor(insee) : null;
+		if (counted) for (const [street, length] of perStreet) matched[street] += length;
+		if (spec.own) {
+			const onTrottoir = trottoirM * 2 > alongM;
+			if (total && spec.own === 'piste') {
+				total.pisteM += lengthM;
+				total[onTrottoir ? 'pisteTrottoir' : 'pisteChaussee'] += alongM * spec.width;
+			}
+			runs.push({ insee, coordinates, width: spec.width, offset: 0, onTrottoir, counted });
+			return;
+		}
+		let main = -1;
+		for (const [street, length] of perStreet) {
+			if (main < 0 || length > perStreet.get(main)!) main = street;
+		}
+		const driving = main >= 0 && widths[main].c > 0 ? widths[main].c : UNKNOWN_DRIVING_WIDTH;
+		const shift = alongM > 0 ? lateral / alongM : 0;
+		if (total && (spec.left?.kind === 'bande' || spec.right?.kind === 'bande')) {
+			total.bandeM += lengthM;
+		}
+		if (total && (spec.left?.kind === 'piste' || spec.right?.kind === 'piste')) {
+			total.pisteM += lengthM;
+		}
+		for (const sign of [1, -1]) {
+			const side = sign > 0 ? spec.right : spec.left;
+			if (!side) continue;
+			const { width } = side;
+			if (total) total[side.kind === 'bande' ? 'bande' : 'pisteChaussee'] += alongM * width;
+			runs.push({
+				insee,
+				coordinates,
+				width,
+				offset: sign * Math.max(driving / 2 - width / 2, width / 2) - shift,
+				onTrottoir: false,
+				counted,
+			});
+		}
+	};
+
+	for (const element of osm.elements) {
+		if (element.type !== 'way') continue;
+		const spec = cycleTags(element.tags ?? {});
+		if (!spec) continue;
+		const line = overpassRing(element.geometry);
+		let insee: string | null = null;
+		let coordinates: Position[] = [];
+		const flush = () => {
+			if (insee && coordinates.length > 1) addRun(spec, insee, coordinates);
+			coordinates = [];
+		};
+		for (let k = 0; k < line.length - 1; k++) {
+			const a = line[k];
+			const b = line[k + 1];
+			const here = communeAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+			if (here !== insee) {
+				flush();
+				insee = here;
+			}
+			if (!here) continue;
+			if (coordinates.length === 0) coordinates.push(a);
+			coordinates.push(b);
+		}
+		flush();
+	}
+
+	return {
+		runs,
+		totals,
+		streetCycle: streets.map((feature, index) => {
+			const length = num(props(feature).longueurcalculee);
+			return length > 0 && matched[index] >= length * DEDICATED_CYCLE_SHARE;
+		}),
+	};
 }
 
 function computeDerived(sources: Sources): Derived {
@@ -781,10 +968,7 @@ function computeDerived(sources: Sources): Derived {
 		streetKind: kinds,
 		widths,
 		grid,
-		streetCycle: streetsWithCycleFacility(sources, grid),
-		cycleInsee: sources.cycle.features.map((feature) =>
-			featureInsee(props(feature).insee1, feature.geometry),
-		),
+		cycle: cycleNetwork(sources.cycle, streets, grid, widths, kinds),
 		parkInsee: sources.parks.features.map((feature) =>
 			feature.geometry ? polygonInsee(feature.geometry) : null,
 		),
@@ -872,25 +1056,15 @@ function computeRaw(sources: Sources, derived: Derived): Map<string, Raw> {
 		raw.stationnement += Math.max(0, chaussee - circulee - Math.max(0, bus - circulee));
 		raw.bus += bus;
 		raw.circulee += driving;
-		if (zca === PUBLIC_SPACE_ZCA.zone30 && !derived.streetCycle[index]) {
+		if (zca === PUBLIC_SPACE_ZCA.zone30 && !derived.cycle.streetCycle[index]) {
 			raw.circuleeZone30 += driving;
 		}
 	});
 
-	sources.cycle.features.forEach((feature, index) => {
-		const p = props(feature);
-		const spec = cycleSpec(p);
-		if (!spec || spec.t === 'voieverte') return;
-		const raw = rawFor(derived.cycleInsee[index]);
-		const length = num(p.longueur);
-		const area = length * spec.lane * spec.sides;
-		if (spec.t === 'bande') raw.bandeM += length;
-		else raw.pisteM += length;
-		if (spec.offStreet) return;
-		if (spec.t === 'bande') raw.bande += area;
-		else if (spec.onTrottoir) raw.pisteTrottoir += area;
-		else raw.pisteChaussee += area;
-	});
+	for (const [insee, totals] of derived.cycle.totals) {
+		const raw = rawFor(insee);
+		for (const key of CYCLE_TOTAL_KEYS) raw[key] += totals[key];
+	}
 
 	for (const feature of sources.parking.features) {
 		const p = props(feature);
@@ -1056,38 +1230,6 @@ function distanceToSegment(x: number, y: number, s: StreetSegment): number {
 	return Math.hypot(x - s.ax - t * dx, y - s.ay - t * dy);
 }
 
-function nearestStreet(grid: Map<string, StreetSegment[]>, x: number, y: number): number {
-	const i = Math.floor(x / GRID_CELL);
-	const j = Math.floor(y / GRID_CELL);
-	let best = STREET_MATCH_DISTANCE;
-	let street = -1;
-	for (let a = i - 1; a <= i + 1; a++) {
-		for (let b = j - 1; b <= j + 1; b++) {
-			for (const segment of grid.get(`${a},${b}`) ?? []) {
-				const d = distanceToSegment(x, y, segment);
-				if (d < best) {
-					best = d;
-					street = segment.street;
-				}
-			}
-		}
-	}
-	return street;
-}
-
-function cycleOffsets(spec: CycleSpec, street: StreetWidths | null): number[] {
-	const half = spec.lane / 2;
-	const measured = street !== null && street.w > 0;
-	if (spec.t === 'voieverte') return [spec.onTrottoir && measured ? street.w / 2 + half : 0];
-	if (!street) return spec.sides === 2 ? [half, -half] : [0];
-	const driving = measured ? street.c : UNKNOWN_DRIVING_WIDTH;
-	const kerb = measured ? street.w : UNKNOWN_DRIVING_WIDTH;
-	const offset = spec.onTrottoir
-		? kerb / 2 + half
-		: Math.max(driving / 2 - half, spec.sides === 2 ? half : 0);
-	return spec.sides === 2 ? [offset, -offset] : [offset];
-}
-
 function kindProps(kind: StreetKind): Pick<PublicSpaceStreetProps, 'e' | 'u'> {
 	if (kind === 'street') return { e: PUBLIC_SPACE_ESTIMATED.street };
 	if (kind === 'pedestrian') return { e: PUBLIC_SPACE_ESTIMATED.pedestrian };
@@ -1102,7 +1244,7 @@ function inseeProp(insee: unknown): { i?: number } {
 }
 
 function computeMapData(sources: Sources, derived: Derived, partial: boolean): PublicSpaceMapData {
-	const { widths, grid } = derived;
+	const { widths } = derived;
 	const streets: Feature<LineString, PublicSpaceStreetProps>[] = [];
 
 	sources.streets.features.forEach((feature, index) => {
@@ -1127,55 +1269,25 @@ function computeMapData(sources: Sources, derived: Derived, partial: boolean): P
 					len: round(num(p.longueurcalculee), 1),
 					...inseeProp(derived.streetInsee[index]),
 					...(excluded !== undefined ? { ex: excluded } : {}),
-					...(derived.streetCycle[index] ? { cy: 1 as const } : {}),
+					...(derived.cycle.streetCycle[index] ? { cy: 1 as const } : {}),
 					...kindProps(kind),
 				},
 			});
 		}
 	});
 
-	const cycle: Feature<LineString, PublicSpaceCycleProps>[] = [];
-
-	sources.cycle.features.forEach((feature, index) => {
-		const p = props(feature);
-		const spec = cycleSpec(p);
-		if (!spec) return;
-		const name = str(p.nom);
-		const emit = (coordinates: Position[], street: number) => {
-			for (const o of cycleOffsets(spec, street >= 0 ? widths[street] : null)) {
-				cycle.push({
-					type: 'Feature',
-					geometry: { type: 'LineString', coordinates: coordinates.map(roundPosition) },
-					properties: {
-						t: spec.t,
-						w: spec.lane,
-						o: round(o, 2),
-						...(spec.onTrottoir ? { tr: 1 as const } : {}),
-						...(name ? { n: name } : {}),
-						...inseeProp(derived.cycleInsee[index]),
-					},
-				});
-			}
-		};
-
-		for (const part of lineParts(feature.geometry)) {
-			let run: Position[] = [];
-			let runStreet = -1;
-			for (let k = 0; k < part.length - 1; k++) {
-				const [ax, ay] = toMetres(part[k]);
-				const [bx, by] = toMetres(part[k + 1]);
-				const street = spec.offStreet ? -1 : nearestStreet(grid, (ax + bx) / 2, (ay + by) / 2);
-				if (run.length > 0 && street !== runStreet) {
-					emit(run, runStreet);
-					run = [];
-				}
-				if (run.length === 0) run.push(part[k]);
-				run.push(part[k + 1]);
-				runStreet = street;
-			}
-			if (run.length > 1) emit(run, runStreet);
-		}
-	});
+	const cycle = derived.cycle.runs.map(
+		(run): Feature<LineString, PublicSpaceCycleProps> => ({
+			type: 'Feature',
+			geometry: { type: 'LineString', coordinates: run.coordinates.map(roundPosition) },
+			properties: {
+				w: run.width,
+				o: round(run.offset, 2),
+				...(run.counted ? (run.onTrottoir ? { tr: 1 as const } : {}) : { x: 1 as const }),
+				i: Number(run.insee),
+			},
+		}),
+	);
 
 	const sejour: Feature<Polygon | MultiPolygon, PublicSpaceSejourProps>[] = [];
 	sources.parks.features.forEach((feature, index) => {
@@ -1282,10 +1394,7 @@ async function loadOverpass(label: string, load: () => Promise<unknown>): Promis
 	return EMPTY_OVERPASS;
 }
 
-async function loadOptional(
-	type: 'voirie' | 'parking' | 'parks',
-	label: string,
-): Promise<FeatureCollection> {
+async function loadOptional(type: 'parking' | 'parks', label: string): Promise<FeatureCollection> {
 	try {
 		return (await getCachedGrandLyonData(type)) as FeatureCollection;
 	} catch (error) {
@@ -1297,7 +1406,7 @@ async function loadOptional(
 async function loadSources(): Promise<Sources> {
 	const [streets, cycle, parking, parks, osmParkings, osmTram] = await Promise.all([
 		getCachedGrandLyonData('speedLimits') as Promise<FeatureCollection>,
-		loadOptional('voirie', 'cycle facilities'),
+		loadOverpass('cycleways', getCachedOverpassCyclewaysData),
 		loadOptional('parking', 'bike parking'),
 		loadOptional('parks', 'parks'),
 		loadOverpass('parkings', getCachedOverpassParkingsData),
@@ -1324,7 +1433,7 @@ function isPartial(sources: Sources): boolean {
 	return (
 		sources.osmParkings === EMPTY_OVERPASS ||
 		sources.osmTram === EMPTY_OVERPASS ||
-		sources.cycle === EMPTY_FEATURE_COLLECTION ||
+		sources.cycle === EMPTY_OVERPASS ||
 		sources.parking === EMPTY_FEATURE_COLLECTION ||
 		sources.parks === EMPTY_FEATURE_COLLECTION
 	);

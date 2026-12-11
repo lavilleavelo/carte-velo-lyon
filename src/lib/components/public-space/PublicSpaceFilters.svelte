@@ -90,6 +90,15 @@
 		</span>
 		Bande claire, axe pointillé&nbsp;: largeur estimée
 	</p>
+	<p class="flex items-center gap-2 px-1 text-[11px] text-gray-500">
+		<span class="inline-flex h-2.5 w-4 shrink-0 items-center" aria-hidden="true">
+			<span
+				class="w-full border-t-[3px] border-dashed opacity-55"
+				style:border-color={PUBLIC_SPACE_COLORS.velo}
+			></span>
+		</span>
+		Vélo en tirets&nbsp;: voie verte ou tracé à l’écart des rues, hors calcul
+	</p>
 	<button
 		type="button"
 		disabled={params.hidden.length === 0}
