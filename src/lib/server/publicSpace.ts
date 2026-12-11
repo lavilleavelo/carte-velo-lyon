@@ -757,12 +757,7 @@ function cycleTags(tags: Record<string, string>): CycleTags | null {
 		}
 		const piste = c.typeamenagement === 'Piste Cyclable';
 		if (!piste && (c.typeamenagement !== 'Bande Cyclable' || c.advisory)) continue;
-		const oneway =
-			c.side === 'center'
-				? tags.oneway
-				: (tags[`cycleway:${c.side}:oneway`] ?? tags['cycleway:both:oneway']);
-		const twoWay = c.bidirectional && oneway !== '-1';
-		const width = !piste ? BANDE_WIDTH : twoWay ? PISTE_BIDIRECTIONAL_WIDTH : PISTE_WIDTH;
+		const width = !piste ? BANDE_WIDTH : c.bidirectional ? PISTE_BIDIRECTIONAL_WIDTH : PISTE_WIDTH;
 		if (piste && tags.highway === 'cycleway') return { ...spec, own: 'piste', width };
 		spec[c.side === 'right' ? 'right' : 'left'] = { kind: piste ? 'piste' : 'bande', width };
 	}

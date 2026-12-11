@@ -78,6 +78,7 @@ export type Classification = {
 	side: Side;
 	bidirectional?: boolean;
 	advisory?: boolean;
+	contraflow?: boolean;
 };
 
 function sideOffset(side: Side): number {
@@ -166,8 +167,8 @@ export function classifyOsmCycleway(tags: Record<string, any>): Classification[]
 
 	if (tags.highway === 'cycleway') {
 		const onewayBicycle = tags['oneway:bicycle'];
-		const oneway = tags.oneway;
-		const bidirectional = onewayBicycle === 'no' || (oneway !== 'yes' && onewayBicycle !== 'yes');
+		const oneway = tags.oneway === 'yes' || tags.oneway === '-1';
+		const bidirectional = onewayBicycle === 'no' || (!oneway && onewayBicycle !== 'yes');
 		results.push({ typeamenagement: 'Piste Cyclable', side: 'center', bidirectional });
 		return results;
 	}
@@ -220,10 +221,7 @@ export function classifyOsmCycleway(tags: Record<string, any>): Classification[]
 
 	const isCentered = (type: string) => type === 'Double sens cyclable';
 
-	const sideIsBidir = (sideKey: string) => {
-		const ow = tags[`${sideKey}:oneway`];
-		return ow === 'no' || ow === '-1';
-	};
+	const sideIsBidir = (sideKey: string) => tags[`${sideKey}:oneway`] === 'no';
 
 	const isAdvisory =
 		tags['cycleway:both:lane'] === 'advisory' || tags['cycleway:lane'] === 'advisory';
@@ -290,12 +288,14 @@ export function classifyOsmCycleway(tags: Record<string, any>): Classification[]
 		) {
 			r.advisory = true;
 		}
+		const sideKey = tags['cycleway:both'] ? 'cycleway:both' : `cycleway:${r.side}`;
+		if (hasSideTags && tags[`${sideKey}:oneway`] === '-1') r.contraflow = true;
 	}
 
 	const hasDsc = results.some((r) => r.typeamenagement === 'Double sens cyclable');
 	const contraflowHandled =
 		results.length > 0 &&
-		(results.some((r) => r.bidirectional) ||
+		(results.some((r) => r.bidirectional || r.contraflow) ||
 			(results.some((r) => r.side === 'left') && results.some((r) => r.side === 'right')));
 
 	if (!hasDsc && !contraflowHandled) {
