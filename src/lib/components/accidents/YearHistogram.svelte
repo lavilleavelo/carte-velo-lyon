@@ -10,6 +10,7 @@
 		dataMinYear,
 		dataMaxYear,
 		labellisationBreakYear,
+		showIntensity = true,
 		onSelectYear,
 	}: {
 		yearHistogram: { year: number; breakdown: Breakdown; total: number }[];
@@ -20,6 +21,7 @@
 		dataMinYear: number;
 		dataMaxYear: number;
 		labellisationBreakYear?: number;
+		showIntensity?: boolean;
 		onSelectYear: (year: number) => void;
 	} = $props();
 
@@ -108,32 +110,36 @@
 					vector-effect="non-scaling-stroke"
 				/>
 			{/if}
-			<polyline
-				points={intensityPoints}
-				fill="none"
-				stroke="#2563eb"
-				stroke-width="2"
-				stroke-linejoin="round"
-				stroke-linecap="round"
-				stroke-dasharray="3 2"
-				vector-effect="non-scaling-stroke"
-			/>
+			{#if showIntensity}
+				<polyline
+					points={intensityPoints}
+					fill="none"
+					stroke="#2563eb"
+					stroke-width="2"
+					stroke-linejoin="round"
+					stroke-linecap="round"
+					stroke-dasharray="3 2"
+					vector-effect="non-scaling-stroke"
+				/>
+			{/if}
 		</svg>
 	{/if}
 </div>
-<div class="mt-1 flex items-baseline justify-between gap-2 text-[10px] tabular-nums">
+<div class="mt-1 flex h-4 items-baseline justify-between gap-2 text-[10px] tabular-nums">
 	<span class="text-gray-400">{dataMinYear}</span>
 	{#if hoveredYear !== null}
 		{@const hv = yearHistogram.find((d) => d.year === hoveredYear)}
 		{@const intensity = VELO_INTENSITY[hoveredYear]}
 		<span class="flex items-center gap-2 font-semibold text-gray-700">
-			<span class="inline-block w-1" style="border-top: 2px solid #2563eb;"></span>
+			{#if showIntensity}
+				<span class="inline-block w-1" style="border-top: 2px solid #2563eb;"></span>
+			{/if}
 			<span>{hoveredYear} : {numFmt.format(hv?.total ?? 0)}</span>
-			{#if intensity != null}
+			{#if showIntensity && intensity != null}
 				<span class="font-normal text-blue-700">· pratique ×{(intensity / 100).toFixed(2)}</span>
 			{/if}
 		</span>
-	{:else}
+	{:else if showIntensity}
 		<span class="flex items-center gap-1 text-gray-500">
 			<span class="inline-block w-3" style="border-top: 2px solid #2563eb;"></span>
 			<span title="Source : Métropole de Lyon, Janvier 2025"

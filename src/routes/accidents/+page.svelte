@@ -7,6 +7,7 @@
 		FullScreenControl,
 		GeoJSONSource,
 		CircleLayer,
+		HeatmapLayer,
 		CustomControl,
 		Marker,
 		Popup,
@@ -37,18 +38,30 @@
 	import Info from '@lucide/svelte/icons/info';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import CircleDot from '@lucide/svelte/icons/circle-dot';
+	import Flame from '@lucide/svelte/icons/flame';
+	import Grip from '@lucide/svelte/icons/grip';
+	import Shuffle from '@lucide/svelte/icons/shuffle';
+	import X from '@lucide/svelte/icons/x';
 	import MobileDrawer from '$lib/components/MobileDrawer.svelte';
-	import accidentsUrl from '$lib/data/accidents-velo.json?url';
+	import accidentsUrl from '$lib/data/accidents-tous.json?url';
+	import franceUrl from '$lib/data/accidents-france.json?url';
+	import { franceBenchmark, type FranceCounts } from '$lib/components/accidents/benchmark';
 	import communeIndex from '$lib/data/communes/_index.json';
-	import type { Feature, FeatureCollection, Point } from 'geojson';
+	import type { FeatureCollection, Point } from 'geojson';
 	import * as maplibregl from 'maplibre-gl';
 	import {
 		GRAVITIES,
 		DEFAULT_GRAVITIES,
-		VICTIM_VEHICLES,
+		ACCIDENT_SCOPES,
+		EVERY_VICTIM_VEHICLE,
+		SCOPE_VICTIM_VEHICLES,
 		COLLISION_TYPES,
 		AGE_BUCKETS,
 		HOURS,
+		SEX_FILTERS,
+		ageBucketOf,
+		currentTypes,
 		arrondissementOf,
 		cityOf,
 		emptyBreakdown,
@@ -63,14 +76,54 @@
 	import MethodologyDialog from '$lib/components/accidents/MethodologyDialog.svelte';
 	import MapPills from '$lib/components/accidents/MapPills.svelte';
 	import YearHistogram from '$lib/components/accidents/YearHistogram.svelte';
+	import SexFilter from '$lib/components/accidents/SexFilter.svelte';
 	import AgeHistogram from '$lib/components/accidents/AgeHistogram.svelte';
 	import CommuneFilter from '$lib/components/accidents/CommuneFilter.svelte';
 	import StreetFilter from '$lib/components/accidents/StreetFilter.svelte';
 	import HourFilter from '$lib/components/accidents/HourFilter.svelte';
 	import AccidentInsights from '$lib/components/accidents/AccidentInsights.svelte';
 	import CollapsibleSection from '$lib/components/accidents/CollapsibleSection.svelte';
+	import AccidentCharts from '$lib/components/accidents/AccidentCharts.svelte';
+	import { summarizeFilters } from '$lib/components/accidents/filterSummary';
+	import {
+		FLOW_DIMENSION_IDS,
+		FLOW_EXTRA_IDS,
+		VICTIM_FOCUS_IDS,
+		type FlowSelection,
+		type VictimSelection,
+	} from '$lib/components/accidents/chartGroups';
+	import {
+		decodeAccidents,
+		type AccidentDataset,
+		type AccidentFeature,
+		type AccidentPoint,
+		type RawAccidents,
+	} from '$lib/components/accidents/allAccidents';
 
-	const DEFAULT_VICTIM_VEHICLES = VICTIM_VEHICLES.slice() as string[];
+	const DEFAULT_VICTIM_VEHICLES = EVERY_VICTIM_VEHICLE.slice();
+	const VIEWS = [
+		{ id: 'points', label: 'Points', icon: CircleDot },
+		{ id: 'heatmap', label: 'Points chauds', icon: Flame },
+		{ id: 'flow', label: 'Collisions', icon: Shuffle },
+		{ id: 'dots', label: 'Répartition', icon: Grip },
+	] as const;
+	const SCOPES = [
+		{
+			id: 'velo',
+			label: 'Vélos et EDPM',
+			summary: 'Accidents impliquant au moins un vélo, VAE ou EDPM',
+			other: 'tous',
+			switchLabel: 'Voir tous les usagers',
+		},
+		{
+			id: 'tous',
+			label: 'Tous les usagers',
+			summary: 'Accidents corporels de la circulation, tous usagers confondus',
+			other: 'velo',
+			switchLabel: 'Voir vélos et EDPM',
+		},
+	] as const;
+	const HEATMAP_POINTS_ZOOM = 14.5;
 	const GRAVITY_DRAW_ORDER = [...GRAVITIES].reverse();
 	const MINOR_GRAVITIES = new Set(['Blessé léger', 'Indemne']);
 
@@ -90,10 +143,18 @@
 	const COMMUNES_OTHER = ALL_COMMUNES.filter((c) => !c.slug.startsWith('lyon-'));
 
 	const paramsSchema = type({
+		scope: type.enumerated(...ACCIDENT_SCOPES).default(() => 'velo'),
+		view: type.enumerated(...VIEWS.map((v) => v.id)).default(() => 'points'),
+		flowBy: type.enumerated(...FLOW_DIMENSION_IDS).default(() => 'victime'),
+		focus: type.enumerated(...VICTIM_FOCUS_IDS).default(() => 'toutes'),
+		extra: type.enumerated(...FLOW_EXTRA_IDS).default(() => 'aucune'),
+		dotGravity: type('boolean').default(() => true),
 		yearFrom: type('number').default(() => MIN_YEAR_DEFAULT),
 		yearTo: type('number').default(() => MAX_YEAR_DEFAULT),
 		hourFrom: type('number').default(() => 0),
 		hourTo: type('number').default(() => 24),
+		sex: type.enumerated(...SEX_FILTERS.map((s) => s.id)).default(() => 'tous'),
+		ages: type('string[]').default(() => []),
 		gravities: type('string[]').default(() => DEFAULT_GRAVITIES),
 		vehicles: type('string[]').default(() => DEFAULT_VICTIM_VEHICLES),
 		collisions: type('string[]').default(() => COLLISION_TYPES as unknown as string[]),
@@ -111,12 +172,22 @@
 		lat: type('number').default(() => 0),
 	});
 	const params = useSearchParams(paramsSchema, { pushHistory: false, noScroll: true });
+	const currentScope = $derived(params.scope);
+	const currentView = $derived(params.view);
+	const chartView = $derived(currentView === 'flow' || currentView === 'dots' ? currentView : null);
+	let flowSelection = $state<FlowSelection | null>(null);
+	let mapSelection = $state.raw<VictimSelection | null>(null);
+	const activeSelection = $derived(chartView ? null : mapSelection);
+	const yearFrom = $derived(params.yearFrom);
+	const yearTo = $derived(params.yearTo);
 
 	const gravitiesParam = stableDerived(() => params.gravities);
 	const collisionsParam = stableDerived(() => params.collisions);
 	const vehiclesParam = stableDerived(() => params.vehicles);
 	const communesParam = stableDerived(() => params.communes);
 	const streetsParam = stableDerived(() => params.streets);
+	const agesParam = stableDerived(() => params.ages);
+	const sexFilter = $derived(params.sex);
 
 	let communeSearch = $state('');
 
@@ -167,31 +238,55 @@
 	});
 
 	const accidentsQuery = createQuery(() => ({
-		queryKey: ['accidents-velo'],
-		queryFn: async (): Promise<FeatureCollection<Point, AccidentProps>> => {
+		queryKey: ['accidents-tous'],
+		queryFn: async (): Promise<AccidentDataset> => {
 			const r = await fetch(accidentsUrl);
 			if (!r.ok) throw new Error('Failed to fetch accidents data');
-			return (await r.json()) as FeatureCollection<Point, AccidentProps>;
+			return decodeAccidents((await r.json()) as RawAccidents);
 		},
 		staleTime: Infinity,
+		structuralSharing: false,
 	}));
 
-	const allFeatures = $derived<Feature<Point, AccidentProps>[]>(
-		accidentsQuery.data?.features ?? [],
-	);
+	const franceQuery = createQuery(() => ({
+		queryKey: ['accidents-france'],
+		queryFn: async (): Promise<FranceCounts> => {
+			const r = await fetch(franceUrl);
+			if (!r.ok) throw new Error('Failed to fetch national accidents data');
+			return (await r.json()) as FranceCounts;
+		},
+		staleTime: Infinity,
+		enabled: chartView !== null,
+	}));
 
-	const dataMinYear = $derived(
-		allFeatures.length ? Math.min(...allFeatures.map((f) => f.properties.an)) : DATA_FLOOR_YEAR,
+	const dataset = $derived(accidentsQuery.data);
+	const scopeFeatures = $derived<AccidentFeature[]>(
+		(currentScope === 'tous' ? dataset?.features : dataset?.veloFeatures) ?? [],
 	);
-	const dataMaxYear = $derived(
-		allFeatures.length ? Math.max(...allFeatures.map((f) => f.properties.an)) : MAX_YEAR_DEFAULT,
+	const allFeatures = $derived(
+		activeSelection
+			? scopeFeatures.filter((f) => activeSelection.test(f.properties))
+			: scopeFeatures,
 	);
+	const victimVehicles = $derived(SCOPE_VICTIM_VEHICLES[currentScope]);
+
+	const dataYears = $derived.by(() => {
+		let min = Infinity;
+		let max = -Infinity;
+		for (const f of dataset?.features ?? []) {
+			if (f.properties.an < min) min = f.properties.an;
+			if (f.properties.an > max) max = f.properties.an;
+		}
+		return Number.isFinite(min) ? { min, max } : { min: DATA_FLOOR_YEAR, max: MAX_YEAR_DEFAULT };
+	});
+	const dataMinYear = $derived(dataYears.min);
+	const dataMaxYear = $derived(dataYears.max);
 
 	const COMMUNES_NONE = '__none__';
 
 	const gravitySet = $derived(new Set(gravitiesParam.current));
-	const collisionSet = $derived(new Set(collisionsParam.current));
-	const vehicleSet = $derived(new Set(vehiclesParam.current));
+	const collisionSet = $derived(new Set(currentTypes(collisionsParam.current)));
+	const vehicleSet = $derived(new Set(currentTypes(vehiclesParam.current)));
 	const communeSet = $derived(new Set(communesParam.current));
 	const communesAll = $derived(communeSet.size === 0);
 	const communesNone = $derived(communeSet.size === 1 && communeSet.has(COMMUNES_NONE));
@@ -215,6 +310,34 @@
 		return h !== null && isHourInRange(h, hourFrom, hourTo);
 	}
 
+	const sexOption = $derived(SEX_FILTERS.find((s) => s.id === sexFilter) ?? SEX_FILTERS[0]);
+	const ageSet = $derived(new Set(agesParam.current));
+	const ageActive = $derived(ageSet.size > 0 && AGE_BUCKETS.some((b) => !ageSet.has(b.key)));
+
+	function matchesSex(p: AccidentProps): boolean {
+		return sexOption.value === null || p.sexe_victime === sexOption.value;
+	}
+
+	function matchesAge(p: AccidentProps): boolean {
+		if (!ageActive) return true;
+		const key = ageBucketOf(p.age);
+		return key !== null && ageSet.has(key);
+	}
+
+	function matchesProfile(p: AccidentProps): boolean {
+		return matchesSex(p) && matchesAge(p);
+	}
+
+	function toggleAge(key: string) {
+		const next = new Set(ageActive ? ageSet : []);
+		if (next.has(key)) next.delete(key);
+		else next.add(key);
+		params.ages =
+			next.size === AGE_BUCKETS.length
+				? []
+				: AGE_BUCKETS.map((b) => b.key as string).filter((k) => next.has(k));
+	}
+
 	const gravityActive = $derived.by(() => {
 		const def = new Set(DEFAULT_GRAVITIES);
 		if (def.size !== gravitySet.size) {
@@ -229,32 +352,20 @@
 		return false;
 	});
 
-	const vehicleActive = $derived.by(() => {
-		const def = new Set(DEFAULT_VICTIM_VEHICLES);
-		if (def.size !== vehicleSet.size) {
-			return true;
-		}
+	const selectedVehicleCount = $derived(victimVehicles.filter((v) => vehicleSet.has(v)).length);
+	const vehicleActive = $derived(selectedVehicleCount !== victimVehicles.length);
 
-		for (const v of def) {
-			if (!vehicleSet.has(v)) {
-				return true;
-			}
-		}
-
-		return false;
-	});
-
-	const collisionActive = $derived.by(() => {
-		const total = (COLLISION_TYPES as unknown as string[]).length;
-		return collisionSet.size !== total;
-	});
+	const selectedCollisionCount = $derived(
+		COLLISION_TYPES.filter((t) => collisionSet.has(t)).length,
+	);
+	const collisionActive = $derived(selectedCollisionCount !== COLLISION_TYPES.length);
 
 	const communeActive = $derived(!communesAll);
 
-	const filtered = $derived<Feature<Point, AccidentProps>[]>(
+	const filteredAnyAge = $derived<AccidentFeature[]>(
 		allFeatures.filter((f) => {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) return false;
+			if (p.an < yearFrom || p.an > yearTo) return false;
 			if (!gravitySet.has(p.gravite)) return false;
 			if (!vehicleSet.has(p.victim_vehicle)) return false;
 			if (!collisionSet.has(p.collision_type)) return false;
@@ -262,9 +373,27 @@
 			if (!communesAll && !communeSet.has(p.libelle_commune)) return false;
 			if (!matchesStreet(p)) return false;
 			if (!matchesHour(p)) return false;
+			if (!matchesSex(p)) return false;
 			return true;
 		}),
 	);
+
+	const filtered = $derived(
+		ageActive ? filteredAnyAge.filter((f) => matchesAge(f.properties)) : filteredAnyAge,
+	);
+
+	const benchmark = $derived.by(() => {
+		const data = franceQuery.data;
+		if (!data || hourActive || ageActive || sexOption.value !== null) return null;
+		return franceBenchmark(data, {
+			scope: currentScope,
+			yearFrom,
+			yearTo,
+			gravities: gravitySet,
+			vehicles: vehicleSet,
+			collisions: collisionSet,
+		});
+	});
 
 	const counts = $derived.by(() => {
 		const acc = {
@@ -295,7 +424,8 @@
 		const m = new Map<string, Breakdown>();
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
@@ -314,7 +444,8 @@
 		const m = new Map<string, Breakdown>();
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
 			if (!matchesStreet(p)) continue;
@@ -333,7 +464,8 @@
 		const m = new Map<string, number>();
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
@@ -348,7 +480,8 @@
 		const m = new Map<string, Breakdown>();
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!matchesStreet(p)) continue;
@@ -368,7 +501,8 @@
 		const m = new Map<string, Bucket>();
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!gravitySet.has(p.gravite)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
@@ -410,7 +544,8 @@
 		const breakdowns = HOURS.map(() => emptyBreakdown());
 		for (const f of allFeatures) {
 			const p = f.properties;
-			if (p.an < params.yearFrom || p.an > params.yearTo) continue;
+			if (p.an < yearFrom || p.an > yearTo) continue;
+			if (!matchesProfile(p)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
@@ -433,6 +568,7 @@
 		for (let y = dataMinYear; y <= dataMaxYear; y++) m.set(y, emptyBreakdown());
 		for (const f of allFeatures) {
 			const p = f.properties;
+			if (!matchesProfile(p)) continue;
 			if (!collisionSet.has(p.collision_type)) continue;
 			if (!vehicleSet.has(p.victim_vehicle)) continue;
 			if (!communesAll && (communesNone || !communeSet.has(p.libelle_commune))) continue;
@@ -459,14 +595,13 @@
 			max: b.max,
 		}));
 		let unknown = 0;
-		for (const f of filtered) {
-			const a = Number(f.properties.age);
-			if (!Number.isFinite(a) || a < 0) {
+		for (const f of filteredAnyAge) {
+			const key = ageBucketOf(f.properties.age);
+			const bucket = out.find((b) => b.key === key);
+			if (!bucket) {
 				unknown += 1;
 				continue;
 			}
-			const bucket = out.find((b) => a >= b.min && a <= b.max);
-			if (!bucket) continue;
 			bucket.breakdown[f.properties.gravite as GravityKey] += 1;
 		}
 		for (const b of out) {
@@ -485,9 +620,59 @@
 		}),
 	);
 
-	const filteredFC = $derived<FeatureCollection<Point, AccidentProps>>({
-		type: 'FeatureCollection',
-		features: filtered,
+	const filteredFC = $derived.by<FeatureCollection<Point>>(() => {
+		const points = dataset?.points ?? [];
+		return { type: 'FeatureCollection', features: filtered.map((f) => points[f.id]) };
+	});
+
+	const filterSummary = $derived(
+		summarizeFilters({
+			scope: SCOPES.find((s) => s.id === currentScope)?.summary ?? '',
+			yearFrom,
+			yearTo,
+			hours: hourActive ? [hourFrom, hourTo] : null,
+			gravities: gravitySet,
+			sex: sexOption.value === null ? null : sexOption.label,
+			ages: ageActive ? AGE_BUCKETS.filter((b) => ageSet.has(b.key)) : null,
+			victims: vehicleActive
+				? {
+						selected: victimVehicles.filter((v) => vehicleSet.has(v)),
+						total: victimVehicles.length,
+					}
+				: null,
+			collisions: collisionActive
+				? {
+						selected: COLLISION_TYPES.filter((t) => collisionSet.has(t)),
+						total: COLLISION_TYPES.length,
+					}
+				: null,
+			communes: communesAll ? null : communesNone ? [] : [...communeSet],
+			streets: streetsActive ? [...streetSet] : null,
+		}),
+	);
+
+	const HEAT_CELL_LNG = 0.0019;
+	const HEAT_CELL_LAT = 0.00135;
+	const heat = $derived.by(() => {
+		const points = dataset?.points ?? [];
+		const seen = new Set<number>();
+		const cells = new Map<string, number>();
+		const features: AccidentPoint[] = [];
+		let peak = 0;
+		if (currentView === 'heatmap') {
+			for (const f of filtered) {
+				if (seen.has(f.properties.id_accident)) continue;
+				seen.add(f.properties.id_accident);
+				features.push(points[f.id]);
+				const [lng, lat] = f.geometry.coordinates;
+				const key = `${Math.floor(lng / HEAT_CELL_LNG)}:${Math.floor(lat / HEAT_CELL_LAT)}`;
+				const n = (cells.get(key) ?? 0) + 1;
+				cells.set(key, n);
+				if (n > peak) peak = n;
+			}
+		}
+		const data: FeatureCollection<Point> = { type: 'FeatureCollection', features };
+		return { data, weight: Math.min(1, 2.5 / Math.max(1, peak)) };
 	});
 
 	let map: maplibregl.Map | undefined = $state();
@@ -530,13 +715,16 @@
 		params.gravities = [...next];
 	}
 	function toggleCollision(id: string) {
-		const next = new Set(params.collisions);
+		const next = new Set(currentTypes(params.collisions));
 		if (next.has(id)) next.delete(id);
 		else next.add(id);
 		params.collisions = [...next];
 	}
 	function selectAllGravities() {
 		params.gravities = GRAVITIES.map((g) => g.id) as string[];
+	}
+	function selectSevereGravities() {
+		params.gravities = ['Tué', 'Blessé hospitalisé'];
 	}
 	function defaultGravities() {
 		params.gravities = DEFAULT_GRAVITIES.slice();
@@ -551,13 +739,13 @@
 		params.collisions = [];
 	}
 	function toggleVehicle(v: string) {
-		const next = new Set(params.vehicles);
+		const next = new Set(currentTypes(params.vehicles));
 		if (next.has(v)) next.delete(v);
 		else next.add(v);
 		params.vehicles = [...next];
 	}
 	function selectAllVehicles() {
-		params.vehicles = VICTIM_VEHICLES.slice() as string[];
+		params.vehicles = DEFAULT_VICTIM_VEHICLES.slice();
 	}
 	function defaultVehicles() {
 		params.vehicles = DEFAULT_VICTIM_VEHICLES.slice();
@@ -612,6 +800,8 @@
 		params.yearFrom = MIN_YEAR_DEFAULT;
 		params.yearTo = dataMaxYear;
 		params.update({ hourFrom: 0, hourTo: 24 });
+		params.sex = 'tous';
+		params.ages = [];
 		defaultGravities();
 		defaultVehicles();
 		selectAllCollisions();
@@ -621,11 +811,18 @@
 		streetSearch = '';
 	}
 
+	function interactiveLayerIds(m: maplibregl.Map): string[] {
+		const pointsHidden = currentView === 'heatmap' && m.getZoom() < HEATMAP_POINTS_ZOOM;
+		const accidentLayerIds = pointsHidden
+			? []
+			: GRAVITIES.map((g) => `accidents-${g.slug}-hitarea`);
+		const counterLayerIds = params.showCounters ? ['counters-velo-hitarea'] : [];
+		return [...accidentLayerIds, ...counterLayerIds].filter((id) => m.getLayer(id));
+	}
+
 	function handleMapClick(event: maplibregl.MapMouseEvent) {
 		if (!map) return;
-		const accidentLayerIds = GRAVITIES.map((g) => `accidents-${g.slug}-hitarea`);
-		const counterLayerIds = params.showCounters ? ['counters-velo-hitarea'] : [];
-		const layerIds = [...accidentLayerIds, ...counterLayerIds].filter((id) => map?.getLayer(id));
+		const layerIds = interactiveLayerIds(map);
 		if (layerIds.length === 0) return;
 		const features = map.queryRenderedFeatures(event.point, { layers: layerIds });
 		if (features.length === 0) {
@@ -649,21 +846,20 @@
 			return;
 		}
 
-		const props = (f.properties ?? {}) as AccidentProps & { other_vehicles?: string };
-		// Normalize other_vehicles back to array (it's serialized to string by maplibre)
-		let otherVehicles: string[] = [];
-		if (Array.isArray(props.other_vehicles)) {
-			otherVehicles = props.other_vehicles as string[];
-		} else if (typeof props.other_vehicles === 'string') {
-			try {
-				otherVehicles = JSON.parse(props.other_vehicles);
-			} catch {}
+		const props = dataset?.features[Number(f.id)]?.properties;
+		if (!dataset || !props) {
+			selectedFeatures = [];
+			return;
 		}
 
 		selectedFeatures = [
 			{
 				type: 'accident',
-				properties: { ...props, other_vehicles: otherVehicles },
+				properties: {
+					...props,
+					resume: dataset.resumeOf(props),
+					titre: currentScope === 'tous' ? 'Accident de la route' : 'Accident vélo',
+				},
 			},
 		];
 	}
@@ -688,9 +884,7 @@
 			return;
 		}
 
-		const accidentLayerIds = GRAVITIES.map((g) => `accidents-${g.slug}-hitarea`);
-		const counterLayerIds = params.showCounters ? ['counters-velo-hitarea'] : [];
-		const layerIds = [...accidentLayerIds, ...counterLayerIds].filter((id) => map?.getLayer(id));
+		const layerIds = interactiveLayerIds(map);
 
 		if (layerIds.length === 0) {
 			cursor = '';
@@ -722,7 +916,11 @@
 			f.geometry.type === 'Point' ? (f.geometry.coordinates as [number, number]) : null;
 
 		const lngLat = coords ? { lng: coords[0], lat: coords[1] } : event.lngLat;
-		const html = config.formatPopup(f.properties ?? {});
+		const props =
+			config.featureType === 'accident'
+				? dataset?.features[Number(f.id)]?.properties
+				: f.properties;
+		const html = config.formatPopup(props ?? {});
 		const next = { html, lngLat };
 
 		if (hoverPopup) {
@@ -746,11 +944,62 @@
 
 	const numFmt = new Intl.NumberFormat('fr-FR');
 
+	function pointOpacity(opacity: number): maplibregl.ExpressionSpecification | number {
+		return currentView === 'heatmap'
+			? ['interpolate', ['linear'], ['zoom'], HEATMAP_POINTS_ZOOM - 0.5, 0, 15.5, opacity]
+			: opacity;
+	}
+
 	let sourceDialogOpen = $state(false);
 	const isNarrow = new MediaQuery('(max-width: 1023px)');
 	let mobileFiltersOpen = $state(true);
 	let filtersInitialSnap = $state(-1);
 	let filtersDrawer = $state<MobileDrawer | null>(null);
+
+	function openFilters() {
+		if (mobileFiltersOpen) {
+			filtersDrawer?.snapTo(1);
+			return;
+		}
+		filtersInitialSnap = 0;
+		mobileFiltersOpen = true;
+	}
+
+	function setView(view: (typeof VIEWS)[number]['id']) {
+		if (view === 'flow' || view === 'dots') mapSelection = null;
+		params.view = view;
+	}
+
+	function showSelectionOnMap(selection: VictimSelection) {
+		let west = Infinity;
+		let south = Infinity;
+		let east = -Infinity;
+		let north = -Infinity;
+		for (const f of filtered) {
+			if (!selection.test(f.properties)) continue;
+			const [lng, lat] = f.geometry.coordinates;
+			if (lng < west) west = lng;
+			if (lng > east) east = lng;
+			if (lat < south) south = lat;
+			if (lat > north) north = lat;
+		}
+		mapSelection = selection;
+		selectedFeatures = [];
+		selectedLngLat = null;
+		params.view = 'points';
+		if (!Number.isFinite(west)) return;
+		map?.fitBounds(
+			[
+				[west, south],
+				[east, north],
+			],
+			{
+				padding: { top: 90, right: 60, bottom: isNarrow.current ? 170 : 90, left: 60 },
+				maxZoom: 16,
+				duration: 0,
+			},
+		);
+	}
 
 	function headerAttribution(node: HTMLElement) {
 		if (!map) {
@@ -777,9 +1026,55 @@
 >
 	<header class="flex flex-wrap items-center gap-3 px-3 lg:px-6">
 		<div class="flex flex-1 flex-col gap-0.5 lg:gap-1">
-			<h1 class="text-lg font-bold text-brand-navy md:text-2xl lg:text-3xl">Accidents vélo</h1>
+			<div class="flex items-center gap-x-5 max-lg:justify-between">
+				<div class="grid text-lg font-bold text-brand-navy md:text-2xl lg:text-3xl">
+					<h1 class="col-start-1 row-start-1">
+						{currentScope === 'tous' ? 'Accidents de la route' : 'Accidents vélo'}
+					</h1>
+					<span class="invisible col-start-1 row-start-1" aria-hidden="true">
+						Accidents de la route
+					</span>
+				</div>
+				<div
+					class="inline-flex shrink-0 rounded-md bg-gray-100 p-0.5 text-xs"
+					role="group"
+					aria-label="Vue"
+				>
+					{#each VIEWS as v (v.id)}
+						<button
+							type="button"
+							class="inline-flex items-center gap-1.5 rounded px-2 py-1 {currentView === v.id
+								? 'bg-white font-semibold text-brand-navy shadow-sm'
+								: 'text-gray-500 hover:text-gray-800'}"
+							aria-pressed={currentView === v.id}
+							aria-label={v.label}
+							title={v.label}
+							onclick={() => setView(v.id)}
+						>
+							<v.icon size={14} />
+							<span class="max-sm:hidden">{v.label}</span>
+						</button>
+					{/each}
+				</div>
+			</div>
 			<p class="text-xs text-gray-600 lg:text-sm">
-				Accidents impliquant au moins un vélo, VAE ou EDPM, sur la Métropole de Lyon
+				<span class="inline-grid align-top">
+					{#each SCOPES as scope (scope.id)}
+						<span
+							class="col-start-1 row-start-1 {currentScope === scope.id ? '' : 'invisible'}"
+							aria-hidden={currentScope !== scope.id}
+						>
+							{scope.summary}, sur la Métropole de Lyon
+							<button
+								type="button"
+								class="ml-1 font-medium whitespace-nowrap text-brand-navy underline hover:no-underline"
+								onclick={() => (params.scope = scope.other)}
+							>
+								{scope.switchLabel}
+							</button>
+						</span>
+					{/each}
+				</span>
 				<span
 					class="max-lg:mt-0.5 max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:justify-between max-lg:gap-x-3"
 				>
@@ -896,6 +1191,60 @@
 						/>
 					{/if}
 
+					<GeoJSONSource id="accidents-heat-source" data={heat.data}>
+						<HeatmapLayer
+							id="accidents-heatmap"
+							layout={{ visibility: currentView === 'heatmap' ? 'visible' : 'none' }}
+							paint={{
+								'heatmap-weight': heat.weight,
+								'heatmap-intensity': [
+									'interpolate',
+									['linear'],
+									['zoom'],
+									10,
+									0.35,
+									13,
+									1,
+									16,
+									5,
+									18,
+									12,
+								],
+								'heatmap-radius': [
+									'interpolate',
+									['linear'],
+									['zoom'],
+									10,
+									6,
+									13,
+									16,
+									16,
+									40,
+									18,
+									70,
+								],
+								'heatmap-color': [
+									'interpolate',
+									['linear'],
+									['heatmap-density'],
+									0,
+									'rgba(253,208,162,0)',
+									0.12,
+									'#fdd0a2',
+									0.35,
+									'#fdae6b',
+									0.55,
+									'#fd8d3c',
+									0.75,
+									'#e6550d',
+									1,
+									'#a63603',
+								],
+								'heatmap-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.85, 17, 0.45],
+							}}
+						/>
+					</GeoJSONSource>
+
 					<!-- Accidents drawn LAST so they sit on top of cycleways/VL lines. -->
 					<GeoJSONSource id="accidents-page-source" data={filteredFC}>
 						{#each GRAVITY_DRAW_ORDER as g (g.slug)}
@@ -918,7 +1267,8 @@
 									],
 									'circle-stroke-color': '#ffffff',
 									'circle-stroke-width': 1,
-									'circle-opacity': 0.9,
+									'circle-opacity': pointOpacity(0.9),
+									'circle-stroke-opacity': pointOpacity(1),
 								}}
 							/>
 							<CircleLayer
@@ -971,7 +1321,79 @@
 					onPhotoFound={(loc) => (contextMenuPhotoLocation = loc)}
 				/>
 
-				{#if selectedFeatures.length > 0}
+				{#if activeSelection || currentView === 'heatmap'}
+					<div
+						class="pointer-events-none absolute z-10 flex flex-col items-start gap-2 max-lg:inset-x-3 lg:right-60 lg:bottom-6.5 lg:left-[118px] {mobileFiltersOpen
+							? 'max-lg:bottom-22'
+							: 'max-lg:bottom-3'}"
+					>
+						{#if activeSelection}
+							<div
+								class="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-white/95 py-1.5 pr-1.5 pl-2.5 text-xs text-gray-700 shadow-sm ring-1 ring-gray-200"
+							>
+								<p>
+									<span class="font-semibold text-brand-navy">Sélection du graphique</span>
+									· {activeSelection.label} · {numFmt.format(filtered.length)}
+									victime{filtered.length > 1 ? 's' : ''}
+								</p>
+								<span class="flex items-center gap-1">
+									<button
+										type="button"
+										class="font-medium text-brand-navy underline hover:no-underline"
+										onclick={() => setView('flow')}
+									>
+										Retour au graphique
+									</button>
+									<button
+										type="button"
+										class="inline-flex size-6 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+										aria-label="Retirer la sélection"
+										title="Retirer la sélection"
+										onclick={() => (mapSelection = null)}
+									>
+										<X size={14} />
+									</button>
+								</span>
+							</div>
+						{/if}
+						{#if currentView === 'heatmap'}
+							<div
+								class="rounded-md bg-white/90 px-2 py-1.5 text-[10px] text-gray-600 shadow-sm ring-1 ring-gray-200"
+							>
+								<p class="font-medium text-gray-700">Densité d'accidents</p>
+								<div class="mt-1 flex items-center gap-1.5">
+									<span>faible</span>
+									<span
+										class="h-2 w-24 rounded-full"
+										style="background: linear-gradient(to right, #fdd0a2, #fdae6b, #fd8d3c, #e6550d, #a63603);"
+									></span>
+									<span>forte</span>
+								</div>
+							</div>
+						{/if}
+					</div>
+				{/if}
+
+				{#if chartView}
+					<div class="absolute inset-0 z-20">
+						<AccidentCharts
+							chart={chartView}
+							onEditFilters={openFilters}
+							onShowOnMap={showSelectionOnMap}
+							bind:selection={flowSelection}
+							features={filtered}
+							filters={filterSummary}
+							scope={currentScope}
+							{benchmark}
+							bind:dimension={params.flowBy}
+							bind:extra={params.extra}
+							bind:severity={params.dotGravity}
+							bind:focus={params.focus}
+						/>
+					</div>
+				{/if}
+
+				{#if selectedFeatures.length > 0 && !chartView}
 					<div
 						class="pointer-events-none absolute top-3 left-3 z-20 max-w-sm *:pointer-events-auto max-lg:right-3 max-lg:flex max-lg:flex-col {mobileFiltersOpen
 							? 'max-lg:bottom-22'
@@ -998,10 +1420,7 @@
 				{#if !mobileFiltersOpen}
 					<button
 						type="button"
-						onclick={() => {
-							filtersInitialSnap = 0;
-							mobileFiltersOpen = true;
-						}}
+						onclick={openFilters}
 						class="absolute right-3 bottom-6 z-20 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-2 text-xs font-semibold text-brand-navy shadow-md ring-1 ring-gray-200 transition-all hover:bg-gray-50 active:scale-95 lg:hidden"
 						aria-label="Ouvrir les filtres"
 					>
@@ -1040,9 +1459,28 @@
 		{/snippet}
 
 		{#snippet filtersBody()}
+			<div
+				class="inline-flex w-full rounded-md bg-gray-100 p-0.5 text-xs"
+				role="group"
+				aria-label="Usagers pris en compte"
+			>
+				{#each SCOPES as scope (scope.id)}
+					<button
+						type="button"
+						class="flex-1 rounded px-2 py-1 {currentScope === scope.id
+							? 'bg-white font-semibold text-brand-navy shadow-sm'
+							: 'text-gray-500 hover:text-gray-800'}"
+						aria-pressed={currentScope === scope.id}
+						onclick={() => (params.scope = scope.id)}
+					>
+						{scope.label}
+					</button>
+				{/each}
+			</div>
+
 			<div>
 				<YearRangeFilter
-					range={[params.yearFrom, params.yearTo]}
+					range={[yearFrom, yearTo]}
 					min={dataMinYear}
 					max={dataMaxYear}
 					label="Période"
@@ -1058,11 +1496,12 @@
 						{yearHistogram}
 						{histogramMax}
 						{gravitySet}
-						yearFrom={params.yearFrom}
-						yearTo={params.yearTo}
+						{yearFrom}
+						{yearTo}
 						{dataMinYear}
 						{dataMaxYear}
 						labellisationBreakYear={LABEL_BREAK_YEAR}
+						showIntensity={currentScope === 'velo'}
 						onSelectYear={(year) => {
 							params.yearFrom = year;
 							params.yearTo = year;
@@ -1085,7 +1524,12 @@
 					unknown={ageHistogram.unknown}
 					max={ageHistogramMax}
 					{gravitySet}
+					selected={ageSet}
+					active={ageActive}
+					onToggle={toggleAge}
 				/>
+
+				<SexFilter value={sexFilter} onChange={(value) => (params.sex = value)} />
 			</div>
 
 			<CollapsibleSection title="Profil des victimes" bind:collapsed={collapsed.profile}>
@@ -1112,6 +1556,13 @@
 							type="button"
 							onclick={selectAllGravities}
 							class="text-gray-400 hover:text-gray-700">tout</button
+						>
+						<span class="text-gray-300">·</span>
+						<button
+							type="button"
+							onclick={selectSevereGravities}
+							title="Sélectionner uniquement les tués et les blessés hospitalisés"
+							class="text-gray-400 hover:text-gray-700">graves</button
 						>
 						<span class="text-gray-300">·</span>
 						<button type="button" onclick={clearGravities} class="text-gray-400 hover:text-gray-700"
@@ -1162,7 +1613,7 @@
 			>
 				{#snippet collapsedSummary()}
 					<span class="text-[10px] text-gray-500 tabular-nums">
-						{vehicleSet.size}/{VICTIM_VEHICLES.length}
+						{selectedVehicleCount}/{victimVehicles.length}
 					</span>
 				{/snippet}
 				{#snippet headerActions()}
@@ -1179,7 +1630,7 @@
 					</div>
 				{/snippet}
 				<div class="flex flex-col">
-					{#each VICTIM_VEHICLES as v (v)}
+					{#each victimVehicles as v (v)}
 						{@const breakdown = vehicleBreakdown.get(v)}
 						{@const total = totalForBreakdown(breakdown, gravitySet)}
 						<label
@@ -1333,7 +1784,7 @@
 				{#snippet collapsedSummary()}
 					{#if collisionActive}
 						<span class="text-[10px] text-gray-500 tabular-nums">
-							{collisionSet.size}/{COLLISION_TYPES.length}
+							{selectedCollisionCount}/{COLLISION_TYPES.length}
 						</span>
 					{/if}
 				{/snippet}
@@ -1451,4 +1902,4 @@
 	/>
 {/if}
 
-<MethodologyDialog bind:open={sourceDialogOpen} {dataMaxYear} />
+<MethodologyDialog bind:open={sourceDialogOpen} {dataMaxYear} scope={currentScope} />
