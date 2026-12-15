@@ -5,6 +5,7 @@ import { osmCyclewayTitle, osmFeatureToLegendId } from '$lib/utils/cyclewayLegen
 import { CHAUCIDOU_COLOR, GREENWAY_COLOR } from '$lib/components/map/layers/cyclewayStyles';
 import { SPEED_BUCKET_COLORS, bucketForSpeed } from '$lib/utils/speedLimits';
 import { ATELIER_COLOR } from '$lib/utils/atelierIcon';
+import { victimRole } from '$lib/components/accidents/types';
 import {
 	getItineraires,
 	getItineraireColor,
@@ -854,23 +855,13 @@ function escapeHtml(s: string): string {
 		.replace(/'/g, '&#039;');
 }
 
-// Match the role inference used by the click-popup `AccidentDetails` so the
-// hover tooltip never says "Cycliste" for a Piéton victim.
 function buildVictimLine(p: {
 	categorie?: string;
 	sexe_victime?: string;
 	age?: number | null;
 	victim_vehicle?: string;
 }): string {
-	const isPassenger = p.categorie === 'Passager';
-	const vehicle = String(p.victim_vehicle ?? 'Vélo');
-	let role: string;
-	if (vehicle === 'Piéton') role = 'Piéton·ne';
-	else if (vehicle === 'EDPM' || vehicle === 'EDP non motorisé')
-		role = isPassenger ? `Passager·ère ${vehicle}` : vehicle;
-	else if (vehicle === 'VAE') role = isPassenger ? 'Passager·ère VAE' : 'Cycliste (VAE)';
-	else role = isPassenger ? 'Passager·ère vélo' : 'Cycliste';
-	const parts = [role];
+	const parts = [victimRole(p.victim_vehicle, p.categorie)];
 	if (p.sexe_victime) parts.push(p.sexe_victime.toLowerCase());
 	if (Number.isFinite(p.age)) parts.push(`${p.age} ans`);
 	return parts.join(' · ');

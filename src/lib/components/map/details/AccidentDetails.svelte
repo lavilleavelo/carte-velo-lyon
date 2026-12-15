@@ -3,6 +3,7 @@
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Calendar from '@lucide/svelte/icons/calendar';
 	import User from '@lucide/svelte/icons/user';
+	import { victimRole } from '$lib/components/accidents/types';
 
 	let { properties } = $props();
 
@@ -75,19 +76,7 @@
 	const formattedTime = $derived(String(properties.heure ?? '').replace(/^0?(\d+):/, '$1 h '));
 
 	const victim = $derived.by(() => {
-		const isPassenger = properties.categorie === 'Passager';
-		const vehicle = String(properties.victim_vehicle ?? 'Vélo');
-		let role: string;
-		if (vehicle === 'Piéton') {
-			role = 'Piéton·ne';
-		} else if (vehicle === 'EDPM' || vehicle === 'EDP non motorisé') {
-			role = isPassenger ? `Passager·ère ${vehicle}` : vehicle;
-		} else if (vehicle === 'VAE') {
-			role = isPassenger ? 'Passager·ère VAE' : 'Cycliste (VAE)';
-		} else {
-			role = isPassenger ? 'Passager·ère vélo' : 'Cycliste';
-		}
-
+		const role = victimRole(properties.victim_vehicle, properties.categorie);
 		const sex = properties.sexe_victime ? String(properties.sexe_victime).toLowerCase() : '';
 		const age = Number.isFinite(properties.age) ? `${properties.age} ans` : '';
 
@@ -132,8 +121,7 @@
 	const collisionType = $derived(
 		properties.collision_type ? String(properties.collision_type) : '',
 	);
-	const otherVehicles = $derived.by<string[]>(() => {
-		const raw = properties.other_vehicles;
+	function listOf(raw: unknown): string[] {
 		if (Array.isArray(raw)) {
 			return raw.filter((s: unknown) => typeof s === 'string') as string[];
 		}
@@ -147,7 +135,10 @@
 			}
 		}
 		return [];
-	});
+	}
+
+	const otherVehicles = $derived(listOf(properties.other_vehicles));
+	const pedestrians = $derived(listOf(properties.pietons));
 
 	const collisionLabel = $derived.by(() => {
 		if (otherVehicles.length === 0) {
@@ -197,7 +188,19 @@
 	const facts = $derived.by(() => {
 		const items: { label: string; value: string; strong?: boolean }[] = [];
 		if (collisionLabel) {
-			items.push({ label: 'Collision', value: collisionLabel, strong: true });
+			const alone = otherVehicles.length === 0 && collisionType === 'Seul';
+			items.push({
+				label: alone ? 'Collision' : 'Collision avec',
+				value: alone ? 'Aucun autre usager' : collisionLabel,
+				strong: true,
+			});
+		}
+
+		if (pedestrians.length > 0) {
+			items.push({
+				label: pedestrians.length > 1 ? 'Piétons' : 'Piéton',
+				value: [...new Set(pedestrians)].join(' ; '),
+			});
 		}
 
 		items.push(...conditions);
@@ -218,7 +221,9 @@
 			<AlertTriangle size={14} />
 		</div>
 		<div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-			<h3 class="text-sm font-bold tracking-wide whitespace-nowrap uppercase">Accident vélo</h3>
+			<h3 class="text-sm font-bold tracking-wide whitespace-nowrap uppercase">
+				{properties.titre ?? 'Accident vélo'}
+			</h3>
 			<span
 				class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap uppercase ring-2 {meta.chipClass} {meta.ringClass}"
 			>
