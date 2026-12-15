@@ -1,7 +1,13 @@
 <script lang="ts">
 	import * as Dialog from '$lib/components/ui/dialog';
 
-	let { open = $bindable(false), dataMaxYear }: { open?: boolean; dataMaxYear: number } = $props();
+	import type { AccidentScope } from './types';
+
+	let {
+		open = $bindable(false),
+		dataMaxYear,
+		scope = 'velo',
+	}: { open?: boolean; dataMaxYear: number; scope?: AccidentScope } = $props();
 </script>
 
 <Dialog.Root bind:open>
@@ -36,7 +42,11 @@
 						Communes de la Métropole de Lyon (les 9 arrondissements de Lyon plus les 57 autres
 						communes).
 					</li>
-					<li>Accidents corporels uniquement, impliquant au moins un vélo.</li>
+					<li>
+						Accidents corporels uniquement. La vue «&nbsp;Vélos et EDPM&nbsp;» garde ceux qui
+						impliquent au moins un vélo, un VAE ou un engin de déplacement personnel (trottinette,
+						par exemple). La vue «&nbsp;Tous les usagers&nbsp;» les affiche tous.
+					</li>
 				</ul>
 			</div>
 
@@ -44,21 +54,47 @@
 				<h3 class="mb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase">
 					Filtrage appliqué
 				</h3>
-				<p>À partir de la base BAAC complète (France entière), nous gardons :</p>
-				<ul class="mt-1 ml-4 list-disc space-y-1">
-					<li>
-						Les véhicules de catégorie « Bicyclette » (code BAAC <code>catv = 1</code>) ainsi que
-						les vélos à assistance électrique (<code>catv = 80</code>).
-					</li>
-					<li>
-						Les usagers de ces véhicules : conducteurs et passagers, catégorisés par gravité
-						(indemne, blessé léger, hospitalisé, tué).
-					</li>
-					<li>Les accidents géolocalisés dans une commune du périmètre.</li>
-				</ul>
+				<p>
+					À partir de la base BAAC complète (France entière), nous gardons les accidents
+					géolocalisés dans une commune du périmètre. Une fiche est générée par usager impliqué,
+					avec sa gravité (indemne, blessé léger, hospitalisé, tué).
+				</p>
+				{#if scope === 'tous'}
+					<p class="mt-1.5">
+						La vue «&nbsp;Tous les usagers&nbsp;» compte chaque personne impliquée&nbsp;: piétons,
+						conducteurs et passagers de tous les véhicules.
+					</p>
+				{:else}
+					<p class="mt-1.5">
+						La vue «&nbsp;Vélos et EDPM&nbsp;» compte les conducteurs et passagers de vélos (code
+						BAAC
+						<code>catv = 1</code>), de vélos à assistance électrique (<code>catv = 80</code>) et
+						d'engins de déplacement personnel (<code>catv = 50</code> et <code>60</code>), ainsi que
+						les piétons impliqués dans ces accidents. Les occupants des autres véhicules
+						apparaissent seulement dans la vue «&nbsp;Tous les usagers&nbsp;».
+					</p>
+				{/if}
 				<p class="mt-1.5">
-					Le type de collision est déduit des autres véhicules présents dans l'accident (voiture,
-					camion, bus, piéton, etc.). Une fiche est générée par victime.
+					Le type de collision est calculé pour chaque victime. Pour un piéton, c'est le véhicule
+					qui l'a heurté. Pour les autres usagers, c'est l'autre véhicule de l'accident. S'il y en a
+					au moins deux, la victime est classée dans «&nbsp;Plusieurs véhicules&nbsp;» et la fiche
+					de l'accident les détaille. Quand un piéton est aussi impliqué, le véhicule motorisé est
+					retenu. «&nbsp;Seul&nbsp;» désigne un accident sans autre véhicule ni piéton.
+				</p>
+				<p class="mt-1.5">
+					Dans les graphiques, le repère «&nbsp;France&nbsp;» vient des mêmes fichiers, lus pour
+					tous les départements et classés avec la même règle. Il inclut les routes hors
+					agglomération, où les accidents sans autre usager sont plus fréquents.
+				</p>
+				<p class="mt-1.5">
+					La fiche d'un accident indique où se trouvait le piéton et ce qu'il faisait, tels que les
+					forces de l'ordre l'ont saisi. Le fichier public ne dit pas qui est responsable de
+					l'accident.
+				</p>
+				<p class="mt-1.5">
+					«&nbsp;Poids lourd&nbsp;» regroupe les camions de plus de 3,5 tonnes, les tracteurs
+					routiers et les semi-remorques. «&nbsp;Utilitaire&nbsp;» désigne les véhicules utilitaires
+					de 1,5 à 3,5 tonnes.
 				</p>
 			</div>
 
@@ -74,12 +110,12 @@
 						<i>Rupture méthodologique 2018-2019.</i>
 					</summary>
 					<p class="mt-2">
-						Les règles de saisie des forces de l'ordre ont changé en 2018, et l'indicateur « blessé
-						hospitalisé » n'est plus labellisé par l'autorité de la statistique publique depuis
-						2019. La période 2019-{dataMaxYear} est donc la seule strictement comparable. Les années
-						2017-2018 restent disponibles via le curseur (avec barres atténuées et un trait pointillé
-						sur l'histogramme) pour exposer des tendances de long terme, mais leurs comptes de blessés
-						hospitalisés ne sont pas comparables aux années suivantes.
+						Les règles de saisie des forces de l'ordre ont changé en 2018, et l'indicateur
+						«&nbsp;blessé hospitalisé&nbsp;» n'est plus labellisé par l'autorité de la statistique
+						publique depuis 2019. La période 2019-{dataMaxYear} est donc la seule strictement comparable.
+						Les années 2017-2018 restent disponibles via le curseur (avec barres atténuées et un trait
+						pointillé sur l'histogramme) pour exposer des tendances de long terme, mais leurs comptes
+						de blessés hospitalisés ne sont pas comparables aux années suivantes.
 					</p>
 				</details>
 			</div>
@@ -92,7 +128,8 @@
 					La courbe bleue sur l'histogramme annuel montre l'indice métropolitain de la pratique du
 					vélo (base 100 en 2019) consultable sur Cyclopolis. Il est calculé d'après les compteurs
 					présents dans la métropole. Comparer la hauteur des barres à cette courbe donne une idée
-					de l'évolution du risque par usager, à l'échelle de la métropole.
+					de l'évolution du risque par usager, à l'échelle de la métropole. Elle s'affiche seulement
+					dans la vue «&nbsp;Vélos et EDPM&nbsp;».
 				</p>
 				<p class="mt-2">
 					Pour plus de détails, vous pouvez consulter
