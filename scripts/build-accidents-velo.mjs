@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Build src/lib/data/accidents-velo.json from the official BAAC dataset on data.gouv.fr.
+// Build src/lib/data/accidents-velo.json and src/lib/data/accidents-tous.json
+// from the official BAAC dataset on data.gouv.fr.
 //
 //   https://www.data.gouv.fr/datasets/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025
 //
-// Output is a GeoJSON FeatureCollection of bicycle-involved accidents whose
-// commune INSEE code is in the carte-velo-lyon perimeter (Métropole de Lyon
-// + Lyon arrondissements).
+// accidents-velo.json is a GeoJSON FeatureCollection of bicycle-involved
+// accidents whose commune INSEE code is in the carte-velo-lyon perimeter
+// (Métropole de Lyon + Lyon arrondissements). accidents-tous.json holds every
+// accident of the same perimeter as compact rows of BAAC codes, decoded by
+// src/lib/components/accidents/allAccidents.ts.
 //
 // Usage:
 //   pnpm accidents:build                # all configured years
@@ -26,6 +29,8 @@ const ROOT = resolve(__dirname, '..');
 const CACHE_DIR = resolve(__dirname, '.cache/baac');
 const COMMUNE_INDEX = resolve(ROOT, 'src/lib/data/communes/_index.json');
 const OUT_PATH = resolve(ROOT, 'src/lib/data/accidents-velo.json');
+const OUT_ALL_PATH = resolve(ROOT, 'src/lib/data/accidents-tous.json');
+const OUT_FRANCE_PATH = resolve(ROOT, 'src/lib/data/accidents-france.json');
 
 const args = process.argv.slice(2);
 const refresh = args.includes('--refresh');
@@ -277,6 +282,27 @@ const CHOC = {
 	7: 'Côté droit',
 	8: 'Côté gauche',
 	9: 'Chocs multiples (carambolage)',
+};
+
+const LOCP = {
+	1: 'Sur la chaussée, à plus de 50 m d’un passage piéton',
+	2: 'Sur la chaussée, à moins de 50 m d’un passage piéton',
+	3: 'Sur un passage piéton sans feux',
+	4: 'Sur un passage piéton avec feux',
+	5: 'Sur le trottoir',
+	6: 'Sur l’accotement',
+	7: 'Sur un refuge ou une bande d’arrêt d’urgence',
+	8: 'Sur une contre-allée',
+};
+
+const ACTP = {
+	1: 'se déplaçant dans le sens du véhicule',
+	2: 'se déplaçant en sens inverse du véhicule',
+	3: 'traversant',
+	4: 'masqué',
+	5: 'jouant ou courant',
+	6: 'avec un animal',
+	10: 'montant ou descendant d’un véhicule',
 };
 
 // BAAC `col` (type de collision, accident-level).
@@ -745,6 +771,9 @@ function canonicalizeStreets(entries) {
 		for (const group of byCore.values()) {
 			const typed = group.filter((e) => e.typeKey);
 			const typeKeys = new Set(typed.map((e) => e.typeKey));
+			const dominantType = [...typeKeys].find(
+				(key) => typed.filter((e) => e.typeKey === key).length >= typed.length * 0.9,
+			);
 			for (const e of group) {
 				if (e.typeKey || typed.length === 0) continue;
 				if (typeKeys.size === 1) {
@@ -761,6 +790,7 @@ function canonicalizeStreets(entries) {
 					}
 				}
 				if (best) e.typeKey = best.typeKey;
+				else if (dominantType) e.typeKey = dominantType;
 			}
 
 			const byType = new Map();
@@ -809,62 +839,189 @@ function normalizeHour(rawHrmn) {
 	return `${pad2(h)}:${pad2(min)}`;
 }
 
+function code(raw) {
+	const n = Number(String(raw ?? '').trim());
+	return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+function actionCode(raw) {
+	const value = String(raw ?? '')
+		.trim()
+		.toUpperCase();
+	if (value === 'A') return 10;
+	if (value === 'B') return 11;
+	return code(value);
+}
+
+function isPedestrian(usager) {
+	const catu = Number(usager.catu);
+	return catu === 3 || catu === 4;
+}
+
+function pedestrianNote(usager) {
+	const text = [LOCP[code(usager.locp)], ACTP[actionCode(usager.actp)]].filter(Boolean).join(', ');
+	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function compactAccident({ id, caract, lieu, coords, heure, commune, vehicles, usagers }) {
+	const vehicleIndex = new Map(vehicles.map((v, i) => [v.num_veh, i]));
+	return [
+		id,
+		caract.year * 10000 + code(caract.mois) * 100 + code(caract.jour),
+		heure ? Number(heure.replace(':', '')) : -1,
+		Number(coords[0].toFixed(5)),
+		Number(coords[1].toFixed(5)),
+		commune,
+		0,
+		'',
+		code(caract.int),
+		code(caract.col),
+		code(caract.lum),
+		code(caract.atm),
+		code(lieu?.surf),
+		code(lieu?.catr),
+		code(lieu?.vma),
+		code(caract.agg),
+		vehicles.map((v) => [code(v.catv), code(v.manv), code(v.choc)]),
+		usagers.map((u) => {
+			const row = [
+				vehicleIndex.get(u.num_veh) ?? -1,
+				code(u.catu),
+				code(u.grav),
+				code(u.sexe ?? u.sex),
+				ageFromYear(u.an_nais, caract.year) ?? -1,
+			];
+			const locp = code(u.locp);
+			const actp = actionCode(u.actp);
+			if (isPedestrian(u) && (locp || actp)) row.push(locp, actp);
+			return row;
+		}),
+	];
+}
+
 function ageFromYear(an_nais, accidentYear) {
 	const n = Number(String(an_nais ?? '').trim());
 	if (!Number.isFinite(n) || n < 1900) return null;
 	return accidentYear - n;
 }
 
-// Categorize the OTHER party in the collision, from the victim's perspective.
-// Labels are deliberately victim-agnostic ("Voiture" instead of "Vélo + Voiture")
-// because the page covers cyclists, EDP riders and pedestrian victims alike.
-function deriveCollision(accVehicles, accUsagers) {
-	const catv = accVehicles.map((v) => Number(v.catv));
-	const hasPedestrian = accUsagers.some((u) => Number(u.catu) === 3);
-	// "Self-like" = vehicles in the victim catalog (bike, VAE, EDP). Anything
-	// else is the "other party". Multiple self-like vehicles still count as
-	// "Vélo / VAE" / "Trottinette / EDP" depending on what they are.
-	const isSelfLike = (c) => c === 1 || c === 80 || c === 50 || c === 60;
-	const isBikeLike = (c) => c === 1 || c === 80;
-	const isEDPLike = (c) => c === 50 || c === 60;
-	const others = catv.filter((c) => !isSelfLike(c));
-	const selfLikeCount = catv.filter(isSelfLike).length;
+const MULTIPLE_VEHICLES = 'Plusieurs véhicules';
+const COLLISION_PRIORITY = [
+	'Voiture',
+	'Poids lourd',
+	'Utilitaire',
+	'Bus / Tram',
+	'2 roues motorisé',
+	'Autre',
+	'Piéton',
+	'Vélo / VAE',
+	'Trottinette / EDP',
+];
 
-	const isCar = (c) => c === 7 || c === 3;
-	const isVan = (c) => c === 10;
-	const isTruck = (c) => c === 13 || c === 14 || c === 15 || c === 16 || c === 17;
-	const isBus = (c) => c === 37 || c === 38;
-	const isTram = (c) => c === 40 || c === 39;
-	const isMotorbike = (c) =>
-		c === 2 ||
-		c === 30 ||
-		c === 31 ||
-		c === 32 ||
-		c === 33 ||
-		c === 34 ||
-		c === 41 ||
-		c === 42 ||
-		c === 43;
+function collisionGroupOf(catv) {
+	const c = Number(catv);
+	if (c === 1 || c === 80) return 'Vélo / VAE';
+	if (c === 50 || c === 60) return 'Trottinette / EDP';
+	if (c === 7 || c === 3) return 'Voiture';
+	if (c >= 13 && c <= 17) return 'Poids lourd';
+	if (c === 10) return 'Utilitaire';
+	if (c >= 37 && c <= 40) return 'Bus / Tram';
+	if (c === 2 || (c >= 30 && c <= 34) || (c >= 41 && c <= 43)) return '2 roues motorisé';
+	return 'Autre';
+}
 
-	const otherLabels = others.map((c) => CATV[c] || `Véhicule (${c})`);
+function deriveCollision(accVehicles, accUsagers, victim) {
+	const label = (v) => CATV[Number(v.catv)] || `Véhicule (${v.catv})`;
+	const own = accVehicles.find((v) => v.num_veh === victim.num_veh);
+	if (isPedestrian(victim)) {
+		const otherLabels = accVehicles.map(label);
+		if (own) return { type: collisionGroupOf(own.catv), otherLabels };
+		if (accVehicles.length > 1) return { type: MULTIPLE_VEHICLES, otherLabels };
+		const only = accVehicles[0];
+		return { type: only ? collisionGroupOf(only.catv) : 'Autre', otherLabels };
+	}
+	const others = accVehicles.filter((v) => v !== own);
+	const otherLabels = others.map(label);
+	if (others.length > 1) return { type: MULTIPLE_VEHICLES, otherLabels };
+	const groups = others.map((v) => collisionGroupOf(v.catv));
+	if (accUsagers.some(isPedestrian)) groups.push('Piéton');
+	const type =
+		groups.length === 0 ? 'Seul' : (COLLISION_PRIORITY.find((g) => groups.includes(g)) ?? 'Autre');
+	return { type, otherLabels };
+}
 
-	let type;
-	if (others.length === 0) {
-		// Only victim-side vehicles. Sub-cases:
-		if (hasPedestrian && selfLikeCount >= 1) type = 'Piéton';
-		else if (selfLikeCount > 1) {
-			// Two bikes / two EDP / mixed.  Prefer the more representative label.
-			if (catv.some(isEDPLike) && !catv.some(isBikeLike)) type = 'Trottinette / EDP';
-			else if (catv.some(isBikeLike) && catv.some(isEDPLike)) type = 'Vélo + EDP';
-			else type = 'Vélo / VAE';
-		} else type = 'Seul';
-	} else if (others.some(isCar)) type = 'Voiture';
-	else if (others.some(isVan) || others.some(isTruck)) type = 'Camion / VU';
-	else if (others.some(isBus) || others.some(isTram)) type = 'Bus / Tram';
-	else if (others.some(isMotorbike)) type = '2 roues motorisé';
-	else type = 'Autre';
+const FRANCE_VICTIMS = [
+	'Piéton',
+	'Vélo',
+	'VAE',
+	'EDPM',
+	'EDP non motorisé',
+	'2 roues motorisé',
+	'Voiture',
+	'Poids lourd',
+	'Utilitaire',
+	'Bus / Tram',
+	'Autre',
+];
+const FRANCE_COLLISIONS = [
+	'Voiture',
+	'Poids lourd',
+	'Utilitaire',
+	'Bus / Tram',
+	'2 roues motorisé',
+	'Vélo / VAE',
+	'Trottinette / EDP',
+	'Piéton',
+	MULTIPLE_VEHICLES,
+	'Seul',
+	'Autre',
+];
+const FRANCE_GRAVITIES = ['Tué', 'Blessé hospitalisé', 'Blessé léger', 'Indemne'];
+const CYCLE_CATV = new Set([1, 80, 50, 60]);
+const FRANCE_YEAR_SIZE =
+	2 * FRANCE_VICTIMS.length * FRANCE_COLLISIONS.length * FRANCE_GRAVITIES.length;
 
-	return { type, otherLabels, hasPedestrian };
+function victimVehicleOf(catv) {
+	const c = Number(catv);
+	if (c === 1) return 'Vélo';
+	if (c === 80) return 'VAE';
+	if (c === 50) return 'EDPM';
+	if (c === 60) return 'EDP non motorisé';
+	return collisionGroupOf(c);
+}
+
+function groupByAccident(rows) {
+	const byAccident = new Map();
+	for (const row of rows) {
+		const list = byAccident.get(row.Num_Acc);
+		if (list) list.push(row);
+		else byAccident.set(row.Num_Acc, [row]);
+	}
+	return byAccident;
+}
+
+function tallyFrance(vehicules, usagers) {
+	const counts = new Array(FRANCE_YEAR_SIZE).fill(0);
+	const vehiclesByAcc = groupByAccident(vehicules);
+	for (const [numAcc, accUsagers] of groupByAccident(usagers)) {
+		const accVehicles = vehiclesByAcc.get(numAcc) ?? [];
+		const cycle = accVehicles.some((v) => CYCLE_CATV.has(Number(v.catv))) ? 1 : 0;
+		for (const u of accUsagers) {
+			const gravity = FRANCE_GRAVITIES.indexOf(GRAVITE[Number(u.grav)]);
+			if (gravity < 0) continue;
+			const own = accVehicles.find((v) => v.num_veh === u.num_veh);
+			const victimLabel = isPedestrian(u) ? 'Piéton' : own ? victimVehicleOf(own.catv) : 'Autre';
+			const victim = FRANCE_VICTIMS.indexOf(victimLabel);
+			const collision = FRANCE_COLLISIONS.indexOf(deriveCollision(accVehicles, accUsagers, u).type);
+			if (victim < 0 || collision < 0) continue;
+			const index =
+				((cycle * FRANCE_VICTIMS.length + victim) * FRANCE_COLLISIONS.length + collision) *
+					FRANCE_GRAVITIES.length +
+				gravity;
+			counts[index] += 1;
+		}
+	}
+	return counts;
 }
 
 function tallyGravity(usagers) {
@@ -896,6 +1053,10 @@ async function main() {
 
 	const features = [];
 	const streetEntries = [];
+	const allAccidents = [];
+	const communeNames = [...new Set(inseeToName.values())].sort((a, b) => a.localeCompare(b, 'fr'));
+	const communeIndexOf = new Map(communeNames.map((name, i) => [name, i]));
+	const france = { years: [], counts: [] };
 	let totalAccidents = 0;
 
 	for (const year of YEARS) {
@@ -918,6 +1079,8 @@ async function main() {
 			loadCsv(paths.vehicules),
 			loadCsv(paths.usagers),
 		]);
+		france.years.push(year);
+		france.counts.push(...tallyFrance(vehicules, usagers));
 
 		// Index lookups
 		const caractByAcc = new Map();
@@ -967,14 +1130,9 @@ async function main() {
 				const c = Number(v.catv);
 				return VICTIM_VEHICLE_LABELS[c] !== undefined;
 			});
-			if (bikeVehicles.length === 0) continue;
-
 			const coords = normalizeCoord(caract.lat, caract.long);
 			if (!coords) continue;
 
-			const tally = tallyGravity(accUsagers);
-			const collision = deriveCollision(accVehicles, accUsagers);
-			const isoDateStr = isoDate(caract.year, caract.mois, caract.jour);
 			const heure = normalizeHour(caract.hrmn);
 			const communeName = inseeToName.get(caract.com) || caract.com;
 			const idAccident = Number(numAcc);
@@ -985,6 +1143,25 @@ async function main() {
 				year,
 				...parseAddress(caract.adr, year),
 			});
+			if (accUsagers.length > 0) {
+				allAccidents.push(
+					compactAccident({
+						id: idAccident,
+						caract,
+						lieu,
+						coords,
+						heure,
+						commune: communeIndexOf.get(communeName) ?? -1,
+						vehicles: accVehicles,
+						usagers: accUsagers,
+					}),
+				);
+			}
+
+			if (bikeVehicles.length === 0) continue;
+
+			const tally = tallyGravity(accUsagers);
+			const isoDateStr = isoDate(caract.year, caract.mois, caract.jour);
 
 			const intCode = Number(caract.int);
 			const intersectionLabel = INT[intCode] || '';
@@ -993,6 +1170,7 @@ async function main() {
 			const colCode = Number(caract.col);
 			const collisionShape = COL[colCode] || '';
 			const isLateral = colCode === 3;
+			const pedestrianNotes = accUsagers.filter(isPedestrian).map(pedestrianNote).filter(Boolean);
 
 			for (const bv of bikeVehicles) {
 				const cyclistUsagers = accUsagers.filter(
@@ -1004,6 +1182,7 @@ async function main() {
 					if (!gravLabel) continue;
 					const sexe = SEXE[Number(u.sexe ?? u.sex)] || '';
 					const age = ageFromYear(u.an_nais, caract.year);
+					const collision = deriveCollision(accVehicles, accUsagers, u);
 					const resume = buildResume({
 						caract,
 						lieu,
@@ -1049,6 +1228,7 @@ async function main() {
 							lateral: isLateral,
 							intersection: intersectionLabel,
 							at_intersection: atIntersection,
+							...(pedestrianNotes.length > 0 && { pietons: pedestrianNotes }),
 						},
 					});
 				}
@@ -1063,6 +1243,7 @@ async function main() {
 				if (!gravLabel) continue;
 				const sexe = SEXE[Number(u.sexe ?? u.sex)] || '';
 				const age = ageFromYear(u.an_nais, caract.year);
+				const collision = deriveCollision(accVehicles, accUsagers, u);
 				const resume = buildResume({
 					caract,
 					lieu,
@@ -1079,6 +1260,7 @@ async function main() {
 				const chocCode = Number(focusBike?.choc);
 				const manvLabel = MANV[manvCode] || '';
 				const chocLabel = CHOC[chocCode] || '';
+				const ownNote = pedestrianNote(u);
 				features.push({
 					type: 'Feature',
 					geometry: { type: 'Point', coordinates: coords },
@@ -1109,6 +1291,7 @@ async function main() {
 						lateral: isLateral,
 						intersection: intersectionLabel,
 						at_intersection: atIntersection,
+						...(ownNote && { pietons: [ownNote] }),
 					},
 				});
 			}
@@ -1128,6 +1311,53 @@ async function main() {
 	console.log(
 		`\n✓ wrote ${features.length} features (${totalAccidents} unique accidents) → ${OUT_PATH}`,
 	);
+
+	const numbers = new Map(streetEntries.map((e) => [e.id, e.number]));
+	const rueIndexOf = new Map();
+	for (const row of allAccidents) {
+		const rue = streets.get(row[0])?.rue ?? '';
+		let index = rueIndexOf.get(rue);
+		if (index === undefined) {
+			index = rueIndexOf.size;
+			rueIndexOf.set(rue, index);
+		}
+		row[6] = index;
+		row[7] = numbers.get(row[0]) ?? '';
+	}
+	const all = {
+		labels: {
+			catv: CATV,
+			manv: MANV,
+			choc: CHOC,
+			col: COL,
+			int: INT,
+			lum: LUM,
+			atm: ATM,
+			surf: SURF,
+			catr: CATR,
+			agg: AGG,
+			locp: LOCP,
+			actp: ACTP,
+		},
+		communes: communeNames,
+		rues: [...rueIndexOf.keys()],
+		accidents: allAccidents,
+	};
+	await writeFile(OUT_ALL_PATH, JSON.stringify(all));
+	console.log(`✓ wrote ${allAccidents.length} accidents → ${OUT_ALL_PATH}`);
+
+	await writeFile(
+		OUT_FRANCE_PATH,
+		JSON.stringify({
+			years: france.years,
+			victims: FRANCE_VICTIMS,
+			collisions: FRANCE_COLLISIONS,
+			gravities: FRANCE_GRAVITIES,
+			counts: france.counts,
+		}),
+	);
+	const victimsInFrance = france.counts.reduce((sum, n) => sum + n, 0);
+	console.log(`✓ wrote ${victimsInFrance} victims in France → ${OUT_FRANCE_PATH}`);
 }
 
 main().catch((err) => {
