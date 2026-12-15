@@ -27,7 +27,7 @@ export function createVelovSimulation() {
 	let filling = false;
 	let loadedAt = 0;
 	let run = 0;
-	let shown: number[] | null = null;
+	let shown: { ranks: Map<number, number>; values: number[] } | null = null;
 
 	function reset() {
 		run += 1;
@@ -120,8 +120,12 @@ export function createVelovSimulation() {
 			return null;
 		}
 
-		shown = loaded.get(step) ?? shown;
-		return shown ? { kind, ranks, values: shown } : null;
+		const values = loaded.get(step);
+		if (values) {
+			shown = { ranks, values };
+		}
+
+		return shown ? { kind, ...shown } : null;
 	});
 
 	return {
