@@ -65,9 +65,16 @@ export function createVelovSimulation() {
 					break;
 				}
 
-				const data = await fetchVelovForecastSteps(batch);
+				let data = await fetchVelovForecastSteps(batch);
 				if (token !== run) {
 					return;
+				}
+
+				if (data && origin && data.origin !== origin) {
+					data = await fetchVelovForecastSteps(batch, true);
+					if (token !== run) {
+						return;
+					}
 				}
 
 				if (!data) {

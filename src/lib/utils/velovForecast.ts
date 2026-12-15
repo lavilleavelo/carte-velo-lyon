@@ -111,8 +111,14 @@ export async function fetchVelovForecast(stationId: number): Promise<VelovForeca
 	return data.forecast;
 }
 
-export async function fetchVelovForecastSteps(steps: number[]): Promise<VelovForecastMap | null> {
-	const response = await fetch(`/api/velov/forecast?steps=${steps.join(',')}`);
+export async function fetchVelovForecastSteps(
+	steps: number[],
+	fresh = false,
+): Promise<VelovForecastMap | null> {
+	const response = await fetch(
+		`/api/velov/forecast?steps=${steps.join(',')}`,
+		fresh ? { cache: 'reload' } : undefined,
+	);
 	if (!response.ok) {
 		throw new Error('Failed to fetch Vélo’v map forecast');
 	}
