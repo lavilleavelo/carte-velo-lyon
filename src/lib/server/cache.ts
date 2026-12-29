@@ -8,15 +8,33 @@ const fetchers = new Map<string, () => Promise<unknown>>();
 const lastFetched = new Map<string, number>();
 const inflight = new Map<string, Promise<unknown>>();
 const ttls = new Map<string, number>();
+const backoffKeys = new Set<string>();
+const failures = new Map<string, { count: number; retryAt: number }>();
 
 const CACHE_DIR = process.env.CACHE_DIR ?? '.cache';
 const TTL_MS = 5 * 60 * 1000;
+const RETRY_BASE_MS = 5 * 60 * 1000;
+const RETRY_MAX_MS = 60 * 60 * 1000;
 let cacheDirReady: Promise<void> | null = null;
 
 function isStale(key: string): boolean {
 	const ts = lastFetched.get(key);
 	const ttl = ttls.get(key) ?? TTL_MS;
 	return ts === undefined || Date.now() - ts > ttl;
+}
+
+// Wait 5, 10, 20, 40 then 60 min between background retries
+function recordFailure(key: string): void {
+	if (!backoffKeys.has(key)) {
+		return;
+	}
+	const count = (failures.get(key)?.count ?? 0) + 1;
+	const delay = Math.min(RETRY_BASE_MS * 2 ** (count - 1), RETRY_MAX_MS);
+	failures.set(key, { count, retryAt: Date.now() + delay });
+}
+
+function isBackingOff(key: string): boolean {
+	return Date.now() < (failures.get(key)?.retryAt ?? 0);
 }
 
 function ensureCacheDir(): Promise<void> {
@@ -71,8 +89,12 @@ function fetchAndStore(key: string): Promise<unknown> {
 			const data = await fetcher();
 			store.set(key, data);
 			lastFetched.set(key, Date.now());
+			failures.delete(key);
 			await persistEntry(key, data);
 			return data;
+		} catch (error) {
+			recordFailure(key);
+			throw error;
 		} finally {
 			inflight.delete(key);
 		}
@@ -83,7 +105,7 @@ function fetchAndStore(key: string): Promise<unknown> {
 }
 
 function refreshInBackground(key: string): void {
-	if (inflight.has(key)) {
+	if (inflight.has(key) || isBackingOff(key)) {
 		return;
 	}
 
@@ -317,8 +339,17 @@ function overpassFetcher(query: string): () => Promise<unknown> {
 	};
 }
 
+function registerOverpassEntry(
+	key: string,
+	fetcher: () => Promise<unknown>,
+	ttlMs = OVERPASS_TTL_MS,
+): void {
+	registerEntry(key, fetcher, ttlMs);
+	backoffKeys.add(key);
+}
+
 const OVERPASS_VL_QUERY = `[out:json];nwr["cycle_network"="Les Voies Lyonnaises"](${OVERPASS_BBOX});out geom;`;
-registerEntry('overpassVL', overpassFetcher(OVERPASS_VL_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassVL', overpassFetcher(OVERPASS_VL_QUERY));
 
 export async function getCachedOverpassVLData(): Promise<unknown> {
 	return getCached('overpassVL');
@@ -350,28 +381,28 @@ const OVERPASS_CYCLEWAYS_QUERY = [
 	`);`,
 	`out geom;`,
 ].join('\n');
-registerEntry('overpassCycleways', overpassFetcher(OVERPASS_CYCLEWAYS_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassCycleways', overpassFetcher(OVERPASS_CYCLEWAYS_QUERY));
 
 export async function getCachedOverpassCyclewaysData(): Promise<unknown> {
 	return getCached('overpassCycleways');
 }
 
 const OVERPASS_TOILETS_QUERY = `[out:json][timeout:60];(node["amenity"="toilets"](${OVERPASS_BBOX});way["amenity"="toilets"](${OVERPASS_BBOX});relation["amenity"="toilets"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassToilets', overpassFetcher(OVERPASS_TOILETS_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassToilets', overpassFetcher(OVERPASS_TOILETS_QUERY));
 
 export async function getCachedOverpassToiletsData(): Promise<unknown> {
 	return getCached('overpassToilets');
 }
 
 const OVERPASS_SCHOOLS_QUERY = `[out:json][timeout:60];(node["amenity"="kindergarten"](${OVERPASS_BBOX});way["amenity"="kindergarten"](${OVERPASS_BBOX});relation["amenity"="kindergarten"](${OVERPASS_BBOX});node["amenity"="school"](${OVERPASS_BBOX});way["amenity"="school"](${OVERPASS_BBOX});relation["amenity"="school"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassSchools', overpassFetcher(OVERPASS_SCHOOLS_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassSchools', overpassFetcher(OVERPASS_SCHOOLS_QUERY));
 
 export async function getCachedOverpassSchoolsData(): Promise<unknown> {
 	return getCached('overpassSchools');
 }
 
 const OVERPASS_POIS_QUERY = `[out:json][timeout:90];(node["shop"="bicycle"](${OVERPASS_BBOX});way["shop"="bicycle"](${OVERPASS_BBOX});node["amenity"="bicycle_repair_station"](${OVERPASS_BBOX});way["amenity"="bicycle_repair_station"](${OVERPASS_BBOX});node["amenity"="bicycle_rental"](${OVERPASS_BBOX});way["amenity"="bicycle_rental"](${OVERPASS_BBOX});node["club"="bicycle"](${OVERPASS_BBOX});way["club"="bicycle"](${OVERPASS_BBOX});node["amenity"="bench"](${OVERPASS_BBOX});node["leisure"="picnic_table"](${OVERPASS_BBOX});node["amenity"="pharmacy"](${OVERPASS_BBOX});way["amenity"="pharmacy"](${OVERPASS_BBOX});node["emergency"="defibrillator"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassPOIs', overpassFetcher(OVERPASS_POIS_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassPOIs', overpassFetcher(OVERPASS_POIS_QUERY));
 
 export async function getCachedOverpassPOIsData(): Promise<unknown> {
 	return getCached('overpassPOIs');
@@ -390,7 +421,7 @@ const OVERPASS_ONEWAYS_QUERY = [
 	`out geom;`,
 ].join('\n');
 
-registerEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY), OVERPASS_TTL_MS);
+registerOverpassEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY));
 
 export async function getCachedOverpassOnewaysData(): Promise<unknown> {
 	return getCached('overpassOneways');
@@ -398,7 +429,7 @@ export async function getCachedOverpassOnewaysData(): Promise<unknown> {
 
 const OVERPASS_PARKINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const OVERPASS_PARKINGS_QUERY = `[out:json][timeout:120];(way["amenity"="parking"](${OVERPASS_BBOX});relation["amenity"="parking"](${OVERPASS_BBOX}););out geom;`;
-registerEntry(
+registerOverpassEntry(
 	'overpassParkings',
 	overpassFetcher(OVERPASS_PARKINGS_QUERY),
 	OVERPASS_PARKINGS_TTL_MS,
@@ -409,7 +440,7 @@ export async function getCachedOverpassParkingsData(): Promise<unknown> {
 }
 
 const OVERPASS_TRAM_TRACKS_QUERY = `[out:json][timeout:120];way["railway"="tram"](${OVERPASS_BBOX});out geom;`;
-registerEntry(
+registerOverpassEntry(
 	'overpassTramTracks',
 	overpassFetcher(OVERPASS_TRAM_TRACKS_QUERY),
 	OVERPASS_PARKINGS_TTL_MS,
@@ -437,7 +468,7 @@ const OVERPASS_TRAFFIC_CONTROLS_QUERY = [
 ].join('\n');
 const fetchOverpassTrafficControls = overpassFetcher(OVERPASS_TRAFFIC_CONTROLS_QUERY);
 
-registerEntry(
+registerOverpassEntry(
 	'overpassTrafficSigns',
 	async () =>
 		compactTrafficControls(
