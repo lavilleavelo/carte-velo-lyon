@@ -296,6 +296,7 @@ export async function getCachedVoiesLyonnaisesData(): Promise<Record<number, any
 
 const OVERPASS_BBOX = '45.55,4.6,45.95,5.1';
 const OVERPASS_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
+const OVERPASS_TTL_MS = 60 * 60 * 1000;
 
 function overpassFetcher(query: string): () => Promise<unknown> {
 	return async () => {
@@ -317,7 +318,7 @@ function overpassFetcher(query: string): () => Promise<unknown> {
 }
 
 const OVERPASS_VL_QUERY = `[out:json];nwr["cycle_network"="Les Voies Lyonnaises"](${OVERPASS_BBOX});out geom;`;
-registerEntry('overpassVL', overpassFetcher(OVERPASS_VL_QUERY));
+registerEntry('overpassVL', overpassFetcher(OVERPASS_VL_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassVLData(): Promise<unknown> {
 	return getCached('overpassVL');
@@ -349,28 +350,28 @@ const OVERPASS_CYCLEWAYS_QUERY = [
 	`);`,
 	`out geom;`,
 ].join('\n');
-registerEntry('overpassCycleways', overpassFetcher(OVERPASS_CYCLEWAYS_QUERY));
+registerEntry('overpassCycleways', overpassFetcher(OVERPASS_CYCLEWAYS_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassCyclewaysData(): Promise<unknown> {
 	return getCached('overpassCycleways');
 }
 
 const OVERPASS_TOILETS_QUERY = `[out:json][timeout:60];(node["amenity"="toilets"](${OVERPASS_BBOX});way["amenity"="toilets"](${OVERPASS_BBOX});relation["amenity"="toilets"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassToilets', overpassFetcher(OVERPASS_TOILETS_QUERY));
+registerEntry('overpassToilets', overpassFetcher(OVERPASS_TOILETS_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassToiletsData(): Promise<unknown> {
 	return getCached('overpassToilets');
 }
 
 const OVERPASS_SCHOOLS_QUERY = `[out:json][timeout:60];(node["amenity"="kindergarten"](${OVERPASS_BBOX});way["amenity"="kindergarten"](${OVERPASS_BBOX});relation["amenity"="kindergarten"](${OVERPASS_BBOX});node["amenity"="school"](${OVERPASS_BBOX});way["amenity"="school"](${OVERPASS_BBOX});relation["amenity"="school"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassSchools', overpassFetcher(OVERPASS_SCHOOLS_QUERY));
+registerEntry('overpassSchools', overpassFetcher(OVERPASS_SCHOOLS_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassSchoolsData(): Promise<unknown> {
 	return getCached('overpassSchools');
 }
 
 const OVERPASS_POIS_QUERY = `[out:json][timeout:90];(node["shop"="bicycle"](${OVERPASS_BBOX});way["shop"="bicycle"](${OVERPASS_BBOX});node["amenity"="bicycle_repair_station"](${OVERPASS_BBOX});way["amenity"="bicycle_repair_station"](${OVERPASS_BBOX});node["amenity"="bicycle_rental"](${OVERPASS_BBOX});way["amenity"="bicycle_rental"](${OVERPASS_BBOX});node["club"="bicycle"](${OVERPASS_BBOX});way["club"="bicycle"](${OVERPASS_BBOX});node["amenity"="bench"](${OVERPASS_BBOX});node["leisure"="picnic_table"](${OVERPASS_BBOX});node["amenity"="pharmacy"](${OVERPASS_BBOX});way["amenity"="pharmacy"](${OVERPASS_BBOX});node["emergency"="defibrillator"](${OVERPASS_BBOX}););out center;`;
-registerEntry('overpassPOIs', overpassFetcher(OVERPASS_POIS_QUERY));
+registerEntry('overpassPOIs', overpassFetcher(OVERPASS_POIS_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassPOIsData(): Promise<unknown> {
 	return getCached('overpassPOIs');
@@ -389,7 +390,7 @@ const OVERPASS_ONEWAYS_QUERY = [
 	`out geom;`,
 ].join('\n');
 
-registerEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY));
+registerEntry('overpassOneways', overpassFetcher(OVERPASS_ONEWAYS_QUERY), OVERPASS_TTL_MS);
 
 export async function getCachedOverpassOnewaysData(): Promise<unknown> {
 	return getCached('overpassOneways');
