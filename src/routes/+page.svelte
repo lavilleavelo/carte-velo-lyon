@@ -65,6 +65,8 @@
 	import {
 		getAllLayerConfigs,
 		getInteractableLayerIds,
+		preferDrawnCycleways,
+		SHARED_LANE_LAYER_ID,
 		createLayerToFeatureTypeMap,
 	} from '$lib/config/layers';
 	import { registerArrowIconsHandler } from '$lib/utils/mapUtils';
@@ -114,6 +116,7 @@
 	import OverpassVLShields from '$lib/components/map/layers/OverpassVLShields.svelte';
 	import OverpassOnewayArrowsLayer from '$lib/components/map/layers/OverpassOnewayArrowsLayer.svelte';
 	import OsmCyclewayLayer from '$lib/components/map/layers/OsmCyclewayLayer.svelte';
+	import SharedLaneLayer from '$lib/components/map/layers/SharedLaneLayer.svelte';
 	import CyclewayLegendControl from '$lib/components/map/CyclewayLegendControl.svelte';
 	import {
 		toggleLegendId,
@@ -693,6 +696,12 @@
 			.filter((id: any): id is string | number => id != null),
 	);
 
+	const highlightedSharedLaneIds = $derived.by(() =>
+		[...selectedFeatures, ...(hoverPopupFeatures?.features ?? [])]
+			.filter((f: any) => f.layer?.id === SHARED_LANE_LAYER_ID)
+			.map((f: any) => f.properties.id as string),
+	);
+
 	const highlightedItineraireSlugs = $derived.by(() => {
 		const slugs = new Set<string>();
 		for (const f of selectedFeatures) {
@@ -722,7 +731,9 @@
 			return;
 		}
 
-		const features = map.queryRenderedFeatures(point, { layers: interactableLayers });
+		const features = preferDrawnCycleways(
+			map.queryRenderedFeatures(point, { layers: interactableLayers }),
+		);
 
 		if (features.length > 0) {
 			const filtered = features
@@ -822,7 +833,9 @@
 			return;
 		}
 
-		const features = map.queryRenderedFeatures(e.point, { layers: interactableLayers });
+		const features = preferDrawnCycleways(
+			map.queryRenderedFeatures(e.point, { layers: interactableLayers }),
+		);
 
 		const cyclewayHover = features.find((f: any) => f.layer.id === 'cycleways-layer-hitarea');
 		const osmCyclewayHover = features.find(
@@ -1365,6 +1378,8 @@
 			{/if}
 
 			<CommunesLayer {isLayerVisible} {handleMouseEnter} {handleMouseLeave} />
+
+			<SharedLaneLayer {isLayerVisible} highlightedIds={highlightedSharedLaneIds} />
 
 			<CyclewayLayer
 				{isLayerVisible}

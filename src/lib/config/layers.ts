@@ -43,6 +43,16 @@ export interface LayerConfig {
 	minZoomPopup?: number;
 }
 
+export const SHARED_LANE_LAYER_ID = 'osm-shared-lanes-hitarea';
+const DRAWN_CYCLEWAY_LAYER_IDS = ['cycleways-layer-hitarea', 'osm-cycleways-layer-hitarea'];
+
+/** A drawn cycleway wins over the invisible shared_lane line under the same point. */
+export function preferDrawnCycleways<T extends { layer: { id: string } }>(features: T[]): T[] {
+	return features.some((f) => DRAWN_CYCLEWAY_LAYER_IDS.includes(f.layer.id))
+		? features.filter((f) => f.layer.id !== SHARED_LANE_LAYER_ID)
+		: features;
+}
+
 export const layerConfigs: LayerConfig[] = [
 	// Cycling infrastructure
 	{
@@ -75,7 +85,7 @@ export const layerConfigs: LayerConfig[] = [
 		id: 'osm-cycleways',
 		label: 'Aménagements cyclables (OSM)',
 		category: 'osm-cycling',
-		interactableLayerIds: ['osm-cycleways-layer-hitarea'],
+		interactableLayerIds: ['osm-cycleways-layer-hitarea', SHARED_LANE_LAYER_ID],
 		featureType: 'osm-cycleway',
 		formatPopup: (p, ctx) => {
 			const name = p.name ? `<span class="text-xs">${p.name}</span>` : '';
@@ -93,7 +103,12 @@ export const layerConfigs: LayerConfig[] = [
 				? GREENWAY_COLOR
 				: legendId === 'chaucidou'
 					? CHAUCIDOU_COLOR
-					: '#0369a1';
+					: p.sharedLane
+						? '#6b7280'
+						: '#0369a1';
+			const sharedLaneLine = p.sharedLane
+				? `<span class="text-xs text-gray-500">Pas d’aménagement dessiné sur la carte</span>`
+				: '';
 			const rawSurface = typeof p.surface === 'string' ? p.surface : '';
 			const paved = isPavedSurface(rawSurface);
 			let surfaceLine = '';
@@ -109,6 +124,7 @@ export const layerConfigs: LayerConfig[] = [
 					<div class="flex flex-col">
 						<span class="font-bold text-sm">${label}</span>
 						${name}
+						${sharedLaneLine}
 						${surfaceLine}
 						${source}
 					</div>

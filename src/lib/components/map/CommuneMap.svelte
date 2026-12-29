@@ -36,6 +36,7 @@
 	import MapStyleToggle from '$lib/components/map/MapStyleToggle.svelte';
 	import CyclewayLayer from '$lib/components/map/layers/CyclewayLayer.svelte';
 	import OsmCyclewayLayer from '$lib/components/map/layers/OsmCyclewayLayer.svelte';
+	import SharedLaneLayer from '$lib/components/map/layers/SharedLaneLayer.svelte';
 	import SpeedLimitsLayer from '$lib/components/map/layers/SpeedLimitsLayer.svelte';
 	import CyclewayLegendControl from '$lib/components/map/CyclewayLegendControl.svelte';
 	import SpeedLimitsControl from '$lib/components/map/SpeedLimitsControl.svelte';
@@ -70,6 +71,8 @@
 	import {
 		getAllLayerConfigs,
 		getInteractableLayerIds,
+		preferDrawnCycleways,
+		SHARED_LANE_LAYER_ID,
 		createLayerToFeatureTypeMap,
 	} from '$lib/config/layers';
 	import {
@@ -797,6 +800,12 @@
 			.filter((id: any): id is string | number => id != null),
 	);
 
+	const highlightedSharedLaneIds = $derived.by(() =>
+		[...selectedFeatures, ...(hoverPopupFeatures?.features ?? [])]
+			.filter((f: any) => f.layer?.id === SHARED_LANE_LAYER_ID)
+			.map((f: any) => f.properties.id as string),
+	);
+
 	let selectedLngLat: { lng: number; lat: number } | null = $state(null);
 	let showPanoramax = $state(false);
 	let hoveredPhotoLocation: { lng: number; lat: number; hasPhoto: boolean } | null = $state(null);
@@ -899,7 +908,9 @@
 			cursor = undefined;
 			return;
 		}
-		const features = map.queryRenderedFeatures(point, { layers: interactableLayers });
+		const features = preferDrawnCycleways(
+			map.queryRenderedFeatures(point, { layers: interactableLayers }),
+		);
 
 		const cyclewayHover = features.find((f: any) => f.layer.id === 'cycleways-layer-hitarea');
 		const osmCyclewayHover = features.find(
@@ -1007,7 +1018,9 @@
 			selectedLngLat = null;
 			return;
 		}
-		const features = map.queryRenderedFeatures(e.point, { layers: interactableLayers });
+		const features = preferDrawnCycleways(
+			map.queryRenderedFeatures(e.point, { layers: interactableLayers }),
+		);
 		if (features.length > 0) {
 			const enriched = enrichFeatures(features);
 			if (enriched.length > 0) {
@@ -1223,6 +1236,12 @@
 				/>
 
 				<OverpassVLLayer isLayerVisible={isLayerActive} {map} {boundary} />
+
+				<SharedLaneLayer
+					isLayerVisible={(id) => id === 'osm-cycleways' && isLayerActive('osm-cycleways')}
+					{boundary}
+					highlightedIds={highlightedSharedLaneIds}
+				/>
 
 				<CyclewayLayer
 					isLayerVisible={(id) => id === 'cycleways' && isLayerActive('cycleways')}

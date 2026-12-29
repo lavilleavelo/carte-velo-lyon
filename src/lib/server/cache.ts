@@ -387,6 +387,22 @@ export async function getCachedOverpassCyclewaysData(): Promise<unknown> {
 	return getCached('overpassCycleways');
 }
 
+const OVERPASS_SHARED_LANES_QUERY = [
+	`[out:json][timeout:60];`,
+	`(`,
+	`  way["cycleway"="shared_lane"](${OVERPASS_BBOX});`,
+	`  way["cycleway:left"="shared_lane"](${OVERPASS_BBOX});`,
+	`  way["cycleway:right"="shared_lane"](${OVERPASS_BBOX});`,
+	`  way["cycleway:both"="shared_lane"](${OVERPASS_BBOX});`,
+	`);`,
+	`out geom;`,
+].join('\n');
+registerOverpassEntry('overpassSharedLanes', overpassFetcher(OVERPASS_SHARED_LANES_QUERY));
+
+export async function getCachedOverpassSharedLanesData(): Promise<unknown> {
+	return getCached('overpassSharedLanes');
+}
+
 const OVERPASS_TOILETS_QUERY = `[out:json][timeout:60];(node["amenity"="toilets"](${OVERPASS_BBOX});way["amenity"="toilets"](${OVERPASS_BBOX});relation["amenity"="toilets"](${OVERPASS_BBOX}););out center;`;
 registerOverpassEntry('overpassToilets', overpassFetcher(OVERPASS_TOILETS_QUERY));
 

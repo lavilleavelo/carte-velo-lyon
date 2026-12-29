@@ -9,6 +9,7 @@
 	import { osmCyclewayTitle, osmFeatureToLegendId } from '$lib/utils/cyclewayLegend';
 	import { isPavedSurface, surfaceLabel } from '$lib/utils/osmCycleway';
 	import LegendSummary from './LegendSummary.svelte';
+	import SharedLaneNote from './SharedLaneNote.svelte';
 
 	let { properties } = $props();
 
@@ -36,6 +37,7 @@
 		'isSafe',
 		'safetyReason',
 		'safetyCaveat',
+		'sharedLane',
 	]);
 
 	const direction = $derived(
@@ -79,7 +81,9 @@
 		<div
 			class="flex h-8 w-8 items-center justify-center rounded-full {isGreenway
 				? 'bg-green-100 text-green-800'
-				: 'bg-sky-100 text-sky-700'}"
+				: properties?.sharedLane
+					? 'bg-gray-100 text-gray-600'
+					: 'bg-sky-100 text-sky-700'}"
 		>
 			<Route size={18} />
 		</div>
@@ -162,7 +166,11 @@
 		</div>
 	{/if}
 
-	<LegendSummary {legendId} />
+	{#if properties?.sharedLane}
+		<SharedLaneNote {properties} />
+	{:else}
+		<LegendSummary {legendId} />
+	{/if}
 
 	<div class="border-t border-gray-100 pt-3">
 		<button

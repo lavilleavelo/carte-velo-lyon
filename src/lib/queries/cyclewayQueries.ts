@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/svelte-query';
 import type { FeatureCollection } from 'geojson';
-import { overpassToGeoJSON } from '$lib/utils/osmCycleway';
+import { overpassToGeoJSON, sharedLanesToGeoJSON } from '$lib/utils/osmCycleway';
 
 export function osmCyclewaysQueryOptions(enabled = true) {
 	return queryOptions({
@@ -14,6 +14,20 @@ export function osmCyclewaysQueryOptions(enabled = true) {
 		refetchOnWindowFocus: false,
 		enabled,
 		meta: { loadingLabel: 'Aménagements cyclables' },
+	});
+}
+
+export function osmSharedLanesQueryOptions(enabled = true) {
+	return queryOptions({
+		queryKey: ['overpass-shared-lanes'],
+		queryFn: async (): Promise<FeatureCollection> => {
+			const response = await fetch('/api/overpass-shared-lanes');
+			if (!response.ok) throw new Error('Failed to fetch Overpass shared lanes data');
+			return sharedLanesToGeoJSON(await response.json());
+		},
+		staleTime: Infinity,
+		refetchOnWindowFocus: false,
+		enabled,
 	});
 }
 

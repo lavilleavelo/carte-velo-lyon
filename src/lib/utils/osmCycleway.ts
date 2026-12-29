@@ -129,6 +129,46 @@ export function overpassToGeoJSON(data: any): FeatureCollection {
 	return { type: 'FeatureCollection', features };
 }
 
+const SHARED_LANE_KEY = /^cycleway(:(both|left|right))?$/;
+
+export function sharedLaneTags(tags: Record<string, unknown>): string[] {
+	return Object.entries(tags)
+		.filter(([key, value]) => SHARED_LANE_KEY.test(key) && value === 'shared_lane')
+		.map(([key, value]) => `${key}=${value}`);
+}
+
+export function isPictogramLane(tags: Record<string, unknown>): boolean {
+	return Object.entries(tags).some(
+		([key, value]) => key.startsWith('cycleway') && value === 'pictogram',
+	);
+}
+
+/** Streets tagged shared_lane with nothing else to draw. Kept apart from the drawn network and its lengths. */
+export function sharedLanesToGeoJSON(data: any): FeatureCollection {
+	const features: Feature[] = [];
+	for (const element of data?.elements ?? []) {
+		if (element.type !== 'way' || !element.geometry) continue;
+		const tags = element.tags ?? {};
+		if (sharedLaneTags(tags).length === 0 || classifyOsmCycleway(tags).length > 0) continue;
+		features.push({
+			type: 'Feature',
+			properties: {
+				...tags,
+				id: `osm-sl-${element.id}`,
+				osmId: element.id,
+				osmType: element.type,
+				typeamenagement: 'Voie partagée',
+				sharedLane: true,
+			},
+			geometry: {
+				type: 'LineString',
+				coordinates: element.geometry.map((p: { lon: number; lat: number }) => [p.lon, p.lat]),
+			},
+		});
+	}
+	return { type: 'FeatureCollection', features };
+}
+
 export function classifyValue(value?: string): string | null {
 	if (!value || value === 'no' || value === 'separate' || value === 'shared_lane') return null;
 	if (value === 'track' || value === 'opposite_track') return 'Piste Cyclable';
