@@ -660,6 +660,14 @@
 		return filterFeaturesInsideBoundary(osmCyclewaysQuery.data, boundary);
 	});
 
+	const hasLivingStreets = $derived(
+		isLayerActive('osm-cycleways') &&
+			safetyFilter.length === 0 &&
+			osmInsideBoundary.features.some(
+				(f) => osmFeatureToLegendId(f.properties) === 'zone-rencontre',
+			),
+	);
+
 	const lengthByLegendId = $derived.by(() => {
 		const totals: Partial<Record<LegendId, number>> = {};
 		if (isLayerActive('osm-cycleways') && osmCyclewaysQuery.data) {
@@ -677,7 +685,7 @@
 				}
 
 				const id = osmFeatureToLegendId(props);
-				if (!id) {
+				if (!id || id === 'zone-rencontre') {
 					continue;
 				}
 
@@ -711,7 +719,7 @@
 			for (const f of osmInsideBoundary.features) {
 				const props = f.properties as any;
 				const id = osmFeatureToLegendId(props);
-				if (!id) {
+				if (!id || id === 'zone-rencontre') {
 					continue;
 				}
 				const key = `${props?.osmId}:${props?.typeamenagement}`;
@@ -1292,6 +1300,7 @@
 					onSolo={soloCyclewayType}
 					onHover={(id) => (hoveredLegendId = id)}
 					{lengthByLegendId}
+					{hasLivingStreets}
 					{safetyMode}
 					{safetyLengths}
 					activeSafety={safetyFilter}

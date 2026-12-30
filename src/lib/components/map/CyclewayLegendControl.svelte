@@ -3,8 +3,18 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Info from '@lucide/svelte/icons/info';
 	import Focus from '@lucide/svelte/icons/focus';
-	import { DEFAULT_LEGEND_IDS, type LegendId } from '$lib/utils/cyclewayLegend';
-	import { CHAUCIDOU_COLOR, GREENWAY_COLOR } from './layers/cyclewayStyles';
+	import {
+		DEFAULT_LEGEND_IDS,
+		LIVING_STREET_LABEL,
+		type LegendId,
+	} from '$lib/utils/cyclewayLegend';
+	import {
+		CHAUCIDOU_COLOR,
+		GREENWAY_COLOR,
+		LIVING_STREET_COLOR,
+		LIVING_STREET_OPACITY,
+		LIVING_STREET_WIDTH,
+	} from './layers/cyclewayStyles';
 
 	type Render =
 		| 'solid'
@@ -34,6 +44,12 @@
 			render: 'dotted',
 			color: GREENWAY_COLOR,
 		},
+		{
+			id: 'zone-rencontre',
+			label: LIVING_STREET_LABEL,
+			render: 'solid',
+			color: LIVING_STREET_COLOR,
+		},
 		{ id: 'bande', label: 'Bande cyclable', render: 'dashed' },
 		{ id: 'chaucidou', label: 'Chaucidou (CVCB)', render: 'dashed-thin', color: CHAUCIDOU_COLOR },
 		{ id: 'bus-velo', label: 'Voie bus-vélo', render: 'dotted' },
@@ -50,6 +66,7 @@
 		onSolo,
 		onHover,
 		lengthByLegendId,
+		hasLivingStreets = true,
 		safetyMode = false,
 		safetyLengths,
 		activeSafety,
@@ -65,6 +82,7 @@
 		onToggle?: (id: string) => void;
 		onSolo?: (id: string) => void;
 		onHover?: (id: LegendId | null) => void;
+		hasLivingStreets?: boolean;
 		lengthByLegendId?: Partial<Record<LegendId, number>>;
 		safetyMode?: boolean;
 		safetyLengths?: { safe: number; unsafe: number; pedestrian: number };
@@ -116,8 +134,11 @@
 	}
 
 	const visibleItems = $derived.by(() => {
-		if (!lengthByLegendId) return styledItems;
-		return styledItems.filter((item) => hasKm(item.id));
+		return styledItems.filter((item) =>
+			item.id === 'zone-rencontre'
+				? !grandLyon && hasLivingStreets
+				: !lengthByLegendId || hasKm(item.id),
+		);
 	});
 
 	const totalKm = $derived.by(() => {
@@ -317,7 +338,8 @@
 												x2="48"
 												y2="6"
 												stroke={item.color ?? color}
-												stroke-width="4"
+												stroke-width={item.id === 'zone-rencontre' ? LIVING_STREET_WIDTH : 4}
+												stroke-opacity={item.id === 'zone-rencontre' ? LIVING_STREET_OPACITY : 1}
 												stroke-linecap="round"
 											/>
 										{:else if item.render === 'solid-thin'}
@@ -465,7 +487,8 @@
 												x2="48"
 												y2="6"
 												stroke={item.color ?? color}
-												stroke-width="4"
+												stroke-width={item.id === 'zone-rencontre' ? LIVING_STREET_WIDTH : 4}
+												stroke-opacity={item.id === 'zone-rencontre' ? LIVING_STREET_OPACITY : 1}
 												stroke-linecap="round"
 											/>
 										{:else if item.render === 'solid-thin'}

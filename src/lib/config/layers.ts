@@ -2,7 +2,11 @@ import { Icons } from './icons';
 import { vlColors } from '$lib/utils/mapUtils';
 import { isPavedSurface, surfaceLabel } from '$lib/utils/osmCycleway';
 import { osmCyclewayTitle, osmFeatureToLegendId } from '$lib/utils/cyclewayLegend';
-import { CHAUCIDOU_COLOR, GREENWAY_COLOR } from '$lib/components/map/layers/cyclewayStyles';
+import {
+	CHAUCIDOU_COLOR,
+	GREENWAY_COLOR,
+	LIVING_STREET_COLOR,
+} from '$lib/components/map/layers/cyclewayStyles';
 import { SPEED_BUCKET_COLORS, bucketForSpeed } from '$lib/utils/speedLimits';
 import { ATELIER_COLOR } from '$lib/utils/atelierIcon';
 import { victimRole } from '$lib/components/accidents/types';
@@ -103,9 +107,11 @@ export const layerConfigs: LayerConfig[] = [
 				? GREENWAY_COLOR
 				: legendId === 'chaucidou'
 					? CHAUCIDOU_COLOR
-					: p.sharedLane
-						? '#6b7280'
-						: '#0369a1';
+					: legendId === 'zone-rencontre'
+						? LIVING_STREET_COLOR
+						: p.sharedLane
+							? '#6b7280'
+							: '#0369a1';
 			const sharedLaneLine = p.sharedLane
 				? `<span class="text-xs text-gray-500">Pas d’aménagement dessiné sur la carte</span>`
 				: '';

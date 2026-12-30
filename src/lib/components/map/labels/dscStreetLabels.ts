@@ -1,6 +1,7 @@
 import type { FeatureCollection } from 'geojson';
 import type * as maplibregl from 'maplibre-gl';
 import { featureLineLengthMeters } from '$lib/utils/geoLength';
+import { LIVING_STREET } from '$lib/utils/osmCycleway';
 
 export const DSC_OFFSET_LABEL_LAYER_IDS = new Set(['highway-name-minor', 'highway-name-major']);
 
@@ -36,7 +37,7 @@ export function dscStreetNames(osmCycleways: FeatureCollection | undefined): str
 	const ways = new Map<string, { name: string; length: number; isDsc: boolean }>();
 	for (const feature of osmCycleways?.features ?? []) {
 		const props = feature.properties;
-		if (typeof props?.name !== 'string') {
+		if (typeof props?.name !== 'string' || props.typeamenagement === LIVING_STREET) {
 			continue;
 		}
 		const key = `${props.osmType}/${props.osmId}`;

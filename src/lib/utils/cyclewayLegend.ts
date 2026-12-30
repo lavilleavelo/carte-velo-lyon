@@ -1,4 +1,4 @@
-import { isPavedSurface } from '$lib/utils/osmCycleway';
+import { isPavedSurface, LIVING_STREET } from '$lib/utils/osmCycleway';
 
 export type LegendId =
 	| 'piste-bidir'
@@ -6,6 +6,7 @@ export type LegendId =
 	| 'voie-verte'
 	| 'voie-verte-non-revetue'
 	| 'zone-pietonne'
+	| 'zone-rencontre'
 	| 'bande'
 	| 'chaucidou'
 	| 'bus-velo'
@@ -19,6 +20,7 @@ export const ALL_LEGEND_IDS: LegendId[] = [
 	'voie-verte',
 	'voie-verte-non-revetue',
 	'zone-pietonne',
+	'zone-rencontre',
 	'bande',
 	'chaucidou',
 	'bus-velo',
@@ -47,6 +49,7 @@ export function voirieFeatureToLegendId(properties: any): LegendId | null {
 
 export function osmFeatureToLegendId(properties: any): LegendId | null {
 	const type = properties?.typeamenagement as string | undefined;
+	if (type === LIVING_STREET) return 'zone-rencontre';
 	const bidir = properties?.bidirectional === true;
 	if (type === 'Piste Cyclable') return bidir ? 'piste-bidir' : 'piste-unidir';
 	if (type === 'Voie verte') {
@@ -63,7 +66,10 @@ export function osmFeatureToLegendId(properties: any): LegendId | null {
 	return null;
 }
 
+export const LIVING_STREET_LABEL = 'Zone de rencontre (20 km/h)';
+
 const OSM_TITLES: Partial<Record<LegendId, string>> = {
+	'zone-rencontre': LIVING_STREET_LABEL,
 	'voie-verte-non-revetue': 'Voie verte non revêtue',
 	'zone-pietonne': 'Zone piétonne, allée de parc',
 	chaucidou: 'Bande cyclable (chaucidou)',
@@ -78,6 +84,8 @@ export const LEGEND_SUMMARIES: Record<LegendId, string> = {
 	'voie-verte-non-revetue':
 		'Voie partagée entre piétons et vélos, interdite aux véhicules motorisés, sans revêtement (terre, gravier).',
 	'zone-pietonne': 'Espace piéton où les vélos sont admis à allure modérée, piétons prioritaires.',
+	'zone-rencontre':
+		'Les piétons sont prioritaires sur toute la chaussée. Les vélos et les véhicules motorisés y circulent à 20 km/h maximum.',
 	bande:
 		'Voie réservée aux vélos sur la chaussée, séparée des voitures par un simple marquage au sol.',
 	chaucidou:

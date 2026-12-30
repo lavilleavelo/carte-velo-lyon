@@ -81,9 +81,11 @@
 		<div
 			class="flex h-8 w-8 items-center justify-center rounded-full {isGreenway
 				? 'bg-green-100 text-green-800'
-				: properties?.sharedLane
-					? 'bg-gray-100 text-gray-600'
-					: 'bg-sky-100 text-sky-700'}"
+				: legendId === 'zone-rencontre'
+					? 'bg-purple-100 text-purple-800'
+					: properties?.sharedLane
+						? 'bg-gray-100 text-gray-600'
+						: 'bg-sky-100 text-sky-700'}"
 		>
 			<Route size={18} />
 		</div>

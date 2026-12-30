@@ -91,6 +91,10 @@ export const PEDESTRIAN_ZONE_LINE_WIDTH: ExpressionSpecification = [
 ];
 export const PEDESTRIAN_ZONE_DASHARRAY: [number, number] = [0, 2];
 
+export const LIVING_STREET_COLOR = '#8661ad';
+export const LIVING_STREET_WIDTH = 5;
+export const LIVING_STREET_OPACITY = 0.32;
+
 export const CHAUCIDOU_COLOR = '#6aa9d8';
 export const CHAUCIDOU_DASHARRAY: [number, number] = [2, 1.6];
 

@@ -5,6 +5,7 @@
 	import type * as maplibregl from 'maplibre-gl';
 	import { EMPTY_FEATURE_COLLECTION, filterFeaturesInsideBoundary } from '$lib/utils/geoFilter';
 	import { osmFeatureToLegendId } from '$lib/utils/cyclewayLegend';
+	import { LIVING_STREET } from '$lib/utils/osmCycleway';
 	import { osmCyclewaysQueryOptions } from '$lib/queries/cyclewayQueries';
 	import {
 		createDscArrowIconById,
@@ -25,6 +26,9 @@
 		GREENWAY_COLOR,
 		GREENWAY_LINE_WIDTH,
 		GREENWAY_UNPAVED_DASHARRAY,
+		LIVING_STREET_COLOR,
+		LIVING_STREET_OPACITY,
+		LIVING_STREET_WIDTH,
 		PEDESTRIAN_ZONE_DASHARRAY,
 		PEDESTRIAN_ZONE_LINE_WIDTH,
 		PISTE_BIDIR_LINE_WIDTH,
@@ -96,6 +100,9 @@
 	const opacityVoieVerte = $derived(opacityFor('voie-verte'));
 	const opacityVoieVerteNonRevetue = $derived(opacityFor('voie-verte-non-revetue'));
 	const opacityZonePietonne = $derived(opacityFor('zone-pietonne'));
+	const opacityLivingStreet = $derived(
+		LIVING_STREET_OPACITY * (opacityFor('zone-rencontre') / NORMAL_OPACITY),
+	);
 	const opacityBande = $derived(opacityFor('bande'));
 	const opacityChaucidou = $derived(opacityFor('chaucidou'));
 	const opacityBusVelo = $derived(opacityFor('bus-velo'));
@@ -185,6 +192,7 @@
 				...result,
 				features: result.features.filter((f) => {
 					const props = f.properties as any;
+					if (props?.typeamenagement === LIVING_STREET) return false;
 					const isPedestrian =
 						props?.typeamenagement === 'Voie verte' ||
 						props?.typeamenagement === 'Voie piétonne (vélos autorisés)';
@@ -263,7 +271,14 @@
 	// lighter so the structuring network leads. They keep full strength when the user is looking
 	// for them: safety mode (fading bandes would flatter the network), legend hover, or a legend
 	// selection without any structuring type.
-	const MINOR_LEGEND_IDS = ['bande', 'chaucidou', 'zone-pietonne', 'dsc', 'trottoir'];
+	const MINOR_LEGEND_IDS = [
+		'bande',
+		'chaucidou',
+		'zone-pietonne',
+		'zone-rencontre',
+		'dsc',
+		'trottoir',
+	];
 	const OVERVIEW_DIM = 0.55;
 	const dimMinorAtOverview = $derived.by(() => {
 		if (!declutterOverview || safetyMode) {
@@ -369,6 +384,19 @@
 	id="osm-cycleways-source"
 	generateId
 >
+	<LineLayer
+		id="osm-cw-zone-rencontre"
+		filter={['==', ['get', 'typeamenagement'], LIVING_STREET]}
+		minzoom={14}
+		paint={{
+			'line-color': LIVING_STREET_COLOR,
+			'line-width': LIVING_STREET_WIDTH,
+			// Composite once so overlapping rounded ends stay the same shade at junctions.
+			'line-layer-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, opacityLivingStreet],
+		}}
+		layout={{ 'line-cap': 'round', 'line-join': 'round', visibility }}
+	/>
+
 	<LineLayer
 		id="osm-cw-piste-bidir"
 		filter={filterPisteBidir}
@@ -556,6 +584,7 @@
 
 	<LineLayer
 		id="osm-cycleways-layer-hitarea"
+		filter={['any', ['>=', ['zoom'], 14], ['!=', ['get', 'typeamenagement'], LIVING_STREET]]}
 		paint={{
 			'line-color': 'transparent',
 			'line-width': 20,

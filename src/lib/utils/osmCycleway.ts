@@ -87,12 +87,27 @@ function sideOffset(side: Side): number {
 	return 0;
 }
 
-export function overpassToGeoJSON(data: any): FeatureCollection {
+export const LIVING_STREET = 'Zone de rencontre';
+
+function isAccessibleLivingStreet(tags: Record<string, string>): boolean {
+	if (tags.highway !== 'living_street' || tags.area === 'yes') return false;
+	const access = tags.bicycle ?? tags.vehicle ?? tags.access;
+	return !['no', 'private', 'dismount'].includes(access);
+}
+
+export function overpassToGeoJSON(
+	data: any,
+	{ includeLivingStreets = false } = {},
+): FeatureCollection {
 	const features: Feature[] = [];
 	for (const element of data?.elements ?? []) {
 		if (element.type !== 'way' || !element.geometry) continue;
 		const tags = element.tags ?? {};
 		const classifications = classifyOsmCycleway(tags);
+		// Map context only. Keep the cycling network and its server-side statistics unchanged.
+		if (includeLivingStreets && isAccessibleLivingStreet(tags)) {
+			classifications.unshift({ typeamenagement: LIVING_STREET, side: 'center' });
+		}
 		if (classifications.length === 0) continue;
 
 		const coordinates = element.geometry.map((p: { lon: number; lat: number }) => [p.lon, p.lat]);
@@ -100,7 +115,10 @@ export function overpassToGeoJSON(data: any): FeatureCollection {
 			classifications.some((c) => c.typeamenagement === type && c.side === side);
 
 		for (const c of classifications) {
-			const safety = isSafePath(tags, c.typeamenagement, c.advisory);
+			const safety =
+				c.typeamenagement === LIVING_STREET
+					? null
+					: isSafePath(tags, c.typeamenagement, c.advisory);
 			features.push({
 				type: 'Feature',
 				properties: {
@@ -115,9 +133,9 @@ export function overpassToGeoJSON(data: any): FeatureCollection {
 					advisory: c.advisory ?? false,
 					paved: isPavedSurface(tags.surface),
 					offset: sideOffset(c.side),
-					isSafe: safety.isSafe,
-					safetyReason: safety.reason,
-					safetyCaveat: safety.caveat,
+					isSafe: safety?.isSafe,
+					safetyReason: safety?.reason,
+					safetyCaveat: safety?.caveat,
 				},
 				geometry: {
 					type: 'LineString',

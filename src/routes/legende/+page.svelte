@@ -1,7 +1,13 @@
 <script lang="ts">
-	import type { LegendId } from '$lib/utils/cyclewayLegend';
+	import { LEGEND_SUMMARIES, LIVING_STREET_LABEL, type LegendId } from '$lib/utils/cyclewayLegend';
 	import { PAVED_SURFACES } from '$lib/utils/osmCycleway';
-	import { CHAUCIDOU_COLOR, GREENWAY_COLOR } from '$lib/components/map/layers/cyclewayStyles';
+	import {
+		CHAUCIDOU_COLOR,
+		GREENWAY_COLOR,
+		LIVING_STREET_COLOR,
+		LIVING_STREET_OPACITY,
+		LIVING_STREET_WIDTH,
+	} from '$lib/components/map/layers/cyclewayStyles';
 
 	const COLOR = '#0369a1';
 
@@ -147,6 +153,21 @@
 						{ or: ['bicycle=yes', 'bicycle=designated'] },
 						'sauf segregated=yes',
 					],
+				},
+			],
+		},
+		{
+			id: 'zone-rencontre',
+			label: LIVING_STREET_LABEL,
+			render: 'solid',
+			color: LIVING_STREET_COLOR,
+			definition: LEGEND_SUMMARIES['zone-rencontre'],
+			intro:
+				'Le trait mauve apparaît progressivement à partir du zoom 14. Les flèches de double sens cyclable restent visibles par-dessus. Les zones de rencontre sont exclues du linéaire cyclable.',
+			osm: [
+				{
+					all: ['highway=living_street', 'sauf area=yes'],
+					note: 'hors voies privées ou interdites aux vélos, sauf autorisation explicite pour les vélos',
 				},
 			],
 		},
@@ -366,7 +387,8 @@
 									x2="48"
 									y2="6"
 									stroke={row.color ?? COLOR}
-									stroke-width="4"
+									stroke-width={row.id === 'zone-rencontre' ? LIVING_STREET_WIDTH : 4}
+									stroke-opacity={row.id === 'zone-rencontre' ? LIVING_STREET_OPACITY : 1}
 									stroke-linecap="round"
 								/>
 							{:else if row.render === 'solid-thin'}

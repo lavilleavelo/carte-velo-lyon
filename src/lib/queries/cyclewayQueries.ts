@@ -8,7 +8,7 @@ export function osmCyclewaysQueryOptions(enabled = true) {
 		queryFn: async (): Promise<FeatureCollection> => {
 			const response = await fetch('/api/overpass-cycleways');
 			if (!response.ok) throw new Error('Failed to fetch Overpass cycleways data');
-			return overpassToGeoJSON(await response.json());
+			return overpassToGeoJSON(await response.json(), { includeLivingStreets: true });
 		},
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,
